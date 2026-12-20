@@ -1,0 +1,63 @@
+#version 450
+// Evaluates the expensive lighting terms once per particle instead of once per impostor pixel:
+// the surface normal a sliding / resting particle lies on, sun visibility (heightfield shadow,
+// rock, held clumps, the particles' own sun-space opacity map) and ambient visibility (terrain
+// horizon occlusion, rock flank, density of the surrounding mass). Read by sand_particle.vert.
+// Particles buried under the top of the sliding layer get a negative ambient term and are not
+// drawn: a landed clump is many particles deep and only its top skin is visible.
+//
+// Push constants: none.
+// Dispatch: indirect, words[SAND_WORD_GATHER_ARGS] (256 invocations per group over [0, alive)).
+
+#define SAND_PARTICLES_WRITABLE
+#include "sand_particles.glsl"
+#include "sand_clump.glsl"
+#include "terrain_shadow.glsl"
+#include "rock_geometry.glsl"
+#include "sand_particle_surface.glsl"
+#include "sand_particle_layer.glsl"
+
+layout(local_size_x = 256) in;
+
+const float SURFACE_OFFSET = 0.012; // m, keeps shadow rays off the surface the particle lies on
+const float BURIED_DEPTH = 0.02;    // m of sand above a particle that hides it completely
+
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	if (index >= sandParticleControl.aliveCount) {
+		return;
+	}
+
+	SandParticle particle = sandParticles.particle[index];
+	vec3 position = particle.position.xyz;
+	vec3 sunDir = normalize(G.sunDir.xyz);
+	bool flying = particle.velocity.w == SAND_PARTICLE_STATE_FLYING;
+
+	SurfaceContact rock = rockContact(position);
+	float sandDistance = position.y - sandSurfaceHeight(position.xz);
+	bool onRock = !flying && rock.distance < sandDistance;
+	vec3 normal = flying ? vec3(0.0, 1.0, 0.0) : (onRock ? rock.normal : sandSurfaceNormal(position.xz));
+
+	vec3 shadowOrigin = position + (flying ? sunDir : normal) * SURFACE_OFFSET;
+	float sunVisibility = terrainSunShadow(shadowOrigin, flying ? vec3(0.0, 1.0, 0.0) : normal);
+	sunVisibility *= ptRockVisibility(shadowOrigin, sunDir);
+	sunVisibility *= sandClumpSunVisibility(position, sunDir);
+	float selfShadow = sandParticleSunVisibility(position, sunDir);
+	sunVisibility *= selfShadow;
+
+	float ambient = 1.0;
+	if (onRock) {
+		ambient = 0.7 + 0.3 * max(normal.y, 0.0);
+	} else if (sandDistance < 0.3) {
+		ambient = terrainAmbientOcclusion(position, normal);
+	}
+	// Deep inside a dense mass the sky is partly hidden by the surrounding sand as well.
+	ambient *= mix(0.6, 1.0, selfShadow);
+
+	float sandAbove = flying ? 0.0 : layerThickness(position.xz).x - (onRock ? rock.distance : sandDistance);
+	if (sandAbove > BURIED_DEPTH) {
+		ambient = -1.0;
+	}
+
+	sandParticleLight.particle[index] = vec4(sandOctahedralEncode(normal), sunVisibility, ambient);
+}

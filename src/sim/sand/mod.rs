@@ -14,7 +14,9 @@ pub mod detail_relaxation;
 pub mod detail_resources;
 pub mod detail_stamps;
 pub mod footsteps;
+pub mod particle_buffers;
 pub mod particles;
+pub mod pour;
 pub mod resources;
 pub mod sync;
 pub mod window;
@@ -42,6 +44,8 @@ pub struct SandFrame<'a> {
 	pub resources: &'a SandResources,
 	/// Optional reference rock centre (world).
 	pub rock: Option<glam::Vec3>,
+	/// Debug pour released this frame (particle system test emitter).
+	pub pour: Option<pour::SandPour>,
 }
 
 /// The detail window placement plus the GPU stages working on it. The two are separate fields

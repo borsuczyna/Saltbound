@@ -1,0 +1,239 @@
+#version 450
+// Main particle pass: advances every particle of [0, active) by one frame (fixed sub-steps),
+// decides state changes, deposits sand that came to rest on the sand, and compacts the
+// survivors into the scratch buffer (copied back to the front of the particle buffer by
+// sand_particle_gather.comp). Also accumulates the sun-space bounds of the survivors for the
+// shadow map and the residue population for its cap.
+//
+//   FLYING  -> SLIDING on rock or sand when it lands (impact spreads it sideways)
+//   SLIDING -> FLYING when it falls off a rock edge
+//   SLIDING on sand, at rest (or after SAND_MAX_SLIDE_TIME) -> deposited, slot freed
+//   SLIDING on rock, at rest, where the rock still holds less than its residue -> RESIDUE
+//   RESIDUE stays until the rock disappears
+//
+// Push constants: p0 = (frame dt (s), sub-steps, residue cap (particles), frame index)
+// Dispatch: indirect, words[SAND_WORD_SIMULATE_ARGS] (256 invocations per group).
+
+#define SAND_PARTICLES_WRITABLE
+#include "sand_deposit.glsl"
+#include "sand_particle_surface.glsl"
+#include "sand_particle_layer.glsl"
+#include "sand_particle_motion.glsl"
+
+layout(local_size_x = 256) in;
+
+const float REST_SPEED = 0.05;               // m/s
+const float SAND_SETTLE_TIME = 0.06;         // s at rest on sand before it joins the heightfield
+const float SAND_MAX_SLIDE_TIME = 0.4;       // s on sand before it joins the heightfield anyway
+const float ROCK_REST_TIME = 0.12;           // s at rest on rock before it may stick as residue
+const float RESIDUE_MAX_THICKNESS = 0.0016;  // m of residue a rough rock patch holds (~1 particle per cell)
+const float RESIDUE_FORCED_TIME = 6.0;       // s sliding on rock after which it sticks regardless
+const float MAX_FLIGHT_TIME = 12.0;          // s, then it is deposited below
+
+shared uint groupSurvivors;
+shared uint groupResidue;
+shared uint groupBase;
+shared uint groupBounds[6];
+
+float frameDt() {
+	return pc.p0.x;
+}
+
+int substepCount() {
+	return int(pc.p0.y + 0.5);
+}
+
+uint residueCap() {
+	return uint(pc.p0.z + 0.5);
+}
+
+uint frameIndex() {
+	return uint(pc.p0.w + 0.5);
+}
+
+uint hashUint(uint value) {
+	value ^= value >> 16;
+	value *= 0x7feb352du;
+	value ^= value >> 15;
+	value *= 0x846ca68bu;
+	value ^= value >> 16;
+
+	return value;
+}
+
+float hashFloat(uint value) {
+	return float(hashUint(value) >> 8) / 16777216.0;
+}
+
+uint orderedFromFloat(float value) {
+	uint bits = floatBitsToUint(value);
+
+	return (bits & 0x80000000u) != 0u ? ~bits : (bits | 0x80000000u);
+}
+
+// Per-particle identity from its birth position (stable across compaction and runs).
+uint particleSeed(vec2 anchor) {
+	return hashUint(floatBitsToUint(anchor.x) ^ hashUint(floatBitsToUint(anchor.y) + 0x9e3779b9u));
+}
+
+void setState(inout SandParticle particle, inout ParticleMotion motion, float state) {
+	if (particle.velocity.w != state) {
+		particle.velocity.w = state;
+		motion.stateTime = 0.0;
+		motion.restTime = 0.0;
+	}
+}
+
+// Advances one particle. Returns false when its volume went into the heightfield.
+bool advance(inout SandParticle particle, uint seed) {
+	vec2 clock = unpackHalf2x16(floatBitsToUint(particle.extra.y));
+	ParticleMotion motion;
+	motion.position = particle.position.xyz;
+	motion.velocity = particle.velocity.xyz;
+	motion.moisture = particle.extra.x;
+	motion.layerFraction = 0.15 + 0.85 * hashFloat(seed);
+	motion.stateTime = clock.x;
+	motion.restTime = clock.y;
+	motion.randomAngle = 6.2831853 * hashFloat(seed ^ hashUint(frameIndex()));
+	motion.support = SUPPORT_NONE;
+	motion.supportNormal = vec3(0.0, 1.0, 0.0);
+
+	float randomValue = hashFloat(seed + 0x68e31da4u * frameIndex());
+	float volume = particle.position.w;
+
+	if (particle.velocity.w == SAND_PARTICLE_STATE_RESIDUE) {
+		if (!particleRockEnabled()) {
+			setState(particle, motion, SAND_PARTICLE_STATE_FLYING);
+		} else {
+			motion.stateTime += frameDt();
+			particle.extra.y = uintBitsToFloat(packHalf2x16(vec2(max(motion.stateTime, 1e-3), 0.0)));
+			return true;
+		}
+	}
+
+	float dt = frameDt() / float(substepCount());
+	for (int substep = 0; substep < substepCount(); substep++) {
+		if (particle.velocity.w == SAND_PARTICLE_STATE_FLYING) {
+			flySubstep(motion, dt);
+			if (motion.support != SUPPORT_NONE) {
+				setState(particle, motion, SAND_PARTICLE_STATE_SLIDING);
+			}
+		} else if (!slideSubstep(motion, dt)) {
+			setState(particle, motion, SAND_PARTICLE_STATE_FLYING);
+		}
+
+		motion.stateTime += dt;
+		bool sliding = particle.velocity.w == SAND_PARTICLE_STATE_SLIDING;
+		motion.restTime = sliding && length(motion.velocity) < REST_SPEED ? motion.restTime + dt : 0.0;
+
+		if (sliding && motion.support == SUPPORT_SAND) {
+			if (motion.restTime > SAND_SETTLE_TIME || motion.stateTime > SAND_MAX_SLIDE_TIME) {
+				sandDepositVolume(motion.position.xz, volume, randomValue);
+				return false;
+			}
+		}
+
+		if (sliding && motion.support == SUPPORT_ROCK && motion.restTime > ROCK_REST_TIME) {
+			// Resting candidates of this spot share the room left in the residue layer, so the
+			// layer fills to its limit over a few frames instead of all at once.
+			vec2 layer = layerThickness(motion.position.xz);
+			// Rough, gently sloping parts of the rock hold a residue; steep flanks stay clean.
+			float gentle = smoothstep(0.7, 0.9, motion.supportNormal.y);
+			float holds = RESIDUE_MAX_THICKNESS * (1.0 - 0.8 * rockRoughPatch(motion.position)) * gentle;
+			float particleThickness = volume / (LAYER_CELL_SIZE * LAYER_CELL_SIZE);
+			float room = max(holds - layer.y, 0.0) / particleThickness;
+			float candidates = max((layer.x - layer.y) / particleThickness, 1.0);
+			float chance = 0.5 * clamp(room / candidates, 0.0, 1.0);
+			bool stick = hashFloat(seed ^ (frameIndex() * 0x27d4eb2fu + uint(substep))) < chance;
+			bool underCap = sandParticleControl.words[SAND_WORD_RESIDUE_PREVIOUS] < residueCap();
+			if (underCap && (stick || motion.stateTime > RESIDUE_FORCED_TIME)) {
+				setState(particle, motion, SAND_PARTICLE_STATE_RESIDUE);
+				motion.velocity = vec3(0.0);
+				break;
+			}
+		}
+
+		if (particle.velocity.w == SAND_PARTICLE_STATE_FLYING && motion.stateTime > MAX_FLIGHT_TIME) {
+			sandDepositVolume(motion.position.xz, volume, randomValue);
+			return false;
+		}
+	}
+
+	// Leaving the simulated domain: the sand joins the heightfield at the border.
+	float halfDomain = 0.5 * G.sim.x - cellSize();
+	if (any(greaterThan(abs(motion.position.xz), vec2(halfDomain)))) {
+		sandDepositVolume(clamp(motion.position.xz, vec2(-halfDomain), vec2(halfDomain)), volume, randomValue);
+		return false;
+	}
+
+	float speed = length(motion.velocity);
+	if (speed > MAX_SPEED) {
+		motion.velocity *= MAX_SPEED / speed;
+	}
+
+	particle.position.xyz = motion.position;
+	particle.velocity.xyz = motion.velocity;
+	particle.extra.y = uintBitsToFloat(packHalf2x16(vec2(max(motion.stateTime, 1e-3), motion.restTime)));
+
+	return true;
+}
+
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	uint localIndex = gl_LocalInvocationIndex;
+	if (localIndex == 0u) {
+		groupSurvivors = 0u;
+		groupResidue = 0u;
+		for (int bound = 0; bound < 6; bound += 2) {
+			groupBounds[bound] = 0xFFFFFFFFu;
+			groupBounds[bound + 1] = 0u;
+		}
+	}
+	barrier();
+
+	SandParticle particle;
+	bool alive = index < sandParticleControl.words[SAND_WORD_ACTIVE];
+	if (alive) {
+		particle = sandParticles.particle[index];
+		alive = particle.position.w > 0.0 && particle.velocity.w != SAND_PARTICLE_STATE_FREE;
+	}
+
+	if (alive) {
+		// First frame of a particle: remember where it was born (material anchor and identity).
+		if (floatBitsToUint(particle.extra.y) == 0u) {
+			particle.extra.zw = particle.position.xz;
+			atomicAdd(sandParticleControl.words[SAND_WORD_EMITTED_VOLUME], uint(particle.position.w * 1.0e9 + 0.5));
+		}
+		alive = advance(particle, particleSeed(particle.extra.zw));
+	}
+
+	uint slotInGroup = 0u;
+	if (alive) {
+		slotInGroup = atomicAdd(groupSurvivors, 1u);
+		if (particle.velocity.w == SAND_PARTICLE_STATE_RESIDUE) {
+			atomicAdd(groupResidue, 1u);
+		}
+
+		vec3 sunSpace = transpose(sandSunBasis(G.sunDir.xyz)) * particle.position.xyz;
+		for (int axis = 0; axis < 3; axis++) {
+			uint ordered = orderedFromFloat(sunSpace[axis]);
+			atomicMin(groupBounds[2 * axis], ordered);
+			atomicMax(groupBounds[2 * axis + 1], ordered);
+		}
+	}
+	barrier();
+
+	if (localIndex == 0u && groupSurvivors > 0u) {
+		groupBase = atomicAdd(sandParticleControl.words[SAND_WORD_SURVIVORS], groupSurvivors);
+		atomicAdd(sandParticleControl.words[SAND_WORD_RESIDUE], groupResidue);
+		for (int bound = 0; bound < 6; bound += 2) {
+			atomicMin(sandParticleControl.words[SAND_WORD_SUN_BOUNDS + uint(bound)], groupBounds[bound]);
+			atomicMax(sandParticleControl.words[SAND_WORD_SUN_BOUNDS + uint(bound) + 1u], groupBounds[bound + 1]);
+		}
+	}
+	barrier();
+
+	if (alive) {
+		sandParticleScratch.particle[groupBase + slotInGroup] = particle;
+	}
+}

@@ -1,0 +1,29 @@
+#version 450
+// Splats every particle lying on a surface (sliding or residue) into the hashed layer grid, so
+// the simulation pass knows the thickness and slope of the granular layer (see
+// sand_particle_layer.glsl). The grid is cleared on the transfer queue before this pass.
+//
+// Push constants: none.
+// Dispatch: indirect, words[SAND_WORD_SIMULATE_ARGS] (256 invocations per group over [0, active)).
+
+#define SAND_PARTICLES_WRITABLE
+#include "sand_particles.glsl"
+#include "sand_particle_layer.glsl"
+
+layout(local_size_x = 256) in;
+
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	if (index >= sandParticleControl.words[SAND_WORD_ACTIVE]) {
+		return;
+	}
+
+	SandParticle particle = sandParticles.particle[index];
+	float state = particle.velocity.w;
+	bool onSurface = state == SAND_PARTICLE_STATE_SLIDING || state == SAND_PARTICLE_STATE_RESIDUE;
+	if (particle.position.w <= 0.0 || !onSurface) {
+		return;
+	}
+
+	layerSplat(particle.position.xz, particle.position.w, state == SAND_PARTICLE_STATE_RESIDUE);
+}

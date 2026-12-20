@@ -188,6 +188,14 @@ impl App {
 			running.stats_frames = 0;
 		}
 
+		// ---- Development: SALTBOUND_SHOT_SERIES=250,256,... also saves <stem>_<frame>.png ----
+		if let (Some(path), Ok(series)) = (&self.args.screenshot, std::env::var("SALTBOUND_SHOT_SERIES")) {
+			let frame = running.game.frame;
+			if series.split(',').filter_map(|entry| entry.trim().parse::<u32>().ok()).any(|entry| entry == frame) {
+				let stem = path.trim_end_matches(".png");
+				running.renderer.save_screenshot(&format!("{stem}_{frame}.png"));
+			}
+		}
 		if let Some(path) = &self.args.screenshot {
 			let target_frame = self.args.screenshot_frame.unwrap_or_else(|| {
 				self.args.preset.as_deref().and_then(crate::preset::find).map_or(240, |preset| preset.frames)

@@ -9,6 +9,7 @@ pub mod globals;
 mod gpu_profiler;
 mod ocean;
 mod overlay;
+mod particle_draw;
 mod post;
 mod readback;
 mod scene;
@@ -73,6 +74,8 @@ pub struct FrameInput {
 	/// The player walks on the ground (not flying, swimming or in the air): feet leave prints.
 	pub player_walking: bool,
 	pub surface_height: f32,
+	/// Debug pour of sand particles released this frame.
+	pub sand_pour: Option<crate::sim::sand::pour::SandPour>,
 }
 
 /// Window of terrain / water cells read back from the GPU.

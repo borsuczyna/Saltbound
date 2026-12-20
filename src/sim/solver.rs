@@ -53,6 +53,7 @@ pub struct SandScene<'a> {
 	pub player_walking: bool,
 	pub rock: Option<glam::Vec3>,
 	pub resources: &'a super::sand::SandResources,
+	pub pour: Option<super::sand::pour::SandPour>,
 }
 
 pub struct Simulation {
@@ -211,6 +212,7 @@ impl Simulation {
 			player_walking: sand_scene.player_walking,
 			rock: sand_scene.rock,
 			resources: sand_scene.resources,
+			pour: sand_scene.pour,
 		};
 		self.sand.stages.record(&sand_frame, mark);
 		self.sand.window.mark_synced();

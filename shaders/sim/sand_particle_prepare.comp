@@ -1,0 +1,45 @@
+#version 450
+// First particle pass of the frame (one invocation). Fixes the range of slots to simulate,
+// writes the indirect dispatch arguments for it and resets the per-frame counters, dirty boxes
+// and shadow bounds that the following passes accumulate with atomics.
+//
+// Every particle emitted so far this frame (by clumps, spills or the debug emitter) lives in
+// slots [0, emitHead): the previous frame compacted its survivors to the front of the buffer.
+//
+// Push constants: none.
+// Dispatch: 1 x 1 x 1.
+
+#define SAND_PARTICLES_WRITABLE
+#include "sand_particles.glsl"
+
+layout(local_size_x = 1) in;
+
+const uint SIMULATE_GROUP_SIZE = 256u;
+const uint EMPTY_MIN = 0xFFFFFFFFu;
+
+void resetBox(uint firstWord) {
+	sandParticleControl.words[firstWord + 0u] = EMPTY_MIN;
+	sandParticleControl.words[firstWord + 1u] = EMPTY_MIN;
+	sandParticleControl.words[firstWord + 2u] = 0u;
+	sandParticleControl.words[firstWord + 3u] = 0u;
+}
+
+void main() {
+	// More emitted than fits wraps the ring and overwrites the oldest slots: process them all once.
+	uint activeCount = min(sandParticleControl.emitHead, sandParticleControl.capacity);
+	sandParticleControl.words[SAND_WORD_ACTIVE] = activeCount;
+	sandParticleControl.words[SAND_WORD_SIMULATE_ARGS + 0u] = (activeCount + SIMULATE_GROUP_SIZE - 1u) / SIMULATE_GROUP_SIZE;
+	sandParticleControl.words[SAND_WORD_SIMULATE_ARGS + 1u] = 1u;
+	sandParticleControl.words[SAND_WORD_SIMULATE_ARGS + 2u] = 1u;
+
+	sandParticleControl.words[SAND_WORD_SURVIVORS] = 0u;
+	sandParticleControl.words[SAND_WORD_RESIDUE_PREVIOUS] = sandParticleControl.words[SAND_WORD_RESIDUE];
+	sandParticleControl.words[SAND_WORD_RESIDUE] = 0u;
+
+	resetBox(SAND_WORD_DETAIL_BOX);
+	resetBox(SAND_WORD_COARSE_BOX);
+	for (uint index = 0u; index < 6u; index += 2u) {
+		sandParticleControl.words[SAND_WORD_SUN_BOUNDS + index] = EMPTY_MIN;
+		sandParticleControl.words[SAND_WORD_SUN_BOUNDS + index + 1u] = 0u;
+	}
+}

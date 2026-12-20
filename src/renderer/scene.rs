@@ -2,6 +2,7 @@
 
 use ash::vk;
 
+use super::particle_draw::ParticleDraw;
 use super::terrain_clipmap::{clipmap_constants, record_clipmap_draw};
 use super::targets::{RenderTargets, DEPTH_FORMAT, HDR_FORMAT};
 use crate::sim::dispatch::{push, Dispatcher};
@@ -20,6 +21,7 @@ pub struct ScenePipelines {
 	handful: vk::Pipeline,
 	rock: vk::Pipeline,
 	water: vk::Pipeline,
+	particles: ParticleDraw,
 }
 
 impl ScenePipelines {
@@ -53,13 +55,15 @@ impl ScenePipelines {
 			layout,
 			&GraphicsDesc::new("rock.vert", "rock.frag", &opaque_colors).with_depth(DEPTH_FORMAT, true, true),
 		);
-		Self { sky, terrain, handful, rock, water }
+		let particles = ParticleDraw::new(context, descriptors);
+		Self { sky, terrain, handful, rock, water, particles }
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {
 		for pipeline in [self.sky, self.terrain, self.handful, self.rock, self.water] {
 			unsafe { context.device.destroy_pipeline(pipeline, None) };
 		}
+		self.particles.destroy(context);
 	}
 }
 
@@ -125,6 +129,7 @@ impl ScenePipelines {
 		variant: usize,
 		resolution: u32,
 		show_rock: bool,
+		particle_control: vk::Buffer,
 	) {
 		let context = dispatcher.context;
 		let command_buffer = dispatcher.command_buffer;
@@ -142,6 +147,7 @@ impl ScenePipelines {
 			dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.rock, variant, &none);
 			unsafe { context.device.cmd_draw(command_buffer, 3, 1, 0, 0) };
 		}
+		self.particles.record(dispatcher, variant, particle_control);
 		// Render before the scene copy so submerged parcels refract with the bed.
 		dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.handful, variant, &none);
 		unsafe { context.device.cmd_draw(command_buffer, 6, 128 * 12, 0, 0) };

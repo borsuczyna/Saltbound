@@ -9,6 +9,7 @@ use crate::cli::Args;
 use crate::input::Input;
 use crate::player::Player;
 use crate::renderer::{Feedback, FrameInput};
+use crate::sim::sand::pour::{self, SandPour};
 use crate::sim::tools::{deposit_profile_integral, Inventory, ToolCommand, ToolMode};
 use crate::world::heightfield::HeightField;
 use crate::world::island::Island;
@@ -41,6 +42,8 @@ pub struct Game {
 	pub script_tool: Option<String>,
 	pub frame: u32,
 	domain_size: f32,
+	/// Debug sand pour waiting for its release frame (particle system tests).
+	pending_pour: Option<(u32, SandPour)>,
 }
 
 impl Game {
@@ -81,6 +84,20 @@ impl Game {
 			seaward.x * rotation.cos() - seaward.y * rotation.sin(),
 			seaward.x * rotation.sin() + seaward.y * rotation.cos(),
 		);
+		// ---- Sand particle debug pour (presets "pour_*") ----
+		let mut rock = args.rock;
+		let rock_position = Self::shore_rock(island);
+		let mut pending_pour = None;
+		if let Some(setup) = args.preset.as_deref().and_then(pour::setup_for) {
+			let ground = |point: Vec2| field.height_at(point);
+			let (rig, disc) = pour::preset_rig(setup, spawn, seaward, ground, rock_position, sun_direction);
+			player.feet = rig.eye - Vec3::Y * 1.75;
+			camera.yaw = rig.yaw;
+			camera.pitch = rig.pitch;
+			rock |= setup.target == pour::PourTarget::Rock;
+			pending_pour = Some((setup.release_frame, disc));
+		}
+		// ---- /Sand particle debug pour ----
 		Self {
 			camera,
 			player,
@@ -95,13 +112,14 @@ impl Game {
 			global_illumination: args.global_illumination,
 			screen_ao: args.screen_ao,
 			glossy_rays: args.glossy_rays,
-			rock: args.rock,
-			rock_position: Self::shore_rock(island),
+			rock,
+			rock_position,
 			show_stats: true,
 			time: 0.0,
 			script_tool,
 			frame: 0,
 			domain_size: 160.0,
+			pending_pour,
 		}
 	}
 
@@ -147,6 +165,12 @@ impl Game {
 			self.brush_radius = (self.brush_radius * (1.0 + input.wheel * 0.12)).clamp(MIN_RADIUS, MAX_RADIUS);
 		}
 
+		// ---- Sand particle debug pour: P drops a clump-sized disc above the reticle ----
+		if input.just_pressed(KeyCode::KeyP) {
+			if let Some(hit) = self.raycast_sand() {
+				self.pending_pour = Some((self.frame + 1, SandPour::clump_above(hit, 0.4)));
+			}
+		}
 		if input.just_pressed(KeyCode::KeyF) {
 			self.player.fly_mode = !self.player.fly_mode;
 		}
@@ -282,6 +306,7 @@ impl Game {
 			player_feet,
 			player_walking,
 			surface_height: surface.unwrap_or(0.0),
+			sand_pour: self.take_due_pour(),
 		}
 	}
 
@@ -298,6 +323,14 @@ impl Game {
 		(feet, grounded && !self.player.fly_mode && !self.player.swimming)
 	}
 	// ---- /Sand detail ----
+	/// The debug pour whose release frame has come, if any.
+	fn take_due_pour(&mut self) -> Option<SandPour> {
+		let (frame, _) = self.pending_pour?;
+		if self.frame < frame {
+			return None;
+		}
+		self.pending_pour.take().map(|(_, disc)| disc)
+	}
 
 	pub fn domain_size(&self) -> f32 {
 		self.domain_size

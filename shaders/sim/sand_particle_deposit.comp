@@ -1,0 +1,76 @@
+#version 450
+// Applies and clears the deposit images inside this frame's dirty boxes (see sand_deposit.glsl):
+//   mode 0: iSandDeposit (global detail texels)  -> added to iSandDetail
+//   mode 1: iCoarseDeposit (sim cells outside the window) -> added to the sand height in iTsrc
+// Runs after every particle pass and before the detail RESOLVE, which carries the detail
+// heights into the sim heightfield.
+//
+// Push constants: p0 = (mode, 0, 0, 0)
+// Dispatch: indirect, words[SAND_WORD_DETAIL_DEPOSIT_ARGS] or [SAND_WORD_COARSE_DEPOSIT_ARGS]
+//           (8 x 8 invocations per group over the inclusive box).
+
+#define SAND_PARTICLES_WRITABLE
+#include "sand_particles.glsl"
+#include "sand_detail_editing.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const int MODE_DETAIL = 0;
+const int MODE_COARSE = 1;
+
+// Deposit thickness (m) at which the texel counts as entirely fresh, loose sand.
+const float LOOSE_DEPOSIT_DEPTH = 0.015;
+
+void main() {
+	int mode = int(pc.p0.x + 0.5);
+	uint boxWord = mode == MODE_DETAIL ? SAND_WORD_DETAIL_BOX : SAND_WORD_COARSE_BOX;
+	uvec2 low = uvec2(sandParticleControl.words[boxWord], sandParticleControl.words[boxWord + 1u]);
+	uvec2 high = uvec2(sandParticleControl.words[boxWord + 2u], sandParticleControl.words[boxWord + 3u]);
+	uvec2 position = low + gl_GlobalInvocationID.xy;
+	if (any(greaterThan(position, high))) {
+		return;
+	}
+
+	ivec2 coordinate = ivec2(position);
+	if (mode == MODE_DETAIL) {
+		if (!detailTexelInWindow(coordinate)) {
+			return;
+		}
+
+		ivec2 slot = detailSlot(coordinate);
+		uint units = imageLoad(iSandDeposit, slot).r;
+		if (units == 0u) {
+			return;
+		}
+
+		float added = float(units) / DETAIL_DEPOSIT_SCALE;
+		float height = imageLoad(iSandDetail, slot).r;
+		imageStore(iSandDetail, slot, vec4(height + added));
+		imageStore(iSandDeposit, slot, uvec4(0u));
+
+		// Settled grains form an uncompacted, loose layer: the relaxation sees a lower
+		// critical angle and the shading loses the packed-sand look.
+		float freshness = clamp(added / LOOSE_DEPOSIT_DEPTH, 0.0, 1.0);
+		vec4 aux = imageLoad(iSandDetailAux, slot);
+		aux.g *= 1.0 - freshness;
+		aux.b = max(aux.b, freshness);
+		imageStore(iSandDetailAux, slot, aux);
+
+		sandDetailMarkActive(coordinate, STAMP_ACTIVE_FRAMES);
+		return;
+	}
+
+	if (!cellInBounds(coordinate)) {
+		return;
+	}
+
+	uint units = imageLoad(iCoarseDeposit, coordinate).r;
+	if (units == 0u) {
+		return;
+	}
+
+	vec4 sand = imageLoad(iTsrc, coordinate);
+	sand.r += float(units) / DETAIL_DEPOSIT_SCALE;
+	imageStore(iTsrc, coordinate, sand);
+	imageStore(iCoarseDeposit, coordinate, uvec4(0u));
+}

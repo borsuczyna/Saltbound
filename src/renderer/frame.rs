@@ -178,6 +178,7 @@ impl Renderer {
 			player_walking: input.player_walking,
 			rock: input.rock,
 			resources: &self.sim_resources.sand,
+			pour: input.sand_pour,
 		};
 		self.simulation.record(&dispatcher, dt, &input.tool, &sand_scene, &mut |label| {
 			profiler.mark(context, command_buffer, slot, label)
@@ -189,7 +190,8 @@ impl Renderer {
 			self.profiler.mark(context, command_buffer, slot, "gi");
 		}
 
-		self.scene.record_opaque(&dispatcher, &self.targets, variant, self.resolution, input.rock.is_some());
+		let particle_control = self.sim_resources.sand.particle_control.buffer;
+		self.scene.record_opaque(&dispatcher, &self.targets, variant, self.resolution, input.rock.is_some(), particle_control);
 		self.profiler.mark(context, command_buffer, slot, "opaque");
 		self.copy_depth_for_water(command_buffer);
 		if self.screen_ao.radius(input.screen_ao) > 0.0 {
