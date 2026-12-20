@@ -5,6 +5,8 @@
 // push constants: p0.x = wave repeat period in seconds (0 = off; quantizes omega to multiples of 2pi/T so the
 //                 whole field loops seamlessly).
 // Grid convention (fft-shifted): kx = 2pi (x-N/2)/L, kz = 2pi (y-N/2)/L; x=0 / y=0 rows are zeroed in h0.
+// Travel direction: with the +exponent inverse FFT, h0(k) e^{-iwt} is a wave moving along +k, so the spectrum's
+// wind direction is the direction the waves travel in (h0 is concentrated around it).
 // Output (iOceanSpec): xy = H + i*Dx, zw = Dz  (all complex, hermitian in k, so the inverse FFT of xy has
 // real part = height, imag part = Dx; the inverse FFT of zw is real = Dz).
 // Sign: with the +exponent inverse FFT, a crest-pulling (choppy) horizontal displacement is D = +i (k/|k|) H
@@ -38,7 +40,7 @@ void main() {
         float t = G.camPos.w * G.oceanCfg.w;
         float ph = mod(w * t, 2.0 * PI);   // keep phase small for fp32 accuracy
         vec2 e = vec2(cos(ph), sin(ph));
-        vec2 H = cmul(h0.xy, e) + cmul(h0.zw, vec2(e.x, -e.y));
+        vec2 H = cmul(h0.xy, vec2(e.x, -e.y)) + cmul(h0.zw, e);
         vec2 iH = vec2(-H.y, H.x);         // i * H
         outH = H;
         outDx = iH * (k.x / kl);

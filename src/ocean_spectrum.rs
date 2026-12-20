@@ -93,8 +93,10 @@ fn jonswap_k(k: f32, u: f32, fetch: f32) -> f32 {
 /// Longuet-Higgins / Mitsuyasu spreading D(theta) = Gamma cos^{2s}(theta/2), normalized over the circle.
 /// s follows Hasselmann: s_p (k/kp)^mu, mu=5 below / -2.5 above the peak (broader at high k).
 fn spread(theta: f32, k: f32, kp: f32) -> f32 {
-    let sp = 10.0f32;
-    let s = (sp * (k / kp).powf(if k < kp { 5.0 } else { -2.5 })).clamp(1.5, 40.0);
+    // Narrow spreading (reference: long-crested sea, cos^2s with s >= 10 near the peak); the short chop
+    // stays moderately directional instead of turning isotropic.
+    let sp = 16.0f32;
+    let s = (sp * (k / kp).powf(if k < kp { 5.0 } else { -2.5 })).clamp(6.0, 40.0);
     let c = (0.5 * theta).cos().max(0.0);
     let s64 = s as f64;
     // integral_{-pi}^{pi} cos^{2s}(t/2) dt = 2 sqrt(pi) Gamma(s+1/2)/Gamma(s+1)

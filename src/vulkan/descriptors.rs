@@ -62,6 +62,8 @@ pub mod binding {
 	pub const TAA_DEPTH: u32 = 82;
 	pub const TAA_OUTPUT_STORE: u32 = 83;
 	// ---- /A5 ----
+	// ---- Water (reserved range 110-119) ----
+	pub const WATER_CLIMATE: u32 = 110;
 }
 
 /// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
@@ -97,6 +99,8 @@ pub struct BindingSources<'a> {
 	pub taa_depth: &'a Image,
 	pub taa_output: &'a Image,
 	// ---- /A5 ----
+	// ---- Water ----
+	pub water_climate: &'a Buffer,
 }
 
 pub struct Samplers {
@@ -178,6 +182,8 @@ impl GlobalDescriptors {
 			add(index, Kind::STORAGE_IMAGE);
 		}
 		// ---- /A5 ----
+		// ---- Water ----
+		add(WATER_CLIMATE, Kind::STORAGE_BUFFER);
 
 		unsafe {
 			let layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&layout_bindings);
@@ -199,7 +205,7 @@ impl GlobalDescriptors {
 				vk::DescriptorPoolSize::default().ty(Kind::UNIFORM_BUFFER_DYNAMIC).descriptor_count(count),
 				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 20),
 				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 28),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 4),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 5),
 			];
 			let pool_info = vk::DescriptorPoolCreateInfo::default()
 				.max_sets(count)
@@ -376,6 +382,8 @@ impl GlobalDescriptors {
 		list.push(sampled(TAA_DEPTH, sources.taa_depth, samplers.nearest_clamp));
 		list.push(storage(TAA_OUTPUT_STORE, sources.taa_output));
 		// ---- /A5 ----
+		// ---- Water ----
+		list.push(buffer(WATER_CLIMATE, Kind::STORAGE_BUFFER, sources.water_climate, vk::WHOLE_SIZE));
 		list
 	}
 

@@ -7,6 +7,7 @@ use super::globals::{Globals, GlobalsInput, GLOBALS_STRIDE};
 use super::post::PostSettings;
 use super::readback::{record_copies, WINDOW_SIZE};
 use super::{Feedback, FrameInput, Renderer, WindowUpdate};
+use crate::sim::climate::record_climate_update;
 use crate::sim::dispatch::Dispatcher;
 use crate::vulkan::commands::{memory_barrier, transition_image, transition_raw};
 use crate::vulkan::swapchain::Swapchain;
@@ -167,6 +168,7 @@ impl Renderer {
 		self.profiler.mark(context, command_buffer, slot, "atmosphere");
 		let profiler = &mut self.profiler;
 		self.simulation.record(&dispatcher, dt, &input.tool, &mut |label| profiler.mark(context, command_buffer, slot, label));
+		record_climate_update(&dispatcher, &self.sim_resources.climate, &self.simulation.climate());
 		let variant = self.simulation.parity.variant();
 		self.lighting.record_frame(&dispatcher, variant, input);
 		self.profiler.mark(context, command_buffer, slot, "light_cache");

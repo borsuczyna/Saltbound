@@ -14,10 +14,12 @@ const float WATER_MIN_DEPTH = 0.004;
 const float WATER_FULL_DEPTH = 0.06;
 const float WATER_DOMAIN_BLEND = 0.1;              // fraction of the domain size used as FFT blend band
 
-// Absorption per meter (red dies first) and in-scatter albedo (desaturated blue-green).
+// Absorption per meter (red dies first): 0.3 m of water is nearly colourless over sand.
 const vec3 WATER_ABSORPTION = vec3(0.45, 0.07, 0.04);
-const vec3 WATER_SCATTER_ALBEDO = vec3(0.05, 0.16, 0.14);
-const vec3 WATER_SAND_TINT = vec3(0.42, 0.33, 0.20);
+// In-scatter albedo: 2 - 4 m of clear water reads saturated turquoise (reference linear ~(0.15, 0.3, 0.33)).
+const vec3 WATER_SCATTER_ALBEDO = vec3(0.04, 0.20, 0.20);
+// Suspended sand scatters tan-orange light; only visible at high concentration (bores, impacts).
+const vec3 WATER_SEDIMENT_SCATTER = vec3(0.35, 0.22, 0.12);
 
 // ---- Sim domain ----------------------------------------------------------------------------
 

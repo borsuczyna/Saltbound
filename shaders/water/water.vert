@@ -4,6 +4,7 @@
 // pc.p0 = (segments, rings, innerRadius, outerRadius)
 
 #include "water_common.glsl"
+#include "water_far_swell.glsl"
 
 layout(location = 0) out vec3 outWorldPos;
 layout(location = 1) out vec2 outSimUV;
@@ -44,10 +45,11 @@ vec2 gridPositionXZ() {
 	return G.camPos.xz + radius * vec2(cos(angle), sin(angle));
 }
 
-// FFT ocean position with horizontal choppiness faded in the distance.
+// FFT ocean position with horizontal choppiness faded in the distance, plus the long-crested swell.
 vec3 oceanSurfacePosition(vec2 xz, float distanceToCamera) {
 	vec3 displacement = oceanDisplacement(xz);
 	displacement.xz *= 1.0 - smoothstep(1500.0, 6000.0, distanceToCamera);
+	displacement.y += farSwellHeight(xz, distanceToCamera);
 	return vec3(xz.x, 0.0, xz.y) + displacement;
 }
 

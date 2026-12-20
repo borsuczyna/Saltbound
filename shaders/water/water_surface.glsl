@@ -1,4 +1,4 @@
-// Water surface attributes: blended sim/FFT normal and foam coverage + foam shading.
+// Water surface attributes: open-ocean normal, FFT foam coverage and foam lighting.
 // Include after water_common.glsl.
 #ifndef WATER_SURFACE_GLSL
 #define WATER_SURFACE_GLSL
@@ -11,17 +11,8 @@ vec2 waterSlopeFromNormal(vec3 normal) {
 	return -normal.xz / max(normal.y, 1e-3);
 }
 
-// Central-difference slope of the simulated surface, spacing = cell size.
-vec2 waterSimSlope(vec2 uv) {
-	float cell = G.sim.z;
-	float uvStep = cell / G.sim.x;
-	float dx = waterSimSurface(uv + vec2(uvStep, 0.0)) - waterSimSurface(uv - vec2(uvStep, 0.0));
-	float dz = waterSimSurface(uv + vec2(0.0, uvStep)) - waterSimSurface(uv - vec2(0.0, uvStep));
-	return clamp(vec2(dx, dz) / (2.0 * cell), vec2(-1.5), vec2(1.5));
-}
-
 // Filtered ocean surface of this fragment, computed once (derivatives need uniform control flow, so it is first
-// evaluated by waterSurfaceNormal and reused by the foam code).
+// evaluated by shoreSurfaceNormal and reused by the foam code).
 OceanFiltered gWaterOcean;
 bool gWaterOceanReady = false;
 
@@ -34,14 +25,8 @@ OceanFiltered waterOceanFiltered(vec2 xz, float distanceToCamera) {
 	return gWaterOcean;
 }
 
-// Final surface normal: sim gradient + ocean detail inside the domain, pure ocean outside.
-vec3 waterSurfaceNormal(vec2 xz, vec2 uv, float distanceToCamera, float simWeight, float depth) {
-	vec2 oceanSlope = waterOceanFiltered(xz, distanceToCamera).slope;
-	float shallowDamping = mix(0.25, 1.0, smoothstep(0.05, 0.6, depth));
-	float detailScale = mix(1.0, 0.3 * shallowDamping, simWeight);
-	vec2 slope = oceanSlope * detailScale;
-
-	if (simWeight > 0.0) slope += waterSimSlope(uv) * simWeight;
+// Open-ocean normal from a surface slope.
+vec3 waterOpenOceanNormal(vec2 xz, vec2 slope) {
 	vec3 normal = normalize(vec3(-slope.x, 1.0, -slope.y));
 
 	// At grazing angles waves would tilt the normal away from the viewer, which shows as dark dashes along the
@@ -72,11 +57,19 @@ float waterFoamCoverage(vec2 xz, vec2 uv, float simWeight) {
 	return clamp(mix(oceanCoverage, simCoverage, simWeight), 0.0, 1.0);
 }
 
+// Lit foam. Bubble foam is bright but not blown out: in the reference midday swash foam is only ~1.25x the
+// dry sand next to it, so the albedo sits just above the sand's (~0.6).
+const vec3 WATER_FOAM_ALBEDO = vec3(0.76, 0.77, 0.77);
+// Foam is a thick multiple-scattering layer: sunlight diffuses round to faces turned away from the sun,
+// so a backlit breaker face stays white instead of turning into a dark sky-lit band.
+const float WATER_FOAM_DIFFUSE_SHARE = 0.4;
+
 vec3 waterFoamColor(vec3 normal) {
 	vec3 sunIlluminance = atmoSunIlluminanceAtGround(G.sunDir.y);
-	float sunFacing = max(dot(normal, G.sunDir.xyz), 0.0);
+	float cosine = dot(normal, G.sunDir.xyz);
+	float sunFacing = mix(max(cosine, 0.0), 0.5 + 0.5 * cosine, WATER_FOAM_DIFFUSE_SHARE);
 	vec3 light = sunIlluminance * (sunFacing / WATER_PI) + atmoShIrradiance(normal);
-	return vec3(0.88, 0.9, 0.9) * light;
+	return WATER_FOAM_ALBEDO * light;
 }
 
 #endif

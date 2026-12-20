@@ -68,8 +68,10 @@ float updateMoisture(float moisture, float depth, float sandHeight, float dt) {
 		float drainTarget = max(equilibrium, 0.72);
 		float drained = moisture > drainTarget ? (drainTarget - moisture) * min(1.0, pc.p2.z * dt) : 0.0;
 		float wetter = moisture + drained;
+		// The briefly wetted fringe of a run-up holds little water and dries about twice as fast.
+		float fringe = 1.0 - smoothstep(0.45, 0.7, wetter);
 
-		return wetter + (equilibrium - wetter) * min(1.0, evaporationRate * dt);
+		return wetter + (equilibrium - wetter) * min(1.0, evaporationRate * (1.0 + fringe) * dt);
 	}
 
 	return moisture;

@@ -15,11 +15,15 @@
 //
 // Momentum advection (upwind, water_advection.glsl) scaled by p1.y is added to the face acceleration.
 //
+// Spilling breakers (water_breaking.glsl): cells flagged in W.a by water_update add an eddy viscosity that
+// diffuses the face velocities across the breaking front.
+//
 // Push constants: p0 = (dt, manningN, viscosity, dragRate), p1 = (roughnessDamping, advectionStrength, 0, 0)
 // Dispatch: ceil(N/8) x ceil(N/8) x 1.
 
 #include "sim_common.glsl"
 #include "water_advection.glsl"
+#include "water_breaking.glsl"
 #include "water_swell.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -31,14 +35,16 @@ const float MIN_SPEED_CAP = 0.5;
 
 // New outflow through one face with semi-implicit Manning friction. Domain edges carry no flux.
 float updateFaceFlux(ivec2 cell, ivec2 offset, float oldFlux, float surfaceHeight, float bedHeight,
-		float depth, float dt, float manningN, float viscosity, float dragRate, float advectionStrength) {
+		vec4 water, float dt, float manningN, float viscosity, float dragRate, float advectionStrength) {
 	ivec2 neighbourCell = cell + offset;
 	if (!cellInBounds(neighbourCell)) {
 		return 0.0;
 	}
 
+	float depth = water.r;
 	float neighbourBed = imageLoad(iTsrc, neighbourCell).r;
-	float neighbourDepth = imageLoad(iW, neighbourCell).r;
+	vec4 neighbourWater = imageLoad(iW, neighbourCell);
+	float neighbourDepth = neighbourWater.r;
 	float neighbourSurface = neighbourBed + neighbourDepth;
 
 	float surfaceDifference = surfaceHeight - neighbourSurface;
@@ -50,9 +56,11 @@ float updateFaceFlux(ivec2 cell, ivec2 offset, float oldFlux, float surfaceHeigh
 	float convective = faceConvectiveAcceleration(cell, offset, depth, neighbourDepth);
 	convective = clamp(dt * convective, -ADVECTION_MAX_DELTA_SPEED, ADVECTION_MAX_DELTA_SPEED);
 
+	float breaking = breakingFaceDischarge(cell, offset, water.a, neighbourWater.a, faceDepth, dt);
+
 	float accelerated = oldFlux * (1.0 - clamp(dragRate * dt, 0.0, 0.5))
 			+ dt * GRAV * faceDepth * surfaceDifference / cellSize() + diffusive
-			+ faceDepth * convective * advectionStrength;
+			+ faceDepth * convective * advectionStrength + breaking;
 	float friction = 1.0 + dt * GRAV * manningN * manningN * abs(oldFlux)
 			/ pow(max(faceDepth, MIN_FRICTION_DEPTH), 7.0 / 3.0);
 
@@ -92,7 +100,8 @@ void main() {
 	float roughnessDamping = pc.p1.x;
 	float advectionStrength = pc.p1.y;
 
-	float depth = imageLoad(iW, cell).r;
+	vec4 water = imageLoad(iW, cell);
+	float depth = water.r;
 	float bedHeight = imageLoad(iTsrc, cell).r;
 	float surfaceHeight = bedHeight + depth;
 
@@ -103,7 +112,7 @@ void main() {
 	vec4 newFlux;
 	for (int face = 0; face < 4; ++face) {
 		newFlux[face] = updateFaceFlux(cell, EDGE_OFFSETS[face], oldFlux[face], surfaceHeight,
-				bedHeight, depth, dt, manningN, viscosity, dragRate, advectionStrength);
+				bedHeight, water, dt, manningN, viscosity, dragRate, advectionStrength);
 	}
 
 	// p2 = boundary strength, amplitude, period, simulation time.

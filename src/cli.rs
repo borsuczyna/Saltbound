@@ -10,6 +10,9 @@ pub struct Args {
 	/// Save a screenshot (PNG) after `screenshot_frame` frames, then exit.
 	pub screenshot: Option<String>,
 	pub screenshot_frame: Option<u32>,
+	/// With `--screenshot`: keep capturing every `sequence_interval` frames, `sequence_count` images in total.
+	pub sequence_interval: u32,
+	pub sequence_count: u32,
 	/// Named camera / sun preset (see `preset.rs`).
 	pub preset: Option<String>,
 	/// Render every preset in ONE run into this directory (<preset>.png), then exit.
@@ -35,6 +38,8 @@ impl Args {
 			validation: cfg!(debug_assertions),
 			screenshot: None,
 			screenshot_frame: None,
+			sequence_interval: 0,
+			sequence_count: 1,
 			preset: None,
 			shoot_all: None,
 			camera_position: None,
@@ -58,6 +63,8 @@ impl Args {
 				"--no-validation" => args.validation = false,
 				"--screenshot" => args.screenshot = Some(value()),
 				"--frames" => args.screenshot_frame = value().parse().ok(),
+				"--every" => args.sequence_interval = value().parse().unwrap_or(0),
+				"--count" => args.sequence_count = value().parse().unwrap_or(1).max(1),
 				"--preset" => args.preset = Some(value()),
 				"--shoot-all" => args.shoot_all = Some(value()),
 				"--pos" => args.camera_position = Some(parse_floats::<3>(&value())),

@@ -1,16 +1,20 @@
 #version 450
-// Virtual-pipe shallow water, step 2: integrate depth from face fluxes and derive velocity.
+// Virtual-pipe shallow water, step 2: integrate depth from face fluxes, derive velocity and detect breaking.
 // In place on iW (only the own cell's W is read/written; neighbours are read via iFlux).
-// Near the domain edge, depth relaxes toward the FFT ocean surface and the flux pass drives momentum.
 //
-// The boundary acts as a wave-maker: depth relaxes to FFT chop plus the periodic swell (water_swell.glsl).
+// The boundary acts as a wave-maker: near the domain edge depth relaxes towards the periodic swell
+// (water_swell.glsl) and the flux pass drives its momentum. Wind chop is not forced into the solver; it is
+// rendered as normal detail only, so the simulated swell stays long-crested.
+//
+// W.a receives the breaking intensity (water_breaking.glsl) from the surface rise rate of this substep.
 //
 // Push constants: p0 = (dt, boundaryStrength, swellAmplitude, swellPeriod), p1 = (simTime, 0, 0, 0)
 // Dispatch: ceil(N/8) x ceil(N/8) x 1. Run after water_flux.
 // Flux order per cell: (-x, +x, -z, +z).
 
 #include "sim_common.glsl"
-#include "ocean.glsl"
+#include "water_advection.glsl"
+#include "water_breaking.glsl"
 #include "water_swell.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -63,12 +67,13 @@ void main() {
 
 	float depth = max(water.r + dt / dx * (inflow - outflow), 0.0);
 	vec2 velocity = cellDischarge(cell, ownFlux) / max(depth, MIN_VELOCITY_DEPTH);
+	float surfaceRiseRate = (depth - water.r) / max(dt, 1.0e-5);
 
 	vec2 worldXZ = cellToWorld(cell);
 	float relaxation = clamp(boundaryStrength * boundaryWeight(worldXZ) * dt, 0.0, 1.0);
 	if (relaxation > 0.0) {
 		float bedHeight = imageLoad(iTsrc, cell).r;
-		float targetSurface = 0.4 * oceanHeight(worldXZ) + swellState(worldXZ, swellAmplitude, swellPeriod, simTime).x;
+		float targetSurface = swellState(worldXZ, swellAmplitude, swellPeriod, simTime).x;
 		float targetDepth = max(targetSurface - bedHeight, 0.0);
 
 		depth += (targetDepth - depth) * relaxation;
@@ -85,5 +90,8 @@ void main() {
 		depth = 0.0;
 	}
 
-	imageStore(iW, cell, vec4(depth, velocity, water.a));
+	// The wave-maker band forces the surface; it never breaks there.
+	float breaking = breakingIntensity(surfaceRiseRate, depth, water.a, dt) * (1.0 - boundaryWeight(worldXZ));
+
+	imageStore(iW, cell, vec4(depth, velocity, breaking));
 }
