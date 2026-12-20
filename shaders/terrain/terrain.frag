@@ -5,6 +5,7 @@
 #include "terrain_common.glsl"
 #include "terrain_shadow.glsl"
 #include "handful.glsl"
+#include "path_trace.glsl"
 #include "terrain_lighting.glsl"
 #include "sand_material.glsl"
 #include "pbr.glsl"
@@ -81,7 +82,7 @@ void main() {
 	vec3 sunDir = normalize(G.sunDir.xyz);
 	vec3 sunIlluminance = atmoSunIlluminanceAtGround(sunDir.y);
 	float shadow = terrainSunShadow(worldPos, normalize(heightfieldNormal(worldPos.xz)));
-	shadow *= scoopVisibility(worldPos, sunDir);
+	shadow *= scoopVisibility(worldPos, sunDir) * ptRockVisibility(worldPos, sunDir);
 	float ambientOcclusion = terrainAmbientOcclusion(worldPos, normal) * surface.occlusion;
 
 	// Water column above the sand: attenuates and focuses the light.
@@ -103,6 +104,15 @@ void main() {
 	vec3 diffuse = surface.albedo / PBR_PI * sunLight * diffuseTerm * (1.0 - surfaceFresnel);
 	vec3 ambient = sandIndirectLight(worldPos, normal, surface.albedo, ambientOcclusion, sunIlluminance, ambientVisibility);
 
+	// Raster primary, stochastic diffuse secondary paths near the camera.
+	// Keep the cached solution for the distant beach and submerged bed.
+	float traceWeight = ptEnabled() && !submerged ? 1.0 - smoothstep(13.0, 23.0, viewDistance) : 0.0;
+	if (traceWeight > 0.0) {
+		vec3 baseNormal = normalize(vec3(-field.baseSlope.x, 1.0, -field.baseSlope.y));
+		vec3 gi = ptDiffuse(worldPos, baseNormal, 0.0);
+		ambient = mix(ambient, gi * surface.albedo * surface.occlusion * (1.0-surfaceFresnel), traceWeight);
+	}
+
 	// Specular: the glossy film sees the smooth normal, grains show through where it is thin.
 	vec3 specularNormal = normalize(mix(normal, surface.specularNormal, surface.filmWeight));
 	vec3 sunSpecular = sunLight * specularGgx(specularNormal, viewDir, sunDir, surface.roughness, f0);
@@ -113,7 +123,14 @@ void main() {
 	float specularNDotV = max(dot(specularNormal, viewDir), 1e-3);
 	float reflectionFade = 1.0 - smoothstep(FILM_MAX_DEPTH, FILM_MAX_DEPTH * 3.0, columnDepth);
 	float reflectionWeight = fresnelSchlickRoughness(specularNDotV, f0, surface.roughness) * surface.wetness * reflectionFade;
-	vec3 skyReflection = atmoSkyRadiance(reflected) * reflectionWeight * mix(0.4, 1.0, ambientOcclusion);
+	vec3 environment = atmoSkyRadiance(reflected);
+	if (traceWeight > 0.0 && surface.filmWeight > 0.02) {
+		vec3 gloss = normalize(mix(reflect(-viewDir,specularNormal),
+				ptCosine(specularNormal,ptRandom(4.0)),surface.roughness*surface.roughness));
+		vec3 traced = ptRadiance(worldPos + specularNormal*0.018,gloss,true,5.0);
+		environment = mix(environment,traced,traceWeight*surface.filmWeight);
+	}
+	vec3 skyReflection = environment * reflectionWeight * mix(0.4, 1.0, ambientOcclusion);
 
 	float nDotL = max(dot(normal, sunDir), 0.0);
 	vec3 sparkleLight = sunLight * sandGlint(surface, viewDir, sunDir) * 0.02 * nDotL;

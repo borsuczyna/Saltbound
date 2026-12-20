@@ -32,6 +32,9 @@ pub struct Game {
 	pub exposure: f32,
 	fixed_exposure: bool,
 	pub debug_mode: u32,
+	pub path_trace: bool,
+	pub rock: bool,
+	pub rock_position: Vec3,
 	pub show_stats: bool,
 	pub time: f32,
 	pub script_tool: Option<String>,
@@ -89,12 +92,28 @@ impl Game {
 			exposure: args.exposure.unwrap_or(0.35),
 			fixed_exposure: args.exposure.is_some(),
 			debug_mode: args.debug_mode,
+			path_trace: args.path_trace,
+			rock: args.rock,
+			rock_position: Self::shore_rock(island),
 			show_stats: true,
 			time: 0.0,
 			script_tool,
 			frame: 0,
 			domain_size: 160.0,
 		}
+	}
+
+	/// Place the optional lighting reference at the first waterline beyond spawn.
+	pub fn shore_rock(island: &Island) -> Vec3 {
+		let (spawn, direction) = island.find_spawn();
+		let mut p = spawn + Vec2::new(-direction.y, direction.x) * 0.8;
+		for _ in 0..64 {
+			if island.height(p) <= 0.0 {
+				break;
+			}
+			p += direction * 0.25;
+		}
+		Vec3::new(p.x, island.height(p) + 0.16, p.y)
 	}
 
 	pub fn sun_direction(&self) -> Vec3 {
@@ -147,6 +166,12 @@ impl Game {
 		}
 		if input.just_pressed(KeyCode::F2) {
 			self.debug_mode = (self.debug_mode + 1) % 6;
+		}
+		if input.just_pressed(KeyCode::F6) {
+			self.path_trace = !self.path_trace;
+		}
+		if input.just_pressed(KeyCode::F7) {
+			self.rock = !self.rock;
 		}
 		if input.just_pressed(KeyCode::F3) {
 			self.show_stats = !self.show_stats;
@@ -260,6 +285,8 @@ impl Game {
 			underwater,
 			exposure: self.exposure,
 			debug_mode: self.debug_mode,
+			path_trace: self.path_trace,
+			rock: self.rock.then_some(self.rock_position),
 			tool,
 			sand_fill: self.inventory.fill_fraction(),
 			hud_dim: !mouse_captured,

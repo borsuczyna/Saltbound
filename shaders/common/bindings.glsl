@@ -16,6 +16,8 @@ layout(set=0, binding=0, std140) uniform Globals {
     vec4 oceanCfg;   // x,y,z = tile length (m) of FFT cascade 0,1,2 ; w = ocean time scale
     vec4 atmo;       // x = planet radius km, y = atmosphere top radius km, z = aerial LUT max dist (m), w = ground albedo
     vec4 misc;       // x = debug mode, y = jitter.x (ndc), z = jitter.y (ndc), w = water surface Y at camera
+    vec4 tracing;    // x = hybrid path tracing enabled
+    vec4 rock;       // xyz = optional reference boulder centre, w = enabled
 } G;
 
 layout(push_constant) uniform PC { vec4 p0; vec4 p1; vec4 p2; vec4 p3; } pc;

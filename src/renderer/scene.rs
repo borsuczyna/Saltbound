@@ -18,6 +18,7 @@ pub struct ScenePipelines {
 	sky: vk::Pipeline,
 	terrain: vk::Pipeline,
 	handful: vk::Pipeline,
+	rock: vk::Pipeline,
 	water: vk::Pipeline,
 }
 
@@ -45,11 +46,16 @@ impl ScenePipelines {
 			layout,
 			&GraphicsDesc::new("handful.vert", "handful.frag", &colors).with_depth(DEPTH_FORMAT, true, true),
 		);
-		Self { sky, terrain, handful, water }
+		let rock = create_graphics_pipeline(
+			context,
+			layout,
+			&GraphicsDesc::new("rock.vert", "rock.frag", &colors).with_depth(DEPTH_FORMAT, true, true),
+		);
+		Self { sky, terrain, handful, rock, water }
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {
-		for pipeline in [self.sky, self.terrain, self.handful, self.water] {
+		for pipeline in [self.sky, self.terrain, self.handful, self.rock, self.water] {
 			unsafe { context.device.destroy_pipeline(pipeline, None) };
 		}
 	}
@@ -106,6 +112,7 @@ impl ScenePipelines {
 		targets: &RenderTargets,
 		variant: usize,
 		resolution: u32,
+		show_rock: bool,
 	) {
 		let context = dispatcher.context;
 		let command_buffer = dispatcher.command_buffer;
@@ -119,6 +126,10 @@ impl ScenePipelines {
 		let clipmap = clipmap_constants();
 		dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.terrain, variant, &clipmap);
 		record_clipmap_draw(context, command_buffer);
+		if show_rock {
+			dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.rock, variant, &none);
+			unsafe { context.device.cmd_draw(command_buffer, 3, 1, 0, 0) };
+		}
 		// Render before the scene copy so submerged parcels refract with the bed.
 		dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.handful, variant, &none);
 		unsafe { context.device.cmd_draw(command_buffer, 6, 128 * 12, 0, 0) };
