@@ -299,8 +299,8 @@ impl Quality {
 /// Vegetation (src/world/flora, src/renderer/flora): how much grows, how far it is drawn and how
 /// it casts the sun's shadow.
 
-/// Width multiplier of the palm leaflets the game starts with (4 = 23.2 cm on a mature palm).
-pub const DEFAULT_LEAFLET_WIDTH: f32 = 4.0;
+/// Width multiplier of the palm leaflets the game starts with (6 = 34.8 cm on a mature palm).
+pub const DEFAULT_LEAFLET_WIDTH: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FloraSettings {
