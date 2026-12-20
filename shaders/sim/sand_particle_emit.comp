@@ -1,0 +1,71 @@
+#version 450
+// Debug emitter: releases a horizontal disc of sand (the shape of a released clump) as flying
+// particles through the shared emission API (sandParticleAllocate / sandParticleEmit).
+// Particles fill the disc evenly: a sunflower spiral per layer, layers stacked through the
+// thickness, with a little jitter. The volume of the disc is split evenly between them.
+//
+// Push constants:
+//   p0 = (disc centre xyz (m), radius (m))
+//   p1 = (thickness (m), particle count, volume per particle (m^3), moisture)
+//   p2 = (velocity xyz (m/s), random speed (m/s))
+// Dispatch: ceil(count / 256) x 1 x 1.
+
+#define SAND_PARTICLES_WRITABLE
+#include "sand_particles.glsl"
+
+layout(local_size_x = 256) in;
+
+const float GOLDEN_ANGLE = 2.39996323;
+
+shared uint groupFirstSlot;
+
+float emitHash(uint value) {
+	value ^= value >> 16;
+	value *= 0x7feb352du;
+	value ^= value >> 15;
+	value *= 0x846ca68bu;
+	value ^= value >> 16;
+
+	return float(value >> 8) / 16777216.0;
+}
+
+void main() {
+	vec3 centre = pc.p0.xyz;
+	float radius = pc.p0.w;
+	float thickness = pc.p1.x;
+	uint count = uint(pc.p1.y + 0.5);
+	float volume = pc.p1.z;
+	float moisture = pc.p1.w;
+	vec3 velocity = pc.p2.xyz;
+	float randomSpeed = pc.p2.w;
+
+	uint groupStart = gl_WorkGroupID.x * gl_WorkGroupSize.x;
+	uint groupCount = min(gl_WorkGroupSize.x, count - min(groupStart, count));
+	if (gl_LocalInvocationIndex == 0u && groupCount > 0u) {
+		groupFirstSlot = sandParticleAllocate(groupCount);
+	}
+	barrier();
+
+	uint index = gl_GlobalInvocationID.x;
+	if (index >= count) {
+		return;
+	}
+
+	float spacing = pow(3.14159265 * radius * radius * thickness / float(count), 1.0 / 3.0);
+	uint layers = max(uint(thickness / spacing + 0.5), 1u);
+	uint perLayer = (count + layers - 1u) / layers;
+	uint layer = index % layers;
+	uint ring = index / layers;
+
+	float radial = radius * sqrt((float(ring) + 0.5) / float(perLayer));
+	float angle = float(ring) * GOLDEN_ANGLE + float(layer) * 1.7;
+	vec3 jitter = vec3(emitHash(index * 3u), emitHash(index * 3u + 1u), emitHash(index * 3u + 2u)) - 0.5;
+	vec3 offset = vec3(cos(angle) * radial, (float(layer) + 0.5) / float(layers) * thickness - 0.5 * thickness, sin(angle) * radial);
+	offset += jitter * spacing * 0.6;
+
+	vec3 randomDirection = normalize(vec3(emitHash(index * 7u + 11u), emitHash(index * 7u + 12u), emitHash(index * 7u + 13u)) - 0.5 + 1e-4);
+	vec3 outward = vec3(offset.x, 0.0, offset.z) / max(radius, 1e-3);
+	vec3 particleVelocity = velocity + randomDirection * randomSpeed * emitHash(index * 5u + 3u) + outward * randomSpeed;
+
+	sandParticleEmit(groupFirstSlot + (index - groupStart), centre + offset, volume, particleVelocity, moisture);
+}

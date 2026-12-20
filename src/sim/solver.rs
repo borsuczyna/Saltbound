@@ -46,9 +46,11 @@ impl Parity {
 }
 
 /// Scene state the sand system needs besides the tool.
-pub struct SandScene {
+pub struct SandScene<'a> {
 	pub player_feet: glam::Vec3,
 	pub rock: Option<glam::Vec3>,
+	pub resources: &'a super::sand::SandResources,
+	pub pour: Option<super::sand::pour::SandPour>,
 }
 
 pub struct Simulation {
@@ -203,6 +205,8 @@ impl Simulation {
 			window: &self.sand.window,
 			player_feet: sand_scene.player_feet,
 			rock: sand_scene.rock,
+			resources: sand_scene.resources,
+			pour: sand_scene.pour,
 		};
 		self.sand.stages.record(&sand_frame, mark);
 		self.sand.window.mark_synced();

@@ -75,6 +75,12 @@ pub mod binding {
 	pub const SAND_CLUMPS: u32 = 99;
 	pub const CLUMP_SURFACE_STORE: u32 = 100;
 	pub const CLUMP_SURFACE: u32 = 101;
+	// ---- Sand particles (106-109) ----
+	pub const SAND_PARTICLE_SCRATCH: u32 = 106;
+	pub const SAND_PARTICLE_SHADOW: u32 = 107;
+	pub const SAND_PARTICLE_LAYER: u32 = 108;
+	pub const SAND_PARTICLE_LIGHT: u32 = 109;
+	// ---- /Sand particles ----
 }
 
 /// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
@@ -208,6 +214,11 @@ impl GlobalDescriptors {
 		for index in [SAND_PARTICLES, SAND_PARTICLE_CONTROL, SAND_CLUMPS] {
 			add(index, Kind::STORAGE_BUFFER);
 		}
+		// ---- Sand particles (106-109) ----
+		for index in [SAND_PARTICLE_SCRATCH, SAND_PARTICLE_SHADOW, SAND_PARTICLE_LAYER, SAND_PARTICLE_LIGHT] {
+			add(index, Kind::STORAGE_BUFFER);
+		}
+		// ---- /Sand particles ----
 
 		unsafe {
 			let layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&layout_bindings);
@@ -229,7 +240,7 @@ impl GlobalDescriptors {
 				vk::DescriptorPoolSize::default().ty(Kind::UNIFORM_BUFFER_DYNAMIC).descriptor_count(count),
 				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 24),
 				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 36),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 8),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 16),
 			];
 			let pool_info = vk::DescriptorPoolCreateInfo::default()
 				.max_sets(count)
@@ -419,6 +430,13 @@ impl GlobalDescriptors {
 		list.push(buffer(SAND_PARTICLES, Kind::STORAGE_BUFFER, &sand.particles, vk::WHOLE_SIZE));
 		list.push(buffer(SAND_PARTICLE_CONTROL, Kind::STORAGE_BUFFER, &sand.particle_control, vk::WHOLE_SIZE));
 		list.push(buffer(SAND_CLUMPS, Kind::STORAGE_BUFFER, &sand.clumps, vk::WHOLE_SIZE));
+		// ---- Sand particles (106-109) ----
+		let particle_buffers = &sand.particle_buffers;
+		list.push(buffer(SAND_PARTICLE_SCRATCH, Kind::STORAGE_BUFFER, &particle_buffers.scratch, vk::WHOLE_SIZE));
+		list.push(buffer(SAND_PARTICLE_SHADOW, Kind::STORAGE_BUFFER, &particle_buffers.shadow, vk::WHOLE_SIZE));
+		list.push(buffer(SAND_PARTICLE_LAYER, Kind::STORAGE_BUFFER, &particle_buffers.layer, vk::WHOLE_SIZE));
+		list.push(buffer(SAND_PARTICLE_LIGHT, Kind::STORAGE_BUFFER, &particle_buffers.light, vk::WHOLE_SIZE));
+		// ---- /Sand particles ----
 		list
 	}
 

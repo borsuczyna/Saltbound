@@ -9,6 +9,7 @@ pub mod globals;
 mod gpu_profiler;
 mod ocean;
 mod overlay;
+mod particle_draw;
 mod post;
 mod readback;
 mod scene;
@@ -68,6 +69,8 @@ pub struct FrameInput {
 	/// Player feet position (world), drives footprints and the sand detail window.
 	pub player_feet: Vec3,
 	pub surface_height: f32,
+	/// Debug pour of sand particles released this frame.
+	pub sand_pour: Option<crate::sim::sand::pour::SandPour>,
 }
 
 /// Window of terrain / water cells read back from the GPU.

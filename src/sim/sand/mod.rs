@@ -10,7 +10,9 @@
 
 pub mod clump;
 pub mod detail_editing;
+pub mod particle_buffers;
 pub mod particles;
+pub mod pour;
 pub mod resources;
 pub mod sync;
 pub mod window;
@@ -34,6 +36,10 @@ pub struct SandFrame<'a> {
 	pub player_feet: glam::Vec3,
 	/// Optional reference rock centre (world).
 	pub rock: Option<glam::Vec3>,
+	/// GPU resources of the sand system (buffer handles for indirect work).
+	pub resources: &'a SandResources,
+	/// Debug pour released this frame (particle system test emitter).
+	pub pour: Option<pour::SandPour>,
 }
 
 /// The detail window placement plus the GPU stages working on it. The two are separate fields

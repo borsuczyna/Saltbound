@@ -1,0 +1,72 @@
+#version 450
+// Closes the simulation of the frame (one invocation): publishes the survivor count (alive
+// particles now live in slots [0, alive) once gathered), the indirect draw and the indirect
+// dispatches of the gather / light and deposit-apply passes, and the frame of the sun-space
+// shadow map fitted around the survivors.
+//
+// Push constants: p0 = (typical particle radius (m), 0, 0, 0)
+// Dispatch: 1 x 1 x 1.
+
+#define SAND_PARTICLES_WRITABLE
+#include "sand_particles.glsl"
+
+layout(local_size_x = 1) in;
+
+const uint GATHER_GROUP_SIZE = 256u;
+const uint DEPOSIT_GROUP_SIZE = 8u;
+const float SHADOW_MIN_EXTENT = 0.6;   // m, keeps shadow texels >= ~2.5 mm
+const float SHADOW_MAX_EXTENT = 16.0;  // m, sand spread further gets a coarser shadow
+
+float floatFromOrdered(uint ordered) {
+	uint bits = (ordered & 0x80000000u) != 0u ? (ordered & 0x7FFFFFFFu) : ~ordered;
+
+	return uintBitsToFloat(bits);
+}
+
+void writeArgs(uint firstWord, uvec3 groups) {
+	sandParticleControl.words[firstWord + 0u] = groups.x;
+	sandParticleControl.words[firstWord + 1u] = groups.y;
+	sandParticleControl.words[firstWord + 2u] = groups.z;
+}
+
+// Dispatch over an inclusive dirty box (empty boxes have min > max).
+void writeBoxArgs(uint argsWord, uint boxWord) {
+	uvec2 low = uvec2(sandParticleControl.words[boxWord], sandParticleControl.words[boxWord + 1u]);
+	uvec2 high = uvec2(sandParticleControl.words[boxWord + 2u], sandParticleControl.words[boxWord + 3u]);
+	if (any(greaterThan(low, high))) {
+		writeArgs(argsWord, uvec3(0u, 1u, 1u));
+		return;
+	}
+
+	uvec2 size = high - low + 1u;
+	writeArgs(argsWord, uvec3((size + DEPOSIT_GROUP_SIZE - 1u) / DEPOSIT_GROUP_SIZE, 1u));
+}
+
+void main() {
+	uint alive = sandParticleControl.words[SAND_WORD_SURVIVORS];
+	sandParticleControl.aliveCount = alive;
+	sandParticleControl.emitHead = alive;
+	sandParticleControl.drawIndirect = uvec4(alive * 6u, 1u, 0u, 0u);
+	writeArgs(SAND_WORD_GATHER_ARGS, uvec3((alive + GATHER_GROUP_SIZE - 1u) / GATHER_GROUP_SIZE, 1u, 1u));
+	writeBoxArgs(SAND_WORD_DETAIL_DEPOSIT_ARGS, SAND_WORD_DETAIL_BOX);
+	writeBoxArgs(SAND_WORD_COARSE_DEPOSIT_ARGS, SAND_WORD_COARSE_BOX);
+
+	if (alive == 0u) {
+		sandParticleControl.bounds[0] = vec4(0.0);
+		sandParticleControl.bounds[1] = vec4(0.0);
+		return;
+	}
+
+	float bounds[6];
+	for (uint index = 0u; index < 6u; index++) {
+		bounds[index] = floatFromOrdered(sandParticleControl.words[SAND_WORD_SUN_BOUNDS + index]);
+	}
+
+	float radius = pc.p0.x;
+	vec2 centre = 0.5 * vec2(bounds[0] + bounds[1], bounds[2] + bounds[3]);
+	float extent = max(bounds[1] - bounds[0], bounds[3] - bounds[2]) + 6.0 * radius;
+	extent = clamp(extent, SHADOW_MIN_EXTENT, SHADOW_MAX_EXTENT);
+
+	sandParticleControl.bounds[0] = vec4(centre, extent, 1.0);
+	sandParticleControl.bounds[1] = vec4(bounds[4] - radius, bounds[5] + radius, radius, 0.0);
+}

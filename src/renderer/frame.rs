@@ -169,7 +169,12 @@ impl Renderer {
 		self.atmosphere.record_frame(&dispatcher, neutral_variant);
 		self.profiler.mark(context, command_buffer, slot, "atmosphere");
 		let profiler = &mut self.profiler;
-		let sand_scene = SandScene { player_feet: input.player_feet, rock: input.rock };
+		let sand_scene = SandScene {
+			player_feet: input.player_feet,
+			rock: input.rock,
+			resources: &self.sim_resources.sand,
+			pour: input.sand_pour,
+		};
 		self.simulation.record(&dispatcher, dt, &input.tool, &sand_scene, &mut |label| {
 			profiler.mark(context, command_buffer, slot, label)
 		});
@@ -177,7 +182,8 @@ impl Renderer {
 		self.lighting.record_frame(&dispatcher, variant, input);
 		self.profiler.mark(context, command_buffer, slot, "light_cache");
 
-		self.scene.record_opaque(&dispatcher, &self.targets, variant, self.resolution, input.rock.is_some());
+		let particle_control = self.sim_resources.sand.particle_control.buffer;
+		self.scene.record_opaque(&dispatcher, &self.targets, variant, self.resolution, input.rock.is_some(), particle_control);
 		self.profiler.mark(context, command_buffer, slot, "opaque");
 		self.copy_scene_for_water(command_buffer);
 		self.scene.record_water(&dispatcher, &self.targets, variant);

@@ -1,0 +1,51 @@
+#version 450
+// Copies the compacted survivors back to slots [0, alive) of the particle buffer and splats
+// each of them into the sun-space opacity map (see sandParticleSunVisibility in
+// sand_particles.glsl). The map is cleared on the transfer queue before the frame's passes.
+//
+// Push constants: p0 = (optical depth per particle volume^(2/3), 0, 0, 0)
+// Dispatch: indirect, words[SAND_WORD_GATHER_ARGS] (256 invocations per group over [0, alive)).
+
+#define SAND_PARTICLES_WRITABLE
+#include "sand_particles.glsl"
+
+layout(local_size_x = 256) in;
+
+void splatShadow(vec3 worldPos, float volume) {
+	vec4 frame = sandParticleControl.bounds[0];
+	vec4 depthRange = sandParticleControl.bounds[1];
+	float texelSize = frame.z / float(SAND_SHADOW_SIZE);
+
+	vec3 sunSpace = transpose(sandSunBasis(G.sunDir.xyz)) * worldPos;
+	vec2 mapPosition = (sunSpace.xy - frame.xy) / texelSize + 0.5 * float(SAND_SHADOW_SIZE) - 0.5;
+	ivec2 firstTexel = ivec2(floor(mapPosition));
+	vec2 fraction = mapPosition - vec2(firstTexel);
+
+	float opticalDepth = pc.p0.x * pow(volume, 2.0 / 3.0) / (texelSize * texelSize);
+	float depth = clamp((sunSpace.z - depthRange.x) / max(depthRange.y - depthRange.x, 1e-4), 0.0, 1.0);
+	uint quantisedDepth = uint(depth * SAND_SHADOW_DEPTH_SCALE + 0.5);
+	vec4 weights = vec4((1.0 - fraction.x) * (1.0 - fraction.y), fraction.x * (1.0 - fraction.y), (1.0 - fraction.x) * fraction.y, fraction.x * fraction.y);
+
+	for (int tap = 0; tap < 4; tap++) {
+		ivec2 texel = firstTexel + ivec2(tap % 2, tap / 2);
+		if (any(lessThan(texel, ivec2(0))) || any(greaterThanEqual(texel, ivec2(SAND_SHADOW_SIZE))) || weights[tap] <= 0.0) {
+			continue;
+		}
+
+		int index = texel.y * SAND_SHADOW_SIZE + texel.x;
+		atomicAdd(sandParticleShadow.texel[index], uint(opticalDepth * weights[tap] * SAND_SHADOW_DENSITY_SCALE + 0.5));
+		atomicMax(sandParticleShadow.texel[SAND_SHADOW_TEXELS + index], quantisedDepth);
+		atomicMin(sandParticleShadow.texel[2 * SAND_SHADOW_TEXELS + index], quantisedDepth);
+	}
+}
+
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	if (index >= sandParticleControl.aliveCount) {
+		return;
+	}
+
+	SandParticle particle = sandParticleScratch.particle[index];
+	sandParticles.particle[index] = particle;
+	splatShadow(particle.position.xyz, particle.position.w);
+}

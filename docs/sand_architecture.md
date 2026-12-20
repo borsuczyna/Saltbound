@@ -65,6 +65,30 @@ tools that are meant to (legacy deposit from inventory).
   1e-6 m of height (`DETAIL_DEPOSIT_SCALE`), accumulated with `imageAtomicAdd`; the owner of the
   particle system applies and clears them every frame.
 
+## Particles (`src/sim/sand/particles.rs`)
+
+- Pool: survivors are compacted every frame into slots `[0, alive)`, so `emitHead == alive` and
+  every pass (splat, simulate, gather, light, both deposits) is an indirect dispatch sized by the
+  previous pass; with nothing alive the system costs a handful of empty dispatches.
+  Emitters call `sandParticleAllocate/Emit` and must be recorded before `ParticleSystem::record`.
+- States: FLYING (gravity, air drag, water drag + buoyancy) -> SLIDING (shallow granular layer)
+  -> deposited, or RESIDUE (thin speckle left on rock, capped at capacity / 32).
+- Layer (binding 108): sliding and residue particles splat their volume into a hashed 1.2 cm XZ
+  grid; the thickness gives the pressure gradient (-g grad h, Savage-Hutter style) that spreads a
+  landed mass into a sheet, and flying particles land on top of it. Rock rivulets come from an
+  anisotropic noise channel field; friction is Coulomb with static sticking, reduced for 0.12 s
+  after an impact (fluidised, freshly landed sand), with rough patches that keep residue.
+- Rock collision duplicates the ellipsoid union of `rock_geometry.glsl` (`ptRock`) in
+  `sand_particle_surface.glsl`: both must change together.
+- Deposits only through `shaders/common/sand_deposit.glsl` (cubic B-spline footprint on the
+  detail grid, bilinear on the coarse grid, integer shares so volume is exact).
+- Lighting: per-particle terms in binding 109 (also flags particles buried under the layer, which
+  are not drawn); the sun-space opacity map (binding 107) is what `sandParticleSunVisibility()`
+  reads, for terrain and for the particles themselves.
+- Debug: `P` drops a 35 x 8 cm disc at the reticle; presets `pour_sand_fall`, `pour_sand`,
+  `pour_rock_early`, `pour_rock_flow`, `pour_rock_rest`; `tools/pour_series.sh` renders a time
+  series of one preset into a contact sheet.
+
 ## Bindings
 
 90-101 are used (see `shaders/common/bindings.glsl`, `src/vulkan/descriptors.rs`). 102-109 are

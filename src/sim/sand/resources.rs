@@ -2,6 +2,7 @@
 
 use ash::vk;
 
+use super::particle_buffers::ParticleBuffers;
 use super::window::{detail_resolution_for, TEXELS_PER_CELL};
 use crate::vulkan::commands::{submit_once, transition_image};
 use crate::vulkan::image::ImageDesc;
@@ -40,6 +41,8 @@ pub struct SandResources {
 	pub particles: Buffer,
 	pub particle_control: Buffer,
 	pub clumps: Buffer,
+	/// Private buffers of the particle system (bindings 106-109).
+	pub particle_buffers: ParticleBuffers,
 }
 
 impl SandResources {
@@ -84,6 +87,7 @@ impl SandResources {
 			particles: storage_buffer(particle_capacity as u64 * PARTICLE_STRIDE),
 			particle_control: storage_buffer(PARTICLE_CONTROL_SIZE),
 			clumps: storage_buffer(CLUMP_BUFFER_SIZE),
+			particle_buffers: ParticleBuffers::new(context, particle_capacity),
 		};
 		resources.initialise(context, pool);
 		resources
@@ -129,5 +133,6 @@ impl SandResources {
 		self.particles.destroy(context);
 		self.particle_control.destroy(context);
 		self.clumps.destroy(context);
+		self.particle_buffers.destroy(context);
 	}
 }

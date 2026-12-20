@@ -104,5 +104,8 @@ layout(set=0, binding=100, rgba32f) uniform image2DArray iClumpSurface; // held 
 layout(set=0, binding=101) uniform sampler2DArray uClumpSurface;
 // Storage buffers 97 (particles), 98 (particle control) and 99 (clumps) are declared in
 // sand_particles.glsl and sand_clump.glsl.
+// Particle system buffers: 106 (compaction scratch), 107 (sun-space opacity map) and 109
+// (per-particle lighting) are declared in sand_particles.glsl, 108 (surface layer grid) in
+// shaders/sim/sand_particle_layer.glsl.
 
 #endif

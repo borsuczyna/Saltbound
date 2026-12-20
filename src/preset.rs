@@ -27,6 +27,14 @@ pub const PRESETS: &[Preset] = &[
 	Preset { name: "wave_in", forward: 1.0, eye_height: 0.6, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -8.0, sun_degrees: 4.0, tool: None, frames: 420 },
 	Preset { name: "wave_out", forward: 1.0, eye_height: 0.6, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -8.0, sun_degrees: 4.0, tool: None, frames: 455 },
 	Preset { name: "underwater", forward: 14.0, eye_height: 0.0, absolute_y: Some(-0.6), yaw_degrees: 0.0, pitch_degrees: -10.0, sun_degrees: 8.0, tool: None, frames: 240 },
+	// ---- Sand particles: a clump-sized disc of sand dropped at frame 240 (camera rig and drop in
+	// src/sim/sand/pour.rs; the camera fields here are replaced by the rig). Impact after ~16 frames.
+	Preset { name: "pour_sand_fall", forward: 0.0, eye_height: 1.75, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: 0.0, sun_degrees: 9.0, tool: None, frames: 250 },
+	Preset { name: "pour_sand", forward: 0.0, eye_height: 1.75, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: 0.0, sun_degrees: 9.0, tool: None, frames: 290 },
+	Preset { name: "pour_rock_early", forward: 0.0, eye_height: 1.75, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: 0.0, sun_degrees: 30.0, tool: None, frames: 265 },
+	Preset { name: "pour_rock_flow", forward: 0.0, eye_height: 1.75, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: 0.0, sun_degrees: 30.0, tool: None, frames: 285 },
+	Preset { name: "pour_rock_rest", forward: 0.0, eye_height: 1.75, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: 0.0, sun_degrees: 30.0, tool: None, frames: 375 },
+	// ---- /Sand particles ----
 ];
 
 pub fn find(name: &str) -> Option<&'static Preset> {
