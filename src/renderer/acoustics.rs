@@ -57,7 +57,7 @@ impl AcousticAnalysis {
 		);
 		let slots = (0..FRAMES_IN_FLIGHT)
 			.map(|_| AcousticSlot {
-				host: Buffer::host(context, BIN_BYTES, vk::BufferUsageFlags::TRANSFER_DST),
+				host: Buffer::readback(context, BIN_BYTES, vk::BufferUsageFlags::TRANSFER_DST),
 				listener: Vec3::ZERO,
 				valid: false,
 			})

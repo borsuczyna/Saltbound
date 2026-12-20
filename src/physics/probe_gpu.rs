@@ -62,7 +62,7 @@ impl GpuProbes {
 			vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC,
 		);
 		let slots = (0..FRAMES_IN_FLIGHT)
-			.map(|_| Slot { host: Buffer::host(context, ANSWER_BYTES, vk::BufferUsageFlags::TRANSFER_DST), asked: None })
+			.map(|_| Slot { host: Buffer::readback(context, ANSWER_BYTES, vk::BufferUsageFlags::TRANSFER_DST), asked: None })
 			.collect();
 		Self {
 			points: create_compute_pipeline(context, pipeline_layout, "probes_points.comp"),

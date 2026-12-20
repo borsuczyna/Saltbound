@@ -10,16 +10,24 @@
 // resting bodies. Every texel traces the rock instances its world grid cell lists, and the fast
 // ones at their earlier places in this step (sand_body_trace.glsl).
 //
-// Dispatch: ceil(M / 8) squared, M = texels per side of RGBA16_BODIES.
+// The map keeps what it holds: only the rectangles where a rock changed or was drawn along its way
+// are drawn again (src/sim/sand_grid/body_regions.rs), the whole map after a reset.
+//
+// Push constants: p0 = first texel x, z, width, height of the rectangle.
+// Dispatch: ceil(width / 8) x ceil(height / 8).
 
 #include "sand_body_trace.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
 void main() {
-	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 local = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(local, ivec2(pc.p0.zw + 0.5)))) {
+		return;
+	}
+	ivec2 texel = ivec2(floor(pc.p0.xy + 0.5)) + local;
 	ivec2 size = imageSize(iSimRgba16[RGBA16_BODIES]);
-	if (any(greaterThanEqual(texel, size))) {
+	if (any(lessThan(texel, ivec2(0))) || any(greaterThanEqual(texel, size))) {
 		return;
 	}
 	vec2 uv = (vec2(texel) + 0.5) / vec2(size);

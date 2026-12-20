@@ -233,23 +233,29 @@ impl Water {
 
 		dispatcher.compute_default(pipelines.damp, variant, &constants(0, 0, *parity), cells);
 		*parity ^= pair::DAMP;
+		mark("water/surface/damp");
 		dispatcher.compute_default(pipelines.compose, variant, &constants(0, 0, *parity), cells);
+		mark("water/surface/compose");
 		let blocks = self.sizes.front_blocks().div_ceil(8);
 		dispatcher.compute_default(pipelines.spread, variant, &constants(0, 0, *parity), [blocks, blocks, 1]);
 		*parity ^= pair::ZONE | pair::ROLLER;
+		mark("water/surface/spread");
 		// The faces, the slopes and the first mip; the further mips after the foam.
 		dispatcher.compute_default(pipelines.faces, variant, &constants(0, 0, *parity), cells);
+		mark("water/surface/faces");
 		// Break over the face just reconstructed, before the next step advects the foam away.
 		dispatcher.compute_default(pipelines.foam, variant, &constants(0, 0, *parity), cells);
 		*parity ^= pair::FOAM | pair::DRIFT;
+		mark("water/surface/foam");
 		// The raft velocity from this frame's flow, for the drift of the next one.
 		let rafts = self.sizes.raft_blocks().div_ceil(8);
 		dispatcher.compute_default(pipelines.raft, variant, &constants(0, 0, *parity), [rafts, rafts, 1]);
+		mark("water/surface/raft");
 		for mip in 2..SURFACE_MIPS {
 			let side = (n >> mip).max(1).div_ceil(8);
 			dispatcher.compute_default(pipelines.reduce, variant, &constants(0, mip, *parity), [side, side, 1]);
 		}
-		mark("water/surface");
+		mark("water/surface/mips");
 
 		self.time += self.steps.dt as f64 * self.steps.count as f64;
 		self.needs_reset = false;

@@ -23,9 +23,9 @@ impl ReadbackSlot {
 		let window_bytes = (WINDOW_SIZE * WINDOW_SIZE * 16) as u64;
 		let usage = vk::BufferUsageFlags::TRANSFER_DST;
 		Self {
-			counters: Buffer::host(context, (COUNTER_COUNT * 4) as u64, usage),
-			terrain_window: Buffer::host(context, window_bytes, usage),
-			water_window: Buffer::host(context, window_bytes, usage),
+			counters: Buffer::readback(context, (COUNTER_COUNT * 4) as u64, usage),
+			terrain_window: Buffer::readback(context, window_bytes, usage),
+			water_window: Buffer::readback(context, window_bytes, usage),
 			window_origin: (0, 0),
 			valid: false,
 		}

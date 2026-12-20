@@ -7,6 +7,7 @@
 //! dispatch. The fine relief (`src/sim/sand_relief/`) refines this grid around the visitor; sand it
 //! cuts reaches this grid as sand in transit.
 
+pub mod body_regions;
 mod movers;
 pub mod origin;
 pub mod roots;
@@ -14,6 +15,7 @@ pub mod tools;
 
 use ash::vk;
 
+use body_regions::{BodyChanges, BodyRegions};
 use tools::SandTools;
 
 use super::dispatch::{push_full, Dispatcher};
@@ -71,6 +73,8 @@ pub struct SandGrid {
 	/// Queue of tools, prints and heaps; fill it before `plan`.
 	pub tools: SandTools,
 	movers: movers::Movers,
+	/// Where the body maps are drawn anew in this step.
+	regions: BodyRegions,
 	sizes: GridSizes,
 	domain: f32,
 	frame: u32,
@@ -101,6 +105,7 @@ impl SandGrid {
 			pipelines,
 			tools: SandTools::default(),
 			movers: movers::Movers::default(),
+			regions: BodyRegions::default(),
 			sizes,
 			domain,
 			frame: 0,
@@ -114,6 +119,7 @@ impl SandGrid {
 	pub fn reset(&mut self) {
 		self.tools.clear();
 		self.movers.clear();
+		self.regions.reset();
 		self.fresh = true;
 		self.wake_all = true;
 		self.settle = true;
@@ -122,10 +128,17 @@ impl SandGrid {
 	/// Takes in new poses of rocks: the ones that move become movers the sand settles around.
 	pub fn observe_rocks(&mut self, instances: &[RockInstance]) {
 		self.movers.observe(instances);
+		self.regions.observe(instances);
+	}
+
+	/// What the body maps draw anew in this step (after `plan`).
+	pub fn body_changes(&self) -> &BodyChanges {
+		self.regions.changes()
 	}
 
 	/// Writes the sand's parameters, tool operations and movers for this frame. The fine body map
-	/// covers `mapped` metres around `centre`.
+	/// covers `mapped` metres around `centre`; `rocks`: the rocks are on in this frame (`G.rock.w`).
+	#[allow(clippy::too_many_arguments)]
 	pub fn plan(
 		&mut self,
 		frame_dt: f32,
@@ -133,6 +146,7 @@ impl SandGrid {
 		sea_level: f32,
 		centre: glam::Vec2,
 		mapped: f32,
+		rocks: bool,
 		params: &mut SimParams,
 	) -> ReliefBodies {
 		let dt = frame_dt.clamp(0.0, MAX_DT);
@@ -140,6 +154,7 @@ impl SandGrid {
 		let dx = self.domain / cells;
 		self.tools.flush(params);
 		let (movers, bodies) = self.movers.plan(dt, centre, mapped, self.settle, params);
+		self.regions.plan(&params.sweeps, rocks);
 		let flag = |on: bool| if on { 1.0 } else { 0.0 };
 		let sand = &mut params.sand;
 		sand.a = [self.domain, cells, dx, dt];
@@ -178,8 +193,8 @@ impl SandGrid {
 			self.fresh = false;
 		}
 
-		let bodies = self.sizes.sand.min(BODY_CELLS);
-		dispatcher.compute_default(pipelines.body_map, variant, &constants(*parity), square(bodies));
+		self.record_body_map(dispatcher, variant, *parity);
+		self.regions.recorded();
 		mark("sand/bodies");
 
 		dispatcher.compute_default(pipelines.soak, variant, &constants(*parity), square(GROUND_CELLS));
@@ -204,6 +219,19 @@ impl SandGrid {
 		self.frame = self.frame.wrapping_add(1);
 		self.wake_all = false;
 		self.settle = false;
+	}
+
+	/// Draws the body map where it changed (body_regions.rs): the whole map after a reset.
+	fn record_body_map(&self, dispatcher: &Dispatcher, variant: usize, parity: u32) {
+		let side = self.sizes.sand.min(BODY_CELLS) as i32;
+		let changes = self.regions.changes();
+		let rects = if changes.full {
+			vec![[0, 0, side, side]]
+		} else {
+			let texel = self.domain / side as f32;
+			body_regions::texel_rects(&changes.areas, texel, -0.5 * self.domain, [0, 0], side)
+		};
+		body_regions::dispatch_rects(dispatcher, self.pipelines.body_map, variant, &rects, [0.0, 0.0, 0.0, bits(parity)]);
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {

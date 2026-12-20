@@ -19,10 +19,11 @@ use ash::vk;
 use glam::Vec2;
 
 use resources::{transit_side, ReliefResources, ARGS_OFFSET, BANK, TRANSIT_SOIL_HALVES};
-use window::{ReliefWindow, MAX_JOBS, PAGES};
+use window::{ReliefWindow, MAX_JOBS, PAGES, SIDE};
 
 use super::dispatch::{push_full, Dispatcher};
 use super::params::{bits, SimParams};
+use super::sand_grid::body_regions::{self, BodyChanges, TexelRect};
 use crate::vulkan::commands::memory_barrier;
 use crate::vulkan::descriptors::GlobalDescriptors;
 use crate::vulkan::pipeline::create_compute_pipeline;
@@ -72,8 +73,10 @@ pub struct SandRelief {
 	/// After a reset every tile is as good as new.
 	fresher: bool,
 	bodies: ReliefBodies,
-	/// The fine body map held a body last step: it has to be cleared.
-	had_bodies: bool,
+	/// First world texel (x, z) of the square the fine body map holds; None: it holds nothing yet.
+	body_first: Option<[i32; 2]>,
+	/// Rectangles of the fine body map to draw in this step (world texels).
+	body_rects: Vec<TexelRect>,
 }
 
 impl SandRelief {
@@ -95,7 +98,8 @@ impl SandRelief {
 			frame: 0,
 			fresher: true,
 			bodies: ReliefBodies::default(),
-			had_bodies: true,
+			body_first: None,
+			body_rects: Vec::new(),
 		}
 	}
 
@@ -103,7 +107,7 @@ impl SandRelief {
 	pub fn reset(&mut self) {
 		self.window.reset();
 		self.fresher = true;
-		self.had_bodies = true;
+		self.body_first = None;
 	}
 
 	/// Where the relief is wanted, usually below the visitor.
@@ -121,9 +125,11 @@ impl SandRelief {
 		self.frame & 1
 	}
 
-	/// Writes the parameters of the relief and of the transit of the main grid.
-	pub fn plan(&mut self, dt: f32, settle: bool, bodies: ReliefBodies, params: &mut SimParams) {
+	/// Writes the parameters of the relief and of the transit of the main grid, and works out what
+	/// of the fine body map to draw (`changes`: where the bodies changed, see body_regions.rs).
+	pub fn plan(&mut self, dt: f32, settle: bool, bodies: ReliefBodies, changes: &BodyChanges, params: &mut SimParams) {
 		self.bodies = bodies;
+		self.plan_body_map(changes);
 		let window = &self.window;
 		let centre = window.centre();
 		let origin = window.origin();
@@ -137,6 +143,27 @@ impl SandRelief {
 		relief.e = [bodies.boulders as f32, flag(settle || self.fresher), (self.cells / 16) as f32, side];
 		params.sand.f = [centre.x, centre.y, 0.5 * window.mapped - 0.3, side];
 		params.sand.g = [self.transit_in() as f32, 1.0, 0.0, 0.0];
+	}
+
+	/// The fine body map covers the middle half of the window and wraps around like the relief: it
+	/// draws the strips the window moved over and the rectangles where the bodies changed.
+	fn plan_body_map(&mut self, changes: &BodyChanges) {
+		let window = &self.window;
+		let size = (window.texels / 2) as i32;
+		let origin = window.origin();
+		let first = [(origin[0] + window.tiles / 2) * SIDE - size / 2, (origin[1] + window.tiles / 2) * SIDE - size / 2];
+		// Rectangles still here were planned for a step that was not recorded: start over.
+		let dropped = !self.body_rects.is_empty();
+		self.body_rects.clear();
+		let whole = [first[0], first[1], size, size];
+		match self.body_first {
+			Some(old) if !changes.full && !dropped && (first[0] - old[0]).abs() < size && (first[1] - old[1]).abs() < size => {
+				self.body_rects.extend(entering(old, first, size));
+				self.body_rects.extend(body_regions::texel_rects(&changes.areas, window.texel, 0.0, first, size));
+			}
+			_ => self.body_rects.push(whole),
+		}
+		self.body_first = Some(first);
 	}
 
 	/// Empties the half of the transit grid the main grid writes in this step, and the soil in it.
@@ -155,17 +182,23 @@ impl SandRelief {
 	}
 
 	/// Records one step of the relief: after the main grid, the particles and the held sand.
-	/// `parity`: the simulation core's mask after this step of the sand.
-	pub fn record(&mut self, dispatcher: &Dispatcher, variant: usize, parity: u32, resources: &ReliefResources) {
+	/// `parity`: the simulation core's mask after this step of the sand. `mark` names the stages for
+	/// the GPU profiler (sand/fine_relief/...).
+	pub fn record(
+		&mut self,
+		dispatcher: &Dispatcher,
+		variant: usize,
+		parity: u32,
+		resources: &ReliefResources,
+		mark: &mut dyn FnMut(&'static str),
+	) {
 		let pipelines = &self.pipelines;
 		let constants = push_full([0.0; 4], [0.0; 4], [0.0; 4], [0.0, 0.0, 0.0, bits(parity)]);
 		let tiles = &resources.tiles;
 
-		if self.bodies.near || self.had_bodies {
-			let side = (self.window.texels / 2).div_ceil(8);
-			dispatcher.compute_default(pipelines.body_fine, variant, &constants, [side, side, 1]);
-			self.had_bodies = self.bodies.near;
-		}
+		body_regions::dispatch_rects(dispatcher, pipelines.body_fine, variant, &self.body_rects, [0.0, 0.0, 0.0, bits(parity)]);
+		self.body_rects.clear();
+		mark("sand/fine_relief/body_map");
 
 		let moves = self.window.moves();
 		if !moves.is_empty() {
@@ -179,13 +212,17 @@ impl SandRelief {
 			dispatcher.compute_default(pipelines.store, variant, &constants, groups);
 			self.window.moved();
 		}
+		mark("sand/fine_relief/window");
 		if self.bodies.boulders > 0 {
 			dispatcher.compute_default(pipelines.announce, variant, &constants, [(self.bodies.boulders as u32).div_ceil(64), 1, 1]);
 		}
 		let side = (self.window.tiles as u32).div_ceil(8);
 		dispatcher.compute_default(pipelines.pick, variant, &constants, [side, side, 1]);
+		mark("sand/fine_relief/pick");
 		dispatcher.compute_indirect(pipelines.refine, variant, &constants, tiles.buffer, ARGS_OFFSET);
+		mark("sand/fine_relief/refine");
 		dispatcher.compute_indirect(pipelines.store, variant, &constants, tiles.buffer, ARGS_OFFSET);
+		mark("sand/fine_relief/store");
 
 		self.frame = self.frame.wrapping_add(1);
 		self.fresher = false;
@@ -196,6 +233,23 @@ impl SandRelief {
 			unsafe { context.device.destroy_pipeline(pipeline, None) };
 		}
 	}
+}
+
+/// The strips of a square of `size` texels that come into it when its first texel moves from `old`
+/// to `new` (both closer than `size`): a strip across x, a strip across z.
+fn entering(old: [i32; 2], new: [i32; 2], size: i32) -> Vec<TexelRect> {
+	let mut strips = Vec::new();
+	let dx = new[0] - old[0];
+	let dz = new[1] - old[1];
+	if dx != 0 {
+		let x = if dx > 0 { old[0] + size } else { new[0] };
+		strips.push([x, new[1], dx.abs(), size]);
+	}
+	if dz != 0 {
+		let z = if dz > 0 { old[1] + size } else { new[1] };
+		strips.push([new[0], z, size, dz.abs()]);
+	}
+	strips
 }
 
 /// Writes `data` into `buffer` at `offset`, between barriers.

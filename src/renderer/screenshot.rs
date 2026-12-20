@@ -83,7 +83,7 @@ impl Renderer {
 		let (width, height) = (self.targets.width, self.targets.height);
 		unsafe { self.context.device.device_wait_idle().unwrap() };
 		let byte_count = (width * height * 8) as u64;
-		let buffer = Buffer::host(&self.context, byte_count, vk::BufferUsageFlags::TRANSFER_DST);
+		let buffer = Buffer::readback(&self.context, byte_count, vk::BufferUsageFlags::TRANSFER_DST);
 		submit_once(&self.context, self.pool, |command_buffer| unsafe {
 			let region = vk::BufferImageCopy::default()
 				.image_subresource(vk::ImageSubresourceLayers {

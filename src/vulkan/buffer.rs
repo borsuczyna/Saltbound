@@ -21,13 +21,29 @@ impl Buffer {
 		usage: vk::BufferUsageFlags,
 		properties: vk::MemoryPropertyFlags,
 	) -> Self {
+		Self::with_preference(context, size, usage, properties, properties)
+	}
+
+	/// Like `new`, in memory with `preferred` properties where the device has such, otherwise with
+	/// `properties`.
+	#[track_caller]
+	fn with_preference(
+		context: &VulkanContext,
+		size: vk::DeviceSize,
+		usage: vk::BufferUsageFlags,
+		properties: vk::MemoryPropertyFlags,
+		preferred: vk::MemoryPropertyFlags,
+	) -> Self {
 		unsafe {
 			let info = vk::BufferCreateInfo::default().size(size).usage(usage);
 			let buffer = context.device.create_buffer(&info, None).unwrap();
 			let requirements = context.device.get_buffer_memory_requirements(buffer);
+			let memory_type = context
+				.try_find_memory_type(requirements.memory_type_bits, preferred)
+				.unwrap_or_else(|| context.find_memory_type(requirements.memory_type_bits, properties));
 			let allocate_info = vk::MemoryAllocateInfo::default()
 				.allocation_size(requirements.size)
-				.memory_type_index(context.find_memory_type(requirements.memory_type_bits, properties));
+				.memory_type_index(memory_type);
 			let memory = context.device.allocate_memory(&allocate_info, None).unwrap();
 			context.device.bind_buffer_memory(buffer, memory, 0).unwrap();
 			let location = std::panic::Location::caller();
@@ -53,6 +69,15 @@ impl Buffer {
 			usage,
 			vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
 		)
+	}
+
+	/// Host-visible, coherent buffer the CPU reads back from: cached where the device offers it.
+	/// Reads from uncached (write-combined) memory are slow: a few hundred kB per frame cost
+	/// milliseconds.
+	#[track_caller]
+	pub fn readback(context: &VulkanContext, size: vk::DeviceSize, usage: vk::BufferUsageFlags) -> Self {
+		let coherent = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+		Self::with_preference(context, size, usage, coherent, coherent | vk::MemoryPropertyFlags::HOST_CACHED)
 	}
 
 	/// Device-local buffer.
