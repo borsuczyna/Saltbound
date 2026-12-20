@@ -21,7 +21,11 @@ layout(set=0, binding=0, std140) uniform Globals {
     vec4 environment; // moon power, sky intensity, swell rotation (rad), cross sea
     vec4 detail;     // sand detail window: xy = origin in global detail texels, z = texel size (m), w = texels per side (0 = off)
     vec4 giNear;     // xy = world XZ corner of the near GI level, z = its extent (m), w = current history parity
+    vec4 beach;      // mineral contrast, wind ripples, debris density, residual film
 } G;
+layout(set=0, binding=120) uniform sampler2D uMinerals;
+layout(set=0, binding=121) uniform sampler2D uSandRelief;
+layout(set=0, binding=122) uniform sampler2D uRestHeight;
 
 layout(push_constant) uniform PC { vec4 p0; vec4 p1; vec4 p2; vec4 p3; } pc;
 

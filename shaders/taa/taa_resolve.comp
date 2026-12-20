@@ -104,6 +104,9 @@ void main()
 	vec2 jitterPixels = G.misc.yz * 0.5 * sizeF;
 
 	// ---- Current 3x3: jitter-aware filtered colour, YCoCg moments, closest depth ----
+	// The opaque beach writes a grain mask in spare alpha. Water, sky and
+	// props overwrite it with 1. Gate the extra history rejection at silhouettes.
+	float sand = 1.0-clamp(texelFetch(uSceneColor,id,0).a,0.0,1.0);
 	vec3 filtered = vec3(0.0);
 	float filterWeight = 0.0;
 	vec3 moment1 = vec3(0.0);
@@ -123,7 +126,7 @@ void main()
 		neighbourLinear[index] = linearDepth(min(depth, SKY_DEPTH));
 
 		vec2 delta = vec2(offset) - jitterPixels;
-		float weight = exp(-2.29 * dot(delta, delta));
+		float weight = exp(-mix(2.29,3.10,sand) * dot(delta, delta));
 		filtered += color * weight;
 		filterWeight += weight;
 
@@ -187,6 +190,9 @@ void main()
 
 		float speed = length((prevUv - uv) * sizeF);
 		float historyWeight = pc.p0.z;
+		// Moving sub-pixel mineral patterns should not trail behind a pan.
+		float continuity = 1.0-smoothstep(0.005,0.025,abs(ownLinear-linearDepth(min(closestDepth,SKY_DEPTH)))/max(ownLinear,0.01));
+		historyWeight -= 0.11*sand*continuity*smoothstep(0.1,1.5,speed);
 		historyWeight = mix(historyWeight, 0.55, smoothstep(0.25, 4.0, speed));
 		if (isWater)
 		{

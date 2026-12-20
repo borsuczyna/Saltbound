@@ -28,6 +28,7 @@ pub struct Globals {
 	pub environment: [f32; 4],
 	pub detail: [f32; 4],
 	pub gi_near: [f32; 4],
+	pub beach: [f32; 4],
 }
 
 // Shared with shaders/common/bindings.glsl. Dynamic uniform slots are 768 bytes.
@@ -109,6 +110,7 @@ impl Globals {
 				input.screen_ao_radius,
 			],
 			gi_near: input.gi_near,
+			beach: input.environment.beach,
 			rock: input.rock.map_or([0.0; 4], |p| [p.x, p.y, p.z, 1.0]),
 			detail: input.sand_detail,
 			misc: [

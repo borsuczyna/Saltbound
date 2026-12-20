@@ -133,12 +133,13 @@ void main() {
 	vec3 viewVector = G.camPos.xyz - worldPos;
 	float viewDistance = length(viewVector);
 	vec3 viewDir = viewVector / max(viewDistance, 1e-4);
-	float footprint = viewDistance * 2.0 / (G.proj[1][1] * G.screen.y);
+	float footprint = viewDistance * 2.0 / (abs(G.proj[1][1]) * G.screen.y);
 
 	SandField field = sampleSandField(materialXZ);
 	field.baseSlope = vec2(0.0);
 	field.moisture = min(clump.material.x + CUT_FACE_EXTRA_MOISTURE, 1.0);
 	field.disturbance = 1.0;
+	field.loose = 0.65;
 	field.rippleAmplitude = 0.0;
 	field.waterDepth = 0.0;
 	SandSurface surface = buildSandSurface(field, materialXZ, footprint, footprint);

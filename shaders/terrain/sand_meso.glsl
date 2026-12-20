@@ -7,33 +7,54 @@
 
 #include "sand_field.glsl"
 
-// Domain-warped, asymmetric ripple train with crest breakup. Output roughly in [-1, 1].
-float windRippleProfile(SandField field, vec2 position, float wavelength, float cutoff, float seed) {
-	float fade = footprintFade(wavelength, cutoff);
-	if (fade <= 0.0) {
-		return 0.0;
+// A bounded phase warp changes local direction and spacing without multiplying
+// position by a drifting frequency. Return phase in cycles and its XZ gradient.
+vec3 ripplePhase(SandField field, vec2 p) {
+	vec2 d = field.rippleDirection;
+	vec2 side = vec2(-d.y,d.x);
+	vec2 q = vec2(dot(p,d),dot(p,side));
+	vec3 bend = sandNoiseDerivative(q * vec2(0.55,1.05) + 17.0);
+	float a = 3.7*q.x + 2.0*q.y;
+	float b = 8.3*q.y - 1.4*q.x;
+	float phase = q.x/field.rippleWavelength + 0.48*sin(a) + 0.135*sin(b) + 0.55*bend.x;
+	vec2 local = vec2(1.0/field.rippleWavelength,0.0) + 0.48*cos(a)*vec2(3.7,2.0)
+			+ 0.135*cos(b)*vec2(-1.4,8.3) + 0.55*bend.yz*vec2(0.55,1.05);
+	return vec3(phase,d*local.x + side*local.y);
+}
+
+// A long windward face followed by a short slip face.
+float rippleShape(float cycles) {
+	float a = 6.2831853 * cycles;
+	// Combine the second and third harmonics using one sine/cosine pair.
+	float c = cos(a);
+	return 0.82 * sin(a) * (0.90 + c * (0.40*c - 0.68));
+}
+
+float rippleStrength(SandField field, vec2 p, float phase, float cutoff) {
+	float across = dot(p,vec2(-field.rippleDirection.y,field.rippleDirection.x));
+	float broken = smoothstep(-0.52,0.23,sandGradientNoise(vec2(across*1.35,phase*0.52)+4.0));
+	return field.rippleAmplitude * broken * footprintFade(field.rippleWavelength,cutoff);
+}
+
+// Short local horizon search using the same profile as the displaced mesh.
+// Sample only the first period. The higher-frequency warp is locally linear.
+float rippleShadow(SandField field, vec2 p, float cutoff, vec3 sun) {
+	if (field.rippleAmplitude < 0.0004 || sun.y <= 0.0 || sun.y > 0.78) return 1.0;
+	vec3 phase = ripplePhase(field,p);
+	float rate = dot(phase.yz,sun.xz);
+	float h = rippleStrength(field,p,phase.x,cutoff);
+	float rise = sun.y - dot(field.baseSlope, sun.xz);
+	if (h < 0.00035 || abs(rate) < 0.5 || rise < 0.0) return 1.0;
+	float y = h*rippleShape(phase.x);
+	float visibility = 1.0;
+	for (int i=1;i<=5;i++) {
+		float offset = float(i)*0.145;
+		float t = offset / abs(rate);
+		float clearance = y + t*rise - h*rippleShape(phase.x + sign(rate)*offset);
+		float penumbra = 0.00055 + 0.008*t;
+		visibility = min(visibility,smoothstep(-penumbra,penumbra,clearance + 0.00055));
 	}
-
-	vec2 direction = field.rippleDirection;
-	vec2 crestDirection = vec2(-direction.y, direction.x);
-	float along = dot(position, direction);
-	float across = dot(position, crestDirection);
-
-	// Phase warp bends crests, varies local wavelength and creates bifurcations.
-	float warp = 1.2 * sandGradientNoise(position / 3.2 + seed)
-			+ 0.27 * sandGradientNoise(position / 0.82 + seed * 2.0)
-			+ 0.06 * sandGradientNoise(position / 0.29 + seed);
-	float phase = along / wavelength + warp;
-
-	// Continuity: elongated along the crest, short across it, so crests start and stop.
-	float continuity = sandGradientNoise(vec2(across / (wavelength * 6.0), phase * 0.9) + seed * 5.0);
-	float breakup = smoothstep(-0.55, 0.35, continuity);
-	float strength = 0.72 + 0.28 * sandGradientNoise(vec2(across / (wavelength * 14.0), along / (wavelength * 9.0)) + seed * 9.0);
-
-	float angle = 6.2831853 * phase;
-	float profile = (sin(angle) + 0.3 * sin(2.0 * angle + 0.7)) * 0.78;
-
-	return profile * breakup * strength * fade;
+	return mix(0.18,1.0,visibility);
 }
 
 // Small hollows and bumps from jittered cells (animal scuffs, wind pits).
@@ -78,10 +99,8 @@ float sandMesoHeight(SandField field, vec2 position, float cutoff) {
 	}
 
 	if (field.rippleAmplitude > 1e-5) {
-		float main = windRippleProfile(field, position, field.rippleWavelength, cutoff, 0.0);
-		float fine = windRippleProfile(field, position + 3.7, field.rippleWavelength * 0.42, cutoff, 1.0);
-		float rippleHeight = main + 0.12 * fine;
-		height += field.rippleAmplitude * rippleHeight;
+		vec3 phase = ripplePhase(field,position);
+		height += rippleStrength(field,position,phase.x,cutoff) * rippleShape(phase.x);
 	}
 
 	// Suppress centimetre-scale displacement where a millimetre-thick

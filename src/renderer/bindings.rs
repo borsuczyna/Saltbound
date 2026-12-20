@@ -19,6 +19,7 @@ pub fn sources<'a>(
 	acoustic_bins: &'a Buffer,
 ) -> BindingSources<'a> {
 	BindingSources {
+		beach: &sim.beach,
 		globals,
 		globals_range: GLOBALS_STRIDE,
 		sky_view: &atmosphere.sky_view,

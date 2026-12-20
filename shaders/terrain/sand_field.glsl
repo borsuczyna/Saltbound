@@ -20,6 +20,8 @@ struct SandField {
 	float compaction;       // 0..1 flat compacted patches
 	float sedimentTint;     // 0 = pale pink-cream, 1 = darker warm / mineral-rich
 	float mineralRichness;  // 0..1 share of dark heavy minerals
+	float loose;           // fresh berms and avalanche deposits
+	float pressed;         // footprints and compacted surfaces
 	float reliefScale;      // 0..1 procedural pocks / channels kept (0 on edited detail sand)
 };
 
@@ -27,10 +29,10 @@ const float RIPPLE_BASE_ANGLE = 0.38;
 
 // Fraction of ripple relief that survives given moisture, tool disturbance, slope and standing water.
 float rippleSurvival(float moisture, float disturbance, float slopeMagnitude, float waterDepth) {
-	float dryness = 1.0 - smoothstep(0.12, 0.62, moisture);
+	float dryness = 1.0 - smoothstep(0.22, 0.85, moisture);
 	float untouched = 1.0 - smoothstep(0.15, 0.7, disturbance);
 	float level = 1.0 - smoothstep(0.2, 0.55, slopeMagnitude);
-	float dryFilm = 1.0 - smoothstep(0.0002, 0.001, waterDepth);
+	float dryFilm = 1.0 - smoothstep(0.0001, 0.0012, waterDepth);
 
 	return dryness * untouched * level * dryFilm;
 }
@@ -52,22 +54,25 @@ SandField sampleSandField(vec2 worldXZ) {
 	field.moisture = clamp(simState.g + edgeNoise * (0.4 + 1.2 * simState.g * (1.0 - simState.g) * 2.0), 0.0, 1.0);
 	field.disturbance = simState.b;
 
-	// Vary spacing through bounded phase warps in windRippleProfile.
+	// Vary spacing through bounded phase warps in ripplePhase.
 	// Multiplying a changing direction or frequency by absolute world
 	// coordinates used to collapse the wavelength far from the origin.
 	field.rippleDirection = vec2(cos(RIPPLE_BASE_ANGLE), sin(RIPPLE_BASE_ANGLE));
 	field.rippleWavelength = 0.145;
 
-	float coverage = smoothstep(-0.15, 0.47, sandGradientNoise(worldXZ / 6.0 + 5.3)
+	float coverage = smoothstep(-0.26, 0.32, sandGradientNoise(worldXZ / 6.0 + 5.3)
 			+ 0.30 * sandGradientNoise(worldXZ / 1.5));
 	field.compaction = smoothstep(0.1, 0.5, sandGradientNoise(worldXZ / 4.2 + 44.0) + 0.3 * sandGradientNoise(worldXZ / 1.1 + 2.0));
-	float amplitude = 0.0040 * (0.72 + 0.28 * sandGradientNoise(worldXZ / 7.0 + 61.0));
+	float amplitude = mix(0.006, 0.014, smoothstep(-0.55,0.55,
+			sandGradientNoise(worldXZ / 4.7 + 61.0))) * G.beach.y;
 	float slopeMagnitude = length(base.slope);
 	float survival = rippleSurvival(field.moisture, field.disturbance, slopeMagnitude, field.waterDepth);
-	field.rippleAmplitude = amplitude * coverage * (1.0 - 0.85 * field.compaction) * survival;
+	field.rippleAmplitude = amplitude * coverage * (1.0 - 0.78 * field.compaction) * survival;
 
 	field.sedimentTint = smoothstep(-0.3, 0.6, sandGradientNoise(worldXZ / 17.0 + 90.0) * 0.8 + sandGradientNoise(worldXZ / 3.7 + 12.0) * 0.4);
 	field.mineralRichness = smoothstep(0.1, 0.8, sandGradientNoise(worldXZ / 6.5 + 140.0));
+	field.loose = 0.0;
+	field.pressed = 0.0;
 	field.reliefScale = 1.0;
 
 	return field;

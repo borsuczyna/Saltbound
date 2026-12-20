@@ -50,6 +50,29 @@ a C++ compiler, such as Visual Studio Build Tools with the C++ workload.
   Regenerating the island discards terrain edits after confirmation.
 - **View** controls flight, HUD, title statistics, field of view and debug modes.
 
+## Beach material
+
+In **Tab → Sand**, each appearance slider defaults to 1. Set a slider to 0
+to isolate its contribution.
+
+| Control | Effect |
+|---|---|
+| Mineral detail | Contrast, small cavities, normal variation and roughness from the [sand scan](assets/sand/README.md) |
+| Ripple height | Displaced wind ripples, surface normals and local shadows. Digging, trampling and water suppress the ridges. |
+| Beach scatter | Density of pebbles, shell chips, twigs and clods within 7 m. New deposits bury them. They are visual details with no collision. |
+| Wet sheen | Residual reflection as the water recedes. The free water surface has its own reflection. |
+
+[Compare the original and updated sand](docs/sand-comparison.jpg) at fixed
+exposure and an 11° sun. Left is the original. From top to bottom the views
+show dry sand, an excavation and the waterline. To reproduce the camera setups
+at the same simulation steps, run the following at 1280×720.
+
+```sh
+cargo run --release -- --preset tools_close --quality medium --sun 11 --exposure 2.6 --frames 2 --screenshot dry.png
+cargo run --release -- --preset excavated --quality low --sun 11 --exposure 2.6 --frames 13 --screenshot pit.png
+cargo run --release -- --preset swash_top --rock --quality medium --sun 11 --exposure 2.6 --frames 2 --screenshot wet.png
+```
+
 ## Shore lighting preview
 
 ```sh

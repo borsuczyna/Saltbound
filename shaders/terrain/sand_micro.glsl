@@ -52,14 +52,15 @@ vec4 nearestGrain(vec2 grainPosition) {
 // wide (so stills stay crisp), cross-faded between adjacent power-of-two cell sizes, with an
 // amplitude that shrinks as 1 / footprint like an averaged grain sum.
 float statisticalGrain(vec2 worldXZ, float footprint) {
-	float level = log2(max(footprint, 0.0009));
+	float level = log2(max(footprint * 1.55, 0.0012));
 	float lower = floor(level);
-	float blend = level - lower;
+	float blend = smoothstep(0.0,1.0,level - lower);
 	vec2 rotated = SAND_OCTAVE_ROTATION * worldXZ;
 	float cellLow = exp2(lower);
+	// Both sides of an octave boundary must address the same random field.
 	float noiseLow = sandHash1(ivec2(floor(rotated / cellLow)) + 313) - 0.5;
-	float noiseHigh = sandHash1(ivec2(floor(rotated / (cellLow * 2.0))) + 719) - 0.5;
-	float amplitude = clamp(0.0014 / footprint, 0.0, 0.7) * smoothstep(0.0005, 0.0016, footprint);
+	float noiseHigh = sandHash1(ivec2(floor(rotated / (cellLow * 2.0))) + 313) - 0.5;
+	float amplitude = clamp(0.00068 / max(footprint,0.0001), 0.0, 0.34) * smoothstep(0.0005, 0.0016, footprint);
 
 	// Sparse dark / bright specks (mineral grains and quartz) on top of the soft variation.
 	float speckLow = step(0.94, noiseLow + 0.5) * 0.5 - step(noiseLow + 0.5, 0.05) * 0.9;
@@ -105,7 +106,7 @@ SandMicro sandMicro(vec2 worldXZ, float footprint, float mineralRichness) {
 	float clumpFade = grainFootprintFade(CLUMP_WAVELENGTH, footprint);
 	if (clumpFade > 0.0) {
 		vec3 clump = sandNoiseDerivative(worldXZ / CLUMP_WAVELENGTH + 3.0);
-		micro.slope += 0.13 * clump.yz * clumpFade;
+		micro.slope += 0.072 * clump.yz * clumpFade;
 		logShade += 0.2 * clump.x * clumpFade;
 		height += 0.25 * clump.x * clumpFade;
 	}
@@ -113,7 +114,7 @@ SandMicro sandMicro(vec2 worldXZ, float footprint, float mineralRichness) {
 	float granuleFade = grainFootprintFade(GRANULE_WAVELENGTH, footprint);
 	if (granuleFade > 0.0) {
 		vec3 granule = sandNoiseDerivative(worldXZ / GRANULE_WAVELENGTH + 17.0);
-		micro.slope += 0.06 * granule.yz * granuleFade;
+		micro.slope += 0.034 * granule.yz * granuleFade;
 		logShade += 0.16 * granule.x * granuleFade;
 		height += 0.3 * granule.x * granuleFade;
 	}
@@ -123,7 +124,7 @@ SandMicro sandMicro(vec2 worldXZ, float footprint, float mineralRichness) {
 
 	// Unresolved grains average out to a faint statistical shimmer-free noise.
 	float statistical = statisticalGrain(worldXZ, footprint);
-	logShade += statistical * 1.4;
+	logShade += statistical * 0.84;
 
 	micro.shade = exp(logShade);
 	micro.occlusion = clamp(0.8 + 0.2 * (height * 0.5 + 0.5), 0.55, 1.0);

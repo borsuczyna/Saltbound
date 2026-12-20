@@ -14,6 +14,7 @@ pub const COUNTER_COUNT: usize = 16;
 
 pub struct SimResources {
 	pub resolution: u32,
+	pub beach: super::beach::Beach,
 	pub terrain: [Image; 2],
 	pub water: Image,
 	pub flux: Image,
@@ -47,6 +48,7 @@ impl SimResources {
 		let single = vk::Format::R32_SFLOAT;
 		let resources = Self {
 			resolution,
+			beach: super::beach::Beach::new(context, pool, resolution),
 			sand: SandResources::new(context, pool, resolution),
 			terrain: [make(rgba), make(rgba)],
 			water: make(rgba),
@@ -75,6 +77,7 @@ impl SimResources {
 
 	fn initialise(&self, context: &VulkanContext, pool: vk::CommandPool, terrain: &[[f32; 4]]) {
 		let all_images: Vec<&Image> = [
+			&self.beach.rest,
 			&self.terrain[0],
 			&self.terrain[1],
 			&self.water,
@@ -112,6 +115,9 @@ impl SimResources {
 			}
 		});
 
+		// Immutable datum for burying pebbles. Refresh only when the island is rebuilt.
+		let rest: Vec<f32> = terrain.iter().map(|t| t[0]).collect();
+		fill_image(context, pool, &self.beach.rest, bytemuck::cast_slice(&rest));
 		let terrain_bytes: &[u8] = bytemuck::cast_slice(terrain);
 		fill_image(context, pool, &self.terrain[0], terrain_bytes);
 		fill_image(context, pool, &self.terrain[1], terrain_bytes);
@@ -131,6 +137,7 @@ impl SimResources {
 		self.caustics.destroy(context);
 		self.counters.destroy(context);
 		self.sand.destroy(context);
+		self.beach.destroy(context);
 		self.climate.destroy(context);
 	}
 }

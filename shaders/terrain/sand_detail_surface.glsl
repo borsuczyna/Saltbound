@@ -25,6 +25,7 @@ const float DETAIL_SHADOW_MIN_PENUMBRA = 0.0035;
 struct SandDetailSurface {
 	float weight;       // 0 outside the window, 1 inside
 	vec2 slope;         // detail slope (dh/dx, dh/dz), already blended with the coarse slope
+	vec2 edits;           // loose, pressed
 	float relief;       // 1 = procedural ripples / pocks kept, 0 = edited surface, no relief
 	float moisture;     // extra moisture of freshly exposed or pressed sand
 	float occlusion;    // cavity occlusion of prints and holes (1 = open)
@@ -87,6 +88,7 @@ SandDetailSurface sampleSandDetailSurface(vec2 worldXZ, vec2 coarseSlope, float 
 	SandDetailSurface detail;
 	detail.weight = detailWeight(worldXZ);
 	detail.slope = coarseSlope;
+	detail.edits = vec2(0);
 	detail.relief = 1.0;
 	detail.moisture = 0.0;
 	detail.occlusion = 1.0;
@@ -98,6 +100,7 @@ SandDetailSurface sampleSandDetailSurface(vec2 worldXZ, vec2 coarseSlope, float 
 
 	vec4 aux = sandDetailAux(worldXZ);
 	detail.relief = detailReliefScale(aux);
+	detail.edits = aux.bg;
 	// Exposed damp sand is darker; deep digs accumulate up to saturated. Pressed sand darkens a little.
 	detail.moisture = 0.75 * aux.r + 0.12 * aux.g;
 
@@ -115,6 +118,8 @@ SandDetailSurface sampleSandDetailSurface(vec2 worldXZ, vec2 coarseSlope, float 
 // Hooks the detail state into the macro sand field before the material is built.
 void applySandDetailToField(inout SandField field, SandDetailSurface detail) {
 	field.baseSlope = detail.slope;
+	field.loose = detail.edits.x;
+	field.pressed = detail.edits.y;
 	field.reliefScale *= detail.relief;     // pocks and channels
 	field.rippleAmplitude *= detail.relief; // wind ripples
 	field.moisture = max(field.moisture, detail.moisture);

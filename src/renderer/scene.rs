@@ -21,6 +21,7 @@ pub struct ScenePipelines {
 	terrain: vk::Pipeline,
 	clumps: ClumpDraw,
 	rock: vk::Pipeline,
+	scatter: vk::Pipeline,
 	water: vk::Pipeline,
 	particles: ParticleDraw,
 }
@@ -52,12 +53,17 @@ impl ScenePipelines {
 			layout,
 			&GraphicsDesc::new("rock.vert", "rock.frag", &opaque_colors).with_depth(DEPTH_FORMAT, true, true),
 		);
+		let scatter = create_graphics_pipeline(
+			context,
+			layout,
+			&GraphicsDesc::new("scatter.vert", "scatter.frag", &opaque_colors).with_depth(DEPTH_FORMAT, true, true),
+		);
 		let particles = ParticleDraw::new(context, descriptors);
-		Self { sky, terrain, clumps, rock, water, particles }
+		Self { sky, terrain, clumps, rock, scatter, water, particles }
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {
-		for pipeline in [self.sky, self.terrain, self.rock, self.water] {
+		for pipeline in [self.sky, self.terrain, self.rock, self.scatter, self.water] {
 			unsafe { context.device.destroy_pipeline(pipeline, None) };
 		}
 		self.particles.destroy(context);
@@ -141,6 +147,11 @@ impl ScenePipelines {
 		let clipmap = clipmap_constants();
 		dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.terrain, variant, &clipmap);
 		record_clipmap_draw(context, command_buffer);
+		// One instanced proxy per 32 cm cell. Cull and place against the live bed in scatter.vert.
+		let grid = 48;
+		let scatter = push([grid as f32, 0.0, 0.0, 0.0], [0.0; 4]);
+		dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.scatter, variant, &scatter);
+		unsafe { context.device.cmd_draw(command_buffer, 6, grid * grid, 0, 0) };
 		if show_rock {
 			dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.rock, variant, &none);
 			unsafe { context.device.cmd_draw(command_buffer, 3, 1, 0, 0) };
