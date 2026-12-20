@@ -179,3 +179,19 @@ a half cells.
   down as a packed lump (`Tools.ts` `lump`), and the grab is not a Rapier body.
 - The soft dig and pour brushes are normalised by the closed integral of the brush, exact to the
   quadrature of `sandOpCell` (well below a per mille).
+
+## Vegetation and ground cover (next phase)
+
+Two ports run in parallel; research in `docs/research/trees_fire_report.md` and
+`docs/research/plants_ground_report.md`.
+
+| Port | Owns |
+|---|---|
+| **flora** (palms, shrubs, grass, shadows) | `src/world/flora/*`, `src/renderer/flora/*`, `shaders/flora/*`, the sun shadow map and `shaders/common/sun_shadow.glsl` (body only), bindings 180-189 |
+| **ground** (soil, litter, branches) | `src/world/ground_cover/*`, `src/renderer/litter/*`, `shaders/litter/*`, soil in the sand law and sand shading, bindings 190-199 |
+
+Shared inputs: `Island::grove_density(point)` (0 open beach .. 1 closed canopy) and
+`Island::shore_distance(point)` decide where plants grow and where soil and litter lie; both ports
+use them, so palms stand where the ground turns to soil. `sunShadowVisibility(worldPos, normal)`
+in `shaders/common/sun_shadow.glsl` is the one way any outdoor shader asks for the sun shadow of
+plants and bodies.
