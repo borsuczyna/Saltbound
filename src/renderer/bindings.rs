@@ -21,6 +21,7 @@ pub fn sources<'a>(
 	rocks: &'a RockResources,
 	probes: (&'a Buffer, &'a Buffer),
 	ground: &'a super::litter::resources::GroundResources,
+	flora: &'a super::flora::FloraResources,
 ) -> BindingSources<'a> {
 	BindingSources {
 		beach: &sim.beach,
@@ -66,5 +67,7 @@ pub fn sources<'a>(
 		probe_answers: probes.1,
 		// ---- Ground cover ----
 		ground,
+		// ---- Vegetation ----
+		flora,
 	}
 }

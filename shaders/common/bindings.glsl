@@ -122,5 +122,12 @@ layout(set=0, binding=127, r32f) uniform image2D iRockWetness;
 // 192 uSoil[2], 193 iSoil[2] (soil tracer pair of the sand grid): shaders/common/ground_soil.glsl.
 // 194 uLitterWash, 195 iLitterWash, 197 LitterDraw, 198 LitterMeshes: shaders/litter/litter_common.glsl.
 // 199 is free.
+// ---- Vegetation (180-189): palms, shrubs, grass and the sun shadow map, see docs/flora.md ----
+// Storage buffers 180-183 (vertices, instances, models, visible list) are declared in
+// shaders/flora/flora_common.glsl, 184 (frame state and indirect draws) in flora_frame.glsl,
+// 185 (bend field) in flora_bend.glsl.
+layout(set=0, binding=186) uniform sampler2DArrayShadow uSunShadow;   // d16, layer 0 plants, 1 rocks (sun_shadow.glsl)
+layout(set=0, binding=187) uniform sampler2D uFloraCanopy;            // rgba8 over the domain (flora_canopy.glsl)
+// ---- /Vegetation ----
 
 #endif

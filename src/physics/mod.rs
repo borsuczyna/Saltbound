@@ -9,7 +9,8 @@
 //! - `ground`, `lookup`, `probe_port`, `probe_gpu`: what the CPU knows about sand and water,
 //! - `carry`, `visitor`: the hands and the player's capsule,
 //! - `wading`: what the water does to the player (drag, buoyancy, footing),
-//! - `rock_bodies`: the rock field of the island as bodies (swash `Physics.ts`).
+//! - `rock_bodies`: the rock field of the island as bodies (swash `Physics.ts`),
+//! - `obstacles`: fixed obstacles that are not rocks (palm trunks).
 
 pub mod carry;
 pub mod engine;
@@ -19,6 +20,7 @@ pub mod grip;
 pub mod groups;
 pub mod hull;
 pub mod lookup;
+pub mod obstacles;
 pub mod probe_gpu;
 pub mod math;
 pub mod probe_port;

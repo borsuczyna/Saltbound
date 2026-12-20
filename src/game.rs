@@ -79,6 +79,10 @@ pub struct Game {
 	excavation: Option<crate::excavation::ExcavationScript>,
 	// ---- Ground cover ----
 	pub ground: crate::world::ground_cover::GroundCover,
+	// ---- Vegetation ----
+	pub flora: crate::config::FloraSettings,
+	/// Set by the panel when the island must be planted again (density, shadow map size).
+	pub flora_replant: bool,
 }
 
 impl Game {
@@ -174,7 +178,19 @@ impl Game {
 			audio: crate::audio::AudioSettings::default(),
 			excavation,
 			ground: crate::world::ground_cover::GroundCover::new(args.quality.ground_cover()),
+			flora: args.quality.flora(),
+			flora_replant: false,
 		}
+	}
+
+	/// The trunks of a new planting become fixed obstacles for the player and the rocks.
+	pub fn attach_flora(&mut self, planting: &crate::world::flora::FloraPlanting) {
+		let capsules: Vec<_> = planting
+			.trunks
+			.iter()
+			.map(|trunk| crate::physics::obstacles::Capsule { from: trunk.from, to: trunk.to, radius: trunk.radius })
+			.collect();
+		self.rock_interaction.bodies.set_obstacles(&capsules);
 	}
 
 	/// Takes over the island's rock field; the reference position becomes the rock nearest to the player.
@@ -454,6 +470,7 @@ impl Game {
 			sand_mounds,
 			probe_questions,
 			ground,
+			flora: self.flora,
 		}
 	}
 

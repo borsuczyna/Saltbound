@@ -180,6 +180,10 @@ impl VulkanContext {
 			.sampler_anisotropy(true)
 			.fragment_stores_and_atomics(true)
 			.vertex_pipeline_stores_and_atomics(true)
+			// Vegetation: one indirect call draws every model and level, each from its own range of
+			// the visible list (src/renderer/flora).
+			.multi_draw_indirect(true)
+			.draw_indirect_first_instance(true)
 			.shader_int64(false);
 		let mut features13 = vk::PhysicalDeviceVulkan13Features::default()
 			.dynamic_rendering(true)

@@ -149,6 +149,10 @@ impl Panel {
 				if let Some(_tab) = ui.tab_item("Ground") {
 					Self::ground_tab(ui, &mut game.ground.settings);
 				}
+				// ---- Vegetation ----
+				if let Some(_tab) = ui.tab_item("Flora") {
+					Self::flora_tab(ui, &mut game.flora, &mut game.flora_replant);
+				}
 				// ---- Audio ----
 				if let Some(_tab) = ui.tab_item("Audio") {
 					Self::audio_tab(ui, &mut game.audio, audio);
@@ -212,5 +216,38 @@ impl Panel {
 		if ui.slider("Pieces in the hands and air",1,64,&mut bodies) { settings.max_bodies=bodies.max(1) as usize; }
 		ui.text_disabled("E: pick up a frond, branch or coconut under the reticle.");
 		ui.text_disabled("Soil appears after the sand restarts (new island).");
+	}
+}
+
+// ---- Vegetation ----
+impl Panel {
+	/// Planting density, draw distances, level of detail, the sun shadow map and the wind.
+	fn flora_tab(ui: &imgui::Ui, flora: &mut crate::config::FloraSettings, replant: &mut bool) {
+		use crate::config::Quality;
+		ui.checkbox("Vegetation", &mut flora.enabled);
+		for (index, (label, quality)) in [("Low", Quality::Low), ("Medium", Quality::Medium), ("High", Quality::High), ("Ultra", Quality::Ultra)].into_iter().enumerate() {
+			if index > 0 {
+				ui.same_line();
+			}
+			if ui.button(label) {
+				let enabled = flora.enabled;
+				*flora = quality.flora();
+				flora.enabled = enabled;
+				*replant = true;
+			}
+		}
+		ui.slider("Density", 0.2, 2.0, &mut flora.density);
+		if ui.is_item_deactivated_after_edit() {
+			*replant = true;
+		}
+		ui.slider("Draw distance (m)", 40.0, 250.0, &mut flora.draw_distance);
+		ui.slider("Grass distance (m)", 10.0, 80.0, &mut flora.grass_distance);
+		ui.slider("Detail", 0.4, 2.0, &mut flora.detail);
+		ui.separator();
+		ui.checkbox("Sun shadows", &mut flora.shadows);
+		ui.checkbox("Grass casts shadows", &mut flora.grass_shadows);
+		ui.slider("Shadow area (m)", 32.0, 96.0, &mut flora.shadow_extent);
+		ui.slider("Wind on plants", 0.0, 2.0, &mut flora.wind);
+		ui.text_disabled("Density and the presets plant the island anew.");
 	}
 }

@@ -18,6 +18,7 @@ use crate::world::heightfield::HeightField;
 use crate::world::island::{Island, IslandParams};
 use crate::world::ground_cover::ground_map::{GroundMap, GROUND_MAP_TEXELS}; // ---- Ground cover ----
 use crate::world::rocks::RockField;
+use crate::world::flora::{FloraLibrary, PlantingInput};
 
 const DOMAIN_SIZE: f32 = 160.0;
 const BUILD_STAMP: u64 = parse_stamp(env!("BUILD_STAMP"));
@@ -37,6 +38,15 @@ fn build_terrain(island: &Island, resolution: usize, seed: u32) -> (Vec<[f32; 4]
 		}
 	}
 	(terrain, rocks)
+}
+
+/// Plants the island's vegetation (deterministic per seed) for the renderer and the physics.
+fn plant_flora(renderer: &mut Renderer, game: &mut Game, island: &Island, library: &FloraLibrary) {
+	let input = PlantingInput { island, rocks: &game.rocks.instances, library, seed: island.params.seed, density: game.flora.density };
+	let planting = crate::world::flora::plant(&input);
+	println!("flora: {} plants and tussocks, {} trunk colliders", planting.plants.len(), planting.trunks.len());
+	renderer.set_flora(library, &planting, &game.flora);
+	game.attach_flora(&planting);
 }
 
 /// Compile-time parse of the build timestamp (seconds) used to identify the running binary.
@@ -65,6 +75,8 @@ struct Running {
 	shoot_index: usize,
 	// ---- Audio ----
 	audio: crate::audio::AudioSystem,
+	// ---- Vegetation ---- every model at every level, generated once
+	flora_library: FloraLibrary,
 }
 
 pub struct App {
@@ -119,6 +131,8 @@ impl App {
 		Self::apply_sea_state(&mut renderer, &mut game, game_args.preset.as_deref());
 		let audio = crate::audio::AudioSystem::new(self.audio_mode());
 		game.attach_rocks(rocks);
+		let flora_library = FloraLibrary::generate();
+		plant_flora(&mut renderer, &mut game, &island, &flora_library);
 		let mut panel = crate::panel::Panel::new(window.scale_factor() as f32);
 		renderer.init_overlay(&mut panel.context);
 		Running {
@@ -133,6 +147,7 @@ impl App {
 			mouse_captured: false,
 			shoot_index: 0,
 			audio,
+			flora_library,
 		}
 	}
 
@@ -209,6 +224,7 @@ impl App {
 		let regenerate = running.panel.open && running.panel.build(
 			[size.width as f32,size.height as f32], elapsed, &mut running.game, &mut running.renderer.simulation.settings, &audio_meters,
 		);
+		let replant = std::mem::take(&mut running.game.flora_replant);
 		if regenerate {
 			let seed = running.game.frame.wrapping_add(self.args.seed).wrapping_mul(2654435761);
 			running.island = Island::new(IslandParams { seed, domain_size: DOMAIN_SIZE, ..Default::default() });
@@ -218,6 +234,9 @@ impl App {
 			running.renderer.set_ground(&GroundMap::bake(&running.island, GROUND_MAP_TEXELS)); // ---- Ground cover ----
 			running.game.attach_rocks(rocks);
 			running.game.field = HeightField::new(running.renderer.resolution as usize, DOMAIN_SIZE, terrain);
+			plant_flora(&mut running.renderer, &mut running.game, &running.island, &running.flora_library);
+		} else if replant {
+			plant_flora(&mut running.renderer, &mut running.game, &running.island, &running.flora_library);
 		}
 
 		if std::mem::take(&mut running.game.big_wave_requested) {
@@ -366,6 +385,7 @@ impl App {
 		running.game = Game::new(&running.island, field, &game_args);
 		Self::apply_sea_state(&mut running.renderer, &mut running.game, game_args.preset.as_deref());
 		running.game.attach_rocks(rocks);
+		plant_flora(&mut running.renderer, &mut running.game, &running.island, &running.flora_library);
 	}
 }
 

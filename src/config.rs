@@ -78,6 +78,35 @@ impl Quality {
 		}
 	}
 
+	/// Vegetation budget: planting density, draw distances, levels of detail and the sun shadow map.
+	pub fn flora(self) -> FloraSettings {
+		let (density, draw_distance, grass_distance, detail) = match self {
+			Quality::Low => (0.6, 70.0, 22.0, 0.7),
+			Quality::Medium => (0.8, 90.0, 28.0, 0.85),
+			Quality::High => (1.0, 120.0, 36.0, 1.0),
+			Quality::Ultra => (1.0, 160.0, 45.0, 1.25),
+		};
+		let (shadow_resolution, shadow_extent, shadow_level, grass_shadows) = match self {
+			Quality::Low => (1024, 40.0, 2, false),
+			Quality::Medium => (1536, 48.0, 1, false),
+			Quality::High => (2048, 56.0, 1, true),
+			Quality::Ultra => (2048, 64.0, 0, true),
+		};
+		FloraSettings {
+			enabled: true,
+			density,
+			draw_distance,
+			grass_distance,
+			detail,
+			shadows: true,
+			grass_shadows,
+			shadow_resolution,
+			shadow_extent,
+			shadow_level,
+			wind: 1.0,
+		}
+	}
+
 	pub fn from_name(name: &str) -> Option<Self> {
 		match name.to_lowercase().as_str() {
 			"low" => Some(Quality::Low),
@@ -240,4 +269,27 @@ impl Quality {
 		};
 		GroundSettings { soil: true, litter_density, draw_distance, wash: true, max_bodies: 24 }
 	}
+}
+
+/// Vegetation (src/world/flora, src/renderer/flora): how much grows, how far it is drawn and how
+/// it casts the sun's shadow.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FloraSettings {
+	pub enabled: bool,
+	/// Share of the reference planting, 1 = as designed; changing it replants the island.
+	pub density: f32,
+	/// Metres up to which palms and shrubs are drawn, and grass.
+	pub draw_distance: f32,
+	pub grass_distance: f32,
+	/// Multiplies the distances at which plants switch to coarser levels of detail.
+	pub detail: f32,
+	pub shadows: bool,
+	pub grass_shadows: bool,
+	/// Texels per side of the sun shadow map, and the metres it covers around the camera.
+	pub shadow_resolution: u32,
+	pub shadow_extent: f32,
+	/// Level of detail of the nearer shadow casters (0 = full, 2 = coarsest).
+	pub shadow_level: u32,
+	/// Wind on the plants, 0 (still) .. 2 (storm).
+	pub wind: f32,
 }

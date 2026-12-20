@@ -5,6 +5,7 @@
 #include "terrain_common.glsl"
 #include "terrain_shadow.glsl"
 #include "path_trace.glsl"
+#include "sun_shadow.glsl"
 #include "terrain_lighting.glsl"
 #include "sand_material.glsl"
 #include "pbr.glsl"
@@ -72,6 +73,7 @@ void main() {
 	vec3 heightNormal = normalize(heightfieldNormal(worldPos.xz));
 	float shadow = sandSurfaceSunShadow(worldPos) * rippleShadow(field,worldPos.xz,footprint,sunDir);
 	shadow *= ptRockVisibility(worldPos, sunDir);
+	shadow *= sunShadowPlants(worldPos, heightNormal); // palms, shrubs and grass
 	vec2 contact = beachContact(worldPos,field,footprint);
 	shadow *= contact.x;
 	surface.occlusion *= contact.y;

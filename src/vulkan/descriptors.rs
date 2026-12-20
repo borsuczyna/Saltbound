@@ -115,6 +115,15 @@ pub mod binding {
 	pub const GROUND_PARAMS: u32 = 196;
 	pub const LITTER_DRAW: u32 = 197;
 	pub const LITTER_MESHES: u32 = 198;
+	// ---- Vegetation (180-189), see docs/flora.md ----
+	pub const FLORA_VERTICES: u32 = 180;
+	pub const FLORA_INSTANCES: u32 = 181;
+	pub const FLORA_MODELS: u32 = 182;
+	pub const FLORA_VISIBLE: u32 = 183;
+	pub const FLORA_FRAME: u32 = 184;
+	pub const FLORA_BEND: u32 = 185;
+	pub const SUN_SHADOW: u32 = 186;
+	pub const FLORA_CANOPY: u32 = 187;
 }
 
 /// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
@@ -162,6 +171,8 @@ pub struct BindingSources<'a> {
 	pub probe_answers: &'a Buffer,
 	// ---- Ground cover ----
 	pub ground: &'a crate::renderer::litter::resources::GroundResources,
+	// ---- Vegetation ----
+	pub flora: &'a crate::renderer::flora::FloraResources,
 }
 
 pub struct Samplers {
@@ -292,6 +303,13 @@ impl GlobalDescriptors {
 		for index in [PROBE_QUESTIONS, PROBE_ANSWERS] {
 			add(index, Kind::STORAGE_BUFFER);
 		}
+		// ---- Vegetation ----
+		for index in [FLORA_VERTICES, FLORA_INSTANCES, FLORA_MODELS, FLORA_VISIBLE, FLORA_FRAME, FLORA_BEND] {
+			add(index, Kind::STORAGE_BUFFER);
+		}
+		for index in [SUN_SHADOW, FLORA_CANOPY] {
+			add(index, Kind::COMBINED_IMAGE_SAMPLER);
+		}
 		// ---- Ground cover ----
 		for index in [GROUND_MAP, LITTER_MAP, LITTER_WASH] {
 			add(index, Kind::COMBINED_IMAGE_SAMPLER);
@@ -321,9 +339,9 @@ impl GlobalDescriptors {
 			let count = SET_VARIANTS as u32;
 			let pool_sizes = [
 				vk::DescriptorPoolSize::default().ty(Kind::UNIFORM_BUFFER_DYNAMIC).descriptor_count(count),
-				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 80),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 100),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 40),
+				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 88),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 104),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 52),
 			];
 			let pool_info = vk::DescriptorPoolCreateInfo::default()
 				.max_sets(count)
@@ -590,6 +608,20 @@ impl GlobalDescriptors {
 			.map(|image| vk::DescriptorImageInfo::default().image_view(image.view).image_layout(vk::ImageLayout::GENERAL))
 			.collect();
 		list.push(Resource::Images { binding: SOIL_STORE, kind: Kind::STORAGE_IMAGE, infos: soil_storage });
+		// ---- Vegetation ----
+		let flora = sources.flora;
+		for (binding, source) in [
+			(FLORA_VERTICES, &flora.vertices),
+			(FLORA_INSTANCES, &flora.instances),
+			(FLORA_MODELS, &flora.models),
+			(FLORA_VISIBLE, &flora.visible),
+			(FLORA_FRAME, &flora.frame),
+			(FLORA_BEND, &flora.bend),
+		] {
+			list.push(buffer(binding, Kind::STORAGE_BUFFER, source, vk::WHOLE_SIZE));
+		}
+		list.push(sampled(SUN_SHADOW, &flora.shadow.image, flora.shadow_sampler));
+		list.push(sampled(FLORA_CANOPY, &flora.canopy, samplers.linear_clamp));
 		list
 	}
 

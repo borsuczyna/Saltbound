@@ -1,0 +1,110 @@
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/world/life/field.wgsl
+#version 450
+// How far grass and shrubs lean: one damped spring per cell of the bend window (flora_bend.glsl),
+// driven by the wind with drifting gusts, pushed aside by the player's feet and by rocks lying in
+// or rolling through the grass. Dispatch: (cells / 8, cells / 8).
+
+#define FLORA_BEND_WRITER
+#include "flora_bend.glsl"
+#include "sim_images.glsl"
+#include "rock_field.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+float bendNoise(vec2 p) {
+	vec2 cell = floor(p);
+	vec2 blend = fract(p);
+	blend = blend * blend * (3.0 - 2.0 * blend);
+	vec2 offsets = vec2(1.0, 0.0);
+	float a = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+	float b = fract(sin(dot(cell + offsets.xy, vec2(127.1, 311.7))) * 43758.5453);
+	float c = fract(sin(dot(cell + offsets.yx, vec2(127.1, 311.7))) * 43758.5453);
+	float d = fract(sin(dot(cell + offsets.xx, vec2(127.1, 311.7))) * 43758.5453);
+	return mix(mix(a, b, blend.x), mix(c, d, blend.x), blend.y) * 2.0 - 1.0;
+}
+
+// Factor around 1 on the mean wind: patches a few tussocks across that run downwind at the speed
+// of the wind, so neighbours lean one after another, like waves over a field of grain.
+float bendGust(vec2 worldXZ) {
+	vec2 wind = floraFrame.wind.xy;
+	float along = dot(worldXZ, wind);
+	float across = dot(worldXZ, vec2(-wind.y, wind.x));
+	float patches = bendNoise(vec2(along - floraFrame.wind.w, across) * vec2(0.22, 0.24) + vec2(4.7, 9.2));
+	float broad = bendNoise(vec2(along - floraFrame.wind.w, across) * vec2(0.05, 0.06) + vec2(1.3, 7.1));
+	return max(1.0 + 0.45 * broad + 0.4 * patches, 0.1);
+}
+
+// Push away from a disc of `radius` around `centre` (lean units), stronger the nearer.
+vec2 bendPush(vec2 worldXZ, vec2 centre, float radius, float strength) {
+	vec2 away = worldXZ - centre;
+	float gap = length(away);
+	if (gap >= radius || gap < 1.0e-4) {
+		return vec2(0.0);
+	}
+
+	float closeness = 1.0 - gap / radius;
+	return away / gap * strength * closeness * (2.0 - closeness);
+}
+
+void main() {
+	int size = floraBendCellsPerSide();
+	ivec2 slot = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(slot, ivec2(size)))) {
+		return;
+	}
+
+	ivec2 windowCell = floraBendWindowCell();
+	ivec2 cell = windowCell + ((slot - windowCell) & ivec2(size - 1));
+	vec2 worldXZ = (vec2(cell) + 0.5) * floraFrame.bend.z;
+	float sand = simSandHeight(simUv(worldXZ));
+
+	// Drag on stiff leaves grows with the square of the wind; half way at 8 m/s.
+	float speed = floraFrame.wind.z * 4.5 * bendGust(worldXZ);
+	vec2 goal = floraFrame.wind.xy * (speed * speed / (speed * speed + 64.0));
+
+	// The player's feet tread the grass flat and part it as they move through.
+	vec3 feet = floraFrame.player.xyz;
+	if (feet.y < sand + 0.5) {
+		vec2 push = bendPush(worldXZ, feet.xz, floraFrame.player.w, 1.5);
+		goal += push + floraFrame.playerVelocity.xz * 0.12 * length(push);
+	}
+
+	// Rocks resting in the grass hold it down; rolling ones part it.
+	for (int index = 0; index < rockCount(); index++) {
+		vec3 centre = rockCenter(index);
+		float radius = rockRadius(index);
+		if (centre.y - radius > sand + 0.3) {
+			continue;
+		}
+		vec2 push = bendPush(worldXZ, centre.xz, radius * 0.9 + 0.2, 1.3);
+		goal += push + rockInstances[index].linearVelocity.xz * 0.1 * length(push);
+	}
+
+	goal = clamp(goal, vec2(-2.5), vec2(2.5));
+
+	// Stems bend at about 0.8 Hz and the air damps them well: a tussock follows a gust with a
+	// little lag and comes back with a small rebound; trodden grass springs back the same way.
+	const float omega = 6.2831853 * 0.8;
+	const float zeta = 0.45;
+	uint key = floraBendKey(cell);
+	int storage = slot.y * size + slot.x;
+	uvec4 stored = floraBendCells[storage];
+	vec2 lean = unpackHalf2x16(stored.x);
+	vec2 rate = unpackHalf2x16(stored.y);
+	float dt = clamp(floraFrame.clock.y, 0.0, 0.05);
+	bool fresh = stored.z != key || stored.w == 0u || any(isnan(lean)) || any(greaterThan(abs(lean), vec2(8.0)));
+	if (fresh) {
+		lean = goal;
+		rate = vec2(0.0);
+	} else {
+		// Semi-implicit Euler in two steps: stable for the stiffest spring at the longest frame.
+		float step = 0.5 * dt;
+		for (int iteration = 0; iteration < 2; iteration++) {
+			rate += step * (omega * omega * (goal - lean) - 2.0 * zeta * omega * rate);
+			lean += step * rate;
+		}
+	}
+
+	floraBendCells[storage] = uvec4(packHalf2x16(lean), packHalf2x16(rate), key, 1u);
+}

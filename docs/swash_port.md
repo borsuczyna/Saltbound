@@ -214,3 +214,17 @@ plants and bodies.
 `ground_query.glsl` is unchanged: `groundSandState` keeps its four channels; shaders that need the
 soil read `soilShareAt(xz)` from `shaders/common/ground_soil.glsl`.
 
+### Flora port: what came from swash
+
+The vegetation is described in `docs/flora.md`. Ported (adapted, with the MIT header): the
+planting rules of `src/world/scenes/lagoonFlora.ts` (`src/world/flora/placement.rs`), the wind of
+`src/world/flora/plant.wgsl` (`shaders/flora/flora_wind.glsl`), crown shade and two-sided leaf
+light of `src/world/flora/flora.wgsl` (`shaders/flora/flora_lighting.glsl`), the marram tussocks of
+`src/world/life/marram.wgsl` (`shaders/flora/flora_grass_blade.glsl`) and the damped bend springs
+of `src/world/life/field.wgsl` (`shaders/flora/flora_bend.comp`). The level switch ratios follow
+`Flora.ts`. The plant meshes themselves are generated here (swash used TreeGen assets): only their
+proportions follow swash's `manifest.json`.
+
+Shaders that already trace the rocks (terrain, rocks, water glitter, clumps, sand particles, GI
+radiance, path tracing) call `sunShadowPlants`; everything else calls `sunShadowVisibility`, which
+adds the rock layer of the shadow map.
