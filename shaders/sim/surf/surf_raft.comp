@@ -1,0 +1,53 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/surf.wgsl (raft)
+//
+// Velocity of the foam raft per block of raft-block cells: the mean of the water's, weighted by
+// how wet each cell is, then blurred over the blocks around. The drift in surf_foam samples it as
+// a cubic B-spline, which makes a smoothing over about 36 cm. Premultiplied (velocity * wet, wet),
+// so blurring and sampling stay unbiased next to dry sand. Runs after foam on this frame's flow;
+// foam reads it next frame.
+//
+// Push constants: p0.y = raft block, p3.w = parity mask. Dispatch: ceil(R / 8)^2, R = raft blocks.
+
+#include "surf_common.glsl"
+
+shared vec3 raftSums[100]; // this workgroup's 8 x 8 blocks and one around
+
+void main() {
+	uvec2 wid = gl_WorkGroupID.xy;
+	uvec2 local = gl_LocalInvocationID.xy;
+	uint lid = gl_LocalInvocationIndex;
+	ivec2 cells = cellCount();
+	ivec2 blocks = imageSize(iSimRgba16[RGBA16_RAFT]);
+	int side = raftBlock();
+	int stateSlot = simRead(RGBA32_WATER, PAIR_WATER);
+	ivec2 corner = ivec2(wid * 8u) - 1;
+	for (uint k = lid; k < 100u; k += 64u) {
+		ivec2 b = corner + ivec2(int(k % 10u), int(k / 10u));
+		vec3 sum = vec3(0.0);
+		if (all(greaterThanEqual(b, ivec2(0))) && all(lessThan(b, blocks))) {
+			for (int y = 0; y < side; y++) {
+				for (int x = 0; x < side; x++) {
+					ivec2 c = b * side + ivec2(x, y);
+					if (any(greaterThanEqual(c, cells))) {
+						continue;
+					}
+					vec4 f = imageLoad(iSimRgba16[RGBA16_FLOW], c);
+					sum += vec3(f.xy * (1.0 + 0.12 * f.z), 1.0) * smoothstep(DRY, 0.004, imageLoad(iSimRgba32[stateSlot], c).x);
+				}
+			}
+		}
+		raftSums[k] = sum / float(side * side);
+	}
+	barrier();
+
+	ivec2 b = ivec2(wid * 8u + local);
+	if (any(greaterThanEqual(b, blocks))) {
+		return;
+	}
+	uint m = (local.y + 1u) * 10u + local.x + 1u;
+	vec3 r = 0.25 * raftSums[m] + 0.125 * (raftSums[m - 1u] + raftSums[m + 1u] + raftSums[m - 10u] + raftSums[m + 10u])
+		+ 0.0625 * (raftSums[m - 11u] + raftSums[m - 9u] + raftSums[m + 9u] + raftSums[m + 11u]);
+	imageStore(iSimRgba16[RGBA16_RAFT], b, vec4(r, 0.0));
+}

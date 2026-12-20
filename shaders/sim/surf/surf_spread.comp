@@ -1,0 +1,139 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/surf.wgsl (spread, front_motion)
+//
+// Finds the fronts, then carries every one back over the width of its face and a little forward.
+// Output is premultiplied by the weight w, so that interpolating between blocks and frames stays
+// unbiased: (height * w, direction * w, w). The roller (velocity, strength, coverage) travels with
+// the bore.
+//
+// Push constants: p0.x = front block, p3.w = parity mask. Dispatch: B / 8 x B / 8, B = front blocks.
+
+#include "surf_common.glsl"
+
+shared vec4 frontRaw[400];   // 20 x 20 blocks: what spread covers, plus one around
+shared vec4 frontFound[324]; // 18 x 18: height, direction and speed
+shared float frontStrength[324];
+shared uint frontSeen;
+
+// Sample on opposite sides of the jump, out of the one or two cells where the solver resolves it.
+// Shallow-water jump speed relative to the high water, plus its current. Only flow converging over
+// wet ground can sustain a roller. No white wall on a bank, across a stone, on a retreating step or
+// at the edge running up the sand.
+vec2 frontMotion(ivec2 b, vec2 dir, float height) {
+	vec2 size = vec2(cellCount());
+	float block = float(frontBlock());
+	vec2 centre = (vec2(b) + 0.5) * block;
+	vec2 offset = dir * block;
+	vec4 high = stateSample((centre - offset) / size);
+	vec4 low = stateSample((centre + offset) / size);
+	float g = pG();
+	float jump = min(height, max(high.x + high.w - low.x - low.w, 0.0));
+	float h = max(high.x, 0.01);
+	float ahead = max(h - jump, 0.0);
+	float speed = dot(high.yz, dir) + sqrt(0.5 * g * ahead * (h + ahead) / h);
+	// A shallow but fast backwash still feeds the collision. Count its velocity head, limited by the
+	// supply of water left above the bed.
+	float backwash = max(-dot(low.yz, dir), 0.0);
+	float feed = low.x + min(2.0 * low.x, backwash * backwash / (2.0 * g));
+	float strength = smoothstep(0.05, 0.20, jump) * smoothstep(0.01, 0.07, feed)
+		* smoothstep(0.12, 0.55, dot(high.yz - low.yz, dir)) * smoothstep(0.15, 0.7, speed);
+	return vec2(clamp(speed, 0.0, 6.0), strength);
+}
+
+void main() {
+	uvec2 wid = gl_WorkGroupID.xy;
+	uvec2 local = gl_LocalInvocationID.xy;
+	int lid = int(gl_LocalInvocationIndex);
+	ivec2 blocks = imageSize(iSimRgba16[RGBA16_FRONTS]);
+	ivec2 corner = ivec2(wid * 8u) - FRONT_SPREAD - 1;
+	if (lid == 0) {
+		frontSeen = 0u;
+	}
+	for (int k = lid; k < 400; k += 64) {
+		ivec2 q = corner + ivec2(k % 20, k / 20);
+		bool inside = all(greaterThanEqual(q, ivec2(0))) && all(lessThan(q, blocks));
+		frontRaw[k] = inside ? imageLoad(iSimRgba16[RGBA16_FRONTS], q) : vec4(-1e4, 1e4, 0.0, 0.0);
+	}
+	barrier();
+
+	// A front lies in a block where the water is steep. Its height is the drop from the block or the
+	// one behind it to the block or the one ahead, so a step across a border is measured whole.
+	for (int k = lid; k < 324; k += 64) {
+		int x = k % 18 + 1;
+		int y = k / 18 + 1;
+		vec4 c = frontRaw[y * 20 + x];
+		vec2 dir = vec2(cos(c.w), sin(c.w));
+		ivec2 toward = ivec2(round(dir * 1.2));
+		vec4 behind = frontRaw[(y - toward.y) * 20 + x - toward.x];
+		vec4 ahead = frontRaw[(y + toward.y) * 20 + x + toward.x];
+		// Swell and the rings of a thrown pebble are far below these slopes.
+		float height = smoothstep(0.35, 0.9, c.z) * max(max(c.x, behind.x) - min(c.y, ahead.y) - 0.015, 0.0);
+		vec2 motion = vec2(0.0);
+		if (height > 0.05) {
+			motion = frontMotion(corner + ivec2(x, y), dir, height);
+		}
+		frontFound[k] = vec4(height, dir, motion.x);
+		frontStrength[k] = motion.y;
+		if (height > 0.004) {
+			atomicOr(frontSeen, 1u);
+		}
+	}
+	barrier();
+
+	ivec2 b = ivec2(wid * 8u + local);
+	uint seen = frontSeen;
+	if (any(greaterThanEqual(b, blocks))) {
+		return;
+	}
+	int zonePrev = simRead(RGBA16_ZONE, PAIR_ZONE);
+	int rollerPrev = simRead(RGBA16_ROLLER, PAIR_ROLLER);
+	int zoneOut = simWrite(RGBA16_ZONE, PAIR_ZONE);
+	int rollerOut = simWrite(RGBA16_ROLLER, PAIR_ROLLER);
+	float frameDt = pFrameDt();
+	float fresh = pReset() ? 1.0 : 1.0 - exp(-frameDt / 0.048);
+	if (seen == 0u) {
+		imageStore(iSimRgba16[zoneOut], b, imageLoad(iSimRgba16[zonePrev], b) * (1.0 - fresh));
+		imageStore(iSimRgba16[rollerOut], b, vec4(0.0));
+		return;
+	}
+
+	float span = pDx() * float(frontBlock());
+	int reach = min(int(ceil(FRONT_REACH / span + 1.75)), FRONT_SPREAD);
+	float coverage = 0.0;
+	vec4 sum = vec4(0.0);
+	vec3 moving = vec3(0.0);
+	for (int y = -reach; y <= reach; y++) {
+		for (int x = -reach; x <= reach; x++) {
+			int j = (int(local.y) + FRONT_SPREAD + y) * 18 + int(local.x) + FRONT_SPREAD + x;
+			vec4 f = frontFound[j];
+			if (f.x < 0.004) {
+				continue;
+			}
+			// From the front's block to this one: behind it up to the width of its face, ahead only to
+			// the next block, so the toe itself lies well inside.
+			vec2 r = -vec2(float(x), float(y)) * span;
+			float strength = frontStrength[j];
+			float width = frontWidth(f.x, strength);
+			float w = (1.0 - smoothstep(width + 0.75 * span, width + 1.75 * span, length(r)))
+				* (1.0 - smoothstep(0.75 * span, 1.75 * span, dot(r, f.yz)));
+			// Favour strong nearby drops without letting one tall block set the height and direction
+			// of an entire stretch of crest, then lose it to another in one frame.
+			float weight = w * f.x * f.x / (1.0 + dot(r, r) / (span * span));
+			coverage = max(coverage, w);
+			sum += vec4(f.xyz, 1.0) * weight;
+			moving += vec3(f.yz * f.w, strength) * weight;
+		}
+	}
+	float inv = 1.0 / max(sum.w, 1e-8);
+	vec3 next = moving * inv;
+
+	// Follow the bore, even against the backwash. The shape only needs a few frames of memory, the
+	// entrained air builds and drains over a fraction of a turnover.
+	vec2 uv = (vec2(b) + 0.5 - next.xy * next.z * (frameDt / span)) / vec2(blocks);
+	vec4 before = textureLod(uSimRgba16[zonePrev], uv, 0.0);
+	vec4 prior = textureLod(uSimRgba16[rollerPrev], uv, 0.0);
+	float charge = pReset() ? 1.0 : 1.0 - exp(-frameDt / 0.12);
+	imageStore(iSimRgba16[zoneOut], b, mix(before, sum * (coverage * inv), fresh));
+	imageStore(iSimRgba16[rollerOut], b, mix(prior, vec4(next, 1.0) * coverage, charge));
+}

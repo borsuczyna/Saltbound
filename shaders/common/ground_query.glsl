@@ -7,6 +7,7 @@
 
 #include "bindings.glsl"
 #include "sand_detail.glsl"
+#include "sim_state.glsl"
 
 vec2 groundUv(vec2 worldXZ) {
 	return worldXZ / G.sim.x + 0.5;
@@ -24,29 +25,22 @@ vec2 groundSandGradient(vec2 worldXZ) {
 
 // x moisture 0..1, y film 0..1, z ripple amplitude 0..1, w packing -1 (stamped) .. 1 (poured).
 vec4 groundSandState(vec2 worldXZ) {
-	vec4 terrain = textureLod(uT, groundUv(worldXZ), 0.0);
-
-	return vec4(terrain.g, 0.0, 0.0, terrain.b * 2.0 - 1.0);
+	return simSandState(groundUv(worldXZ));
 }
 
-// x depth m, y velocity x m/s, z velocity z m/s, w water surface height m.
+// x depth m, y velocity x m/s, z velocity z m/s, w water surface height m: the drawn surface
+// (with the faces of the fronts) and the cell-centred velocity of the solver.
 vec4 groundWater(vec2 worldXZ) {
 	vec2 uv = groundUv(worldXZ);
-	vec4 water = textureLod(uW, uv, 0.0);
-	float bed = textureLod(uT, uv, 0.0).r;
+	vec2 drawn = simDrawn(uv);
+	vec2 velocity = simFlow(uv).xy;
 
-	return vec4(water.r, water.g, water.b, bed + water.r);
+	return vec4(max(drawn.y, 0.0), velocity, drawn.x);
 }
 
-// d surface / dx, d surface / dz.
+// d surface / dx, d surface / dz of the drawn surface.
 vec2 groundWaterSlope(vec2 worldXZ) {
-	float delta = G.sim.z;
-	float east = groundWater(worldXZ + vec2(delta, 0.0)).w;
-	float west = groundWater(worldXZ - vec2(delta, 0.0)).w;
-	float north = groundWater(worldXZ + vec2(0.0, delta)).w;
-	float south = groundWater(worldXZ - vec2(0.0, delta)).w;
-
-	return vec2(east - west, north - south) / (2.0 * delta);
+	return simSurfSlope(groundUv(worldXZ)).xy;
 }
 
 #endif

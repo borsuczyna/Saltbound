@@ -93,4 +93,21 @@ impl<'a> Dispatcher<'a> {
 	) {
 		self.compute(vk::PipelineBindPoint::COMPUTE, pipeline, variant, constants, groups);
 	}
+
+	/// Like `compute_default`, with the group counts read by the GPU from `buffer` at `offset`
+	/// (three u32, written by an earlier pass).
+	pub fn compute_indirect(
+		&self,
+		pipeline: vk::Pipeline,
+		variant: usize,
+		constants: &Push,
+		buffer: vk::Buffer,
+		offset: vk::DeviceSize,
+	) {
+		self.bind(vk::PipelineBindPoint::COMPUTE, pipeline, variant, constants);
+		unsafe {
+			self.context.device.cmd_dispatch_indirect(self.command_buffer, buffer, offset);
+		}
+		memory_barrier(self.context, self.command_buffer);
+	}
 }

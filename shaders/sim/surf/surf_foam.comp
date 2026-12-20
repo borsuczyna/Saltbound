@@ -1,0 +1,183 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/surf.wgsl (foam, sample_sharp)
+//
+// Breaking, foam and the drifting material coordinates of its pattern, once per frame after the
+// faces were reconstructed.
+//
+// foam: x = surface foam, y = entrained air, z = stirred-up sand (turbidity), w = how high solid
+// things around here got wet. flow: velocity xz, breaking, rate of rise.
+//
+// Push constants: p0.y = raft block, p3.w = parity mask. Dispatch: N / 8 x N / 8.
+
+#include "surf_common.glsl"
+
+// Catmull-Rom in nine bilinear taps keeps foam crisp while it travels.
+vec4 sampleSharp(sampler2D t, vec2 uv, vec2 size) {
+	vec2 p = uv * size - 0.5;
+	vec2 i = floor(p);
+	vec2 f = p - i;
+	vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+	vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+	vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+	vec2 w3 = f * f * (-0.5 + 0.5 * f);
+	vec2 w12 = w1 + w2;
+	vec2 a = (i - 0.5) / size;
+	vec2 b = (i + 0.5 + w2 / w12) / size;
+	vec2 c = (i + 2.5) / size;
+	vec4 r = textureLod(t, vec2(a.x, a.y), 0.0) * w0.x * w0.y;
+	r += textureLod(t, vec2(b.x, a.y), 0.0) * w12.x * w0.y;
+	r += textureLod(t, vec2(c.x, a.y), 0.0) * w3.x * w0.y;
+	r += textureLod(t, vec2(a.x, b.y), 0.0) * w0.x * w12.y;
+	r += textureLod(t, vec2(b.x, b.y), 0.0) * w12.x * w12.y;
+	r += textureLod(t, vec2(c.x, b.y), 0.0) * w3.x * w12.y;
+	r += textureLod(t, vec2(a.x, c.y), 0.0) * w0.x * w3.y;
+	r += textureLod(t, vec2(b.x, c.y), 0.0) * w12.x * w3.y;
+	r += textureLod(t, vec2(c.x, c.y), 0.0) * w3.x * w3.y;
+	return r;
+}
+
+void main() {
+	ivec2 i = ivec2(gl_GlobalInvocationID.xy);
+	vec2 size = vec2(cellCount());
+	vec4 C = at(i);
+	vec4 E = at(i + ivec2(1, 0));
+	vec4 W = at(i + ivec2(-1, 0));
+	vec4 So = at(i + ivec2(0, 1));
+	vec4 No = at(i + ivec2(0, -1));
+	vec2 uv = (vec2(i) + 0.5) / size;
+	float dt = pFrameDt();
+	float dx = pDx();
+	float g = pG();
+	int foamIn = simRead(RGBA16_FOAM, PAIR_FOAM);
+	int driftIn = simRead(RGBA32_DRIFT, PAIR_DRIFT);
+
+	vec2 vel = 0.5 * vec2(W.y + C.y, No.z + C.z);
+	float h = C.x;
+	float speed = length(vel);
+
+	// Rate of rise of the surface compared with the local wave speed tells bores from swell.
+	float rise = -(faceDepth(C, E, C.y) * C.y - faceDepth(W, C, W.y) * W.y
+		+ faceDepth(C, So, C.z) * C.z - faceDepth(No, C, No.z) * No.z) / dx;
+	float celerity = sqrt(g * max(h, 0.03));
+	float z = C.x + C.w;
+	// Surface slope between wet cells only, so dry banks do not count as steep water.
+	float zx = (E.x > DRY ? E.x + E.w : z) - (W.x > DRY ? W.x + W.w : z);
+	float zz = (So.x > DRY ? So.x + So.w : z) - (No.x > DRY ? No.x + No.w : z);
+	float steep = length(vec2(zx, zz)) / (2.0 * dx);
+	float breaking = smoothstep(0.10, 0.36, rise / celerity) * smoothstep(0.10, 0.34, steep) * smoothstep(0.004, 0.03, h);
+	// Water thrown against something solid: only the velocity into the wall counts, so a stone
+	// resting in a gentle current stays clean.
+	float into = max(max(W.y, 0.0) * smoothstep(0.02, 0.10, E.w - z), max(-C.y, 0.0) * smoothstep(0.02, 0.10, W.w - z))
+		+ max(max(No.z, 0.0) * smoothstep(0.02, 0.10, So.w - z), max(-C.z, 0.0) * smoothstep(0.02, 0.10, No.w - z));
+	float slam = smoothstep(0.45, 1.6, into) * smoothstep(0.01, 0.05, h);
+	// The advancing wet edge.
+	float dryNear = float(E.x < DRY) + float(W.x < DRY) + float(So.x < DRY) + float(No.x < DRY);
+	float tip = (dryNear > 0.5 && h > DRY && rise > 0.0) ? smoothstep(0.25, 0.9, speed) : 0.0;
+
+	vec2 surface = vel * (1.0 + 0.12 * breaking);
+	vec2 back = uv - surface * dt / (dx * size);
+	vec4 f = max(sampleSharp(uSimRgba16[foamIn], back, size), vec4(0.0));
+
+	// The solver jump is only a few cells wide. On a bore, entrain air across the turning face
+	// instead. Replenish towards the local capacity in about 50 ms, independent of cell size and
+	// even when water keeps pace with the bore. Once shed, the foam just drifts and decays. Weak
+	// ripples and the swash still make foam directly where the water rises.
+	vec2 face = imageLoad(iSimRgba16[RGBA16_SLOPE], i).zw;
+	float direct = breaking;
+	vec2 carry = vec2(0.0);
+	float follow = 0.0;
+	float foamGain = pFoamGain();
+	if (face.y > 0.0 && h > DRY) {
+		vec3 roll = frontRoller(uv);
+		carry = roll.xy;
+		follow = 0.85 * smoothstep(0.0, 0.45, face.x);
+		// The top of the roller runs over the returning current. Take the foam it brings from the
+		// same upstream point as its pattern. The suspended sand and bubbles underneath still follow
+		// the depth-averaged flow.
+		vec2 origin = uv - carry * dt / (dx * size);
+		f.x = mix(f.x, textureLod(uSimRgba16[foamIn], origin, 0.0).x, follow);
+		direct *= 1.0 - smoothstep(0.0, 0.65, roll.z) * smoothstep(0.005, 0.06, h);
+		vec2 capacity = vec2(1.1 * foamGain, 0.6) * face.x;
+		vec2 fill = max(capacity - f.xy, vec2(0.0)) * (1.0 - exp(-dt / 0.05));
+		f.x += fill.x;
+		f.y += fill.y;
+	}
+	// Only free-floating foam gathers where the underlying flow converges.
+	float div = (C.y - W.y + C.z - No.z) / dx;
+	f.x *= 1.0 - (1.0 - follow) * clamp(div * dt, -0.10, 0.10) * smoothstep(0.0, 0.01, h);
+	f.x += (direct * foamGain * 9.0 + slam * 2.2 + tip * 1.6) * dt;
+	f.y += (direct * 5.0 + slam * 1.5) * dt;
+	// Sand is stirred up where fast water meets a shallow bed.
+	f.z += smoothstep(0.35, 1.5, speed) * smoothstep(0.6, 0.03, h) * smoothstep(DRY, 0.01, h) * 1.1 * dt;
+
+	// Thick foam collapses within a second or two, the lace it leaves behind lasts for several
+	// waves. Residue on sand pops sooner than foam that floats.
+	float pace = 5.5 / pFoamLife() * mix(2.2, 1.0, smoothstep(0.0, 0.05, h));
+	f.x = min(f.x, 2.0);
+	f.x = f.x * exp(-dt * pace * (0.11 + 0.45 * f.x)) - 0.012 * dt;
+	f.y = min(f.y, 1.5) * exp(-dt / 1.6);
+	f.z = min(f.z, 1.0) * exp(-dt / mix(1.2, 5.0, smoothstep(0.02, 0.5, h)));
+	f = max(f, vec4(0.0));
+
+	// w: how high solid things around here got wet. The surface plus the height to which moving
+	// water climbs a wall; dries slowly from the top, spreads sideways, and is not carried by the
+	// flow. Inside solids everything continues what is around them, so foam and wetness reach the
+	// contact line.
+	float ground = simSandHeight(uv);
+	vec2 raw = imageLoad(iSimRg32[RG32_BASE], i).xy;
+	bool solid = raw.y < 0.0;
+	vec4 around = vec4(0.0);
+	float line = 0.0;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			ivec2 j = clamp(i + ivec2(x, y), ivec2(0), ivec2(size) - 1);
+			vec4 q = texelFetch(uSimRgba16[foamIn], j, 0);
+			around += vec4(q.xyz, 1.0) * (at(i + ivec2(x, y)).x > DRY ? 1.0 : 0.02);
+			line += q.w / 9.0;
+		}
+	}
+	if (solid) {
+		f = vec4(around.xyz / around.w, line);
+	} else {
+		// Surface before the faces: the water climbs as high as the solver has it.
+		float climb = min(speed * speed / (2.0 * g) * 2.0 + 0.35 * slam + 0.15 * breaking, 0.7);
+		f.w = max(mix(texelFetch(uSimRgba16[foamIn], i, 0).w, line, 0.2) - 0.004 * dt, ground);
+		if (raw.y > 0.004) {
+			f.w = max(f.w, raw.x + climb);
+		}
+	}
+	if (pReset()) {
+		f.w = ground;
+	}
+	imageStore(iSimRgba16[simWrite(RGBA16_FOAM, PAIR_FOAM)], i, f);
+	imageStore(iSimRgba16[RGBA16_FLOW], i, vec4(vel, max(breaking, 0.8 * slam), rise));
+
+	// The pattern moves as a raft: with the water smoothed over a few decimetres. Dry sand keeps its
+	// pattern, so foam stranded there stays as it lies. Stones and dry spots amid the water go along
+	// with it, or their stale drift would draw the lace at their rim out into threads.
+	vec2 raftSize = vec2(textureSize(uSimRgba16[RGBA16_RAFT], 0));
+	vec4 rf = frontSmooth(uSimRgba16[RGBA16_RAFT], (vec2(i) + 0.5) / (float(raftBlock()) * raftSize));
+	float along = max(max(smoothstep(DRY, 0.004, h), float(solid)), smoothstep(0.5, 0.9, rf.z)) * smoothstep(0.02, 0.1, rf.z);
+	vec2 raftVel = mix(surface, rf.xy / max(rf.z, 1e-3), FOAM_RAFT_FOLLOW * along);
+	vec2 drifting = mix(raftVel, carry, follow);
+	vec2 upstream = uv - drifting * dt / (dx * size);
+
+	// Where the pattern is still drawn out, it slips (foamDriftRelax). Neighbours without water hold
+	// a stale drift and stand in with the cell itself.
+	float reach = foamDriftReach(dt);
+	vec2 o = reach / (dx * size);
+	vec4 c = textureLod(uSimRgba32[driftIn], upstream, 0.0);
+	vec2 pe = upstream + vec2(o.x, 0.0);
+	vec2 pw = upstream - vec2(o.x, 0.0);
+	vec2 ps = upstream + vec2(0.0, o.y);
+	vec2 pn = upstream - vec2(0.0, o.y);
+	vec4 de = mix(c, textureLod(uSimRgba32[driftIn], pe, 0.0), smoothstep(DRY, 0.004, stateSample(pe).x));
+	vec4 dw = mix(c, textureLod(uSimRgba32[driftIn], pw, 0.0), smoothstep(DRY, 0.004, stateSample(pw).x));
+	vec4 ds = mix(c, textureLod(uSimRgba32[driftIn], ps, 0.0), smoothstep(DRY, 0.004, stateSample(ps).x));
+	vec4 dn = mix(c, textureLod(uSimRgba32[driftIn], pn, 0.0), smoothstep(DRY, 0.004, stateSample(pn).x));
+	vec4 d = foamDriftRelax(c, de, dw, ds, dn, reach) + vec4(drifting, drifting) * dt;
+
+	// Every run starts on another piece of the pattern. Residue on the sand keeps its holes.
+	imageStore(iSimRgba32[simWrite(RGBA32_DRIFT, PAIR_DRIFT)], i, foamDriftRestart(d, pDriftReset()));
+}

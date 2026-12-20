@@ -9,6 +9,7 @@
 #include "terrain_shadow.glsl"
 #include "sand_particles.glsl"
 #include "underwater.glsl"
+#include "sim_state.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -57,10 +58,10 @@ void main() {
 
 	// Light reaching a submerged bed is absorbed on the way down and again on the way back up.
 	vec2 simUv = worldToUv(worldXZ);
-	float waterDepth = surface.rock ? 0.0 : textureLod(uW, simUv, 0.0).r;
+	float waterDepth = surface.rock ? 0.0 : simWaterDepth(simUv);
 	vec3 exitTransmittance = vec3(1.0);
 	if (waterDepth > MIN_WATER_DEPTH) {
-		float sediment = textureLod(uS, simUv, 0.0).r;
+		float sediment = simSediment(simUv);
 		vec3 extinction = waterExtinction(sediment);
 		sunLight *= sunlightThroughWater(waterDepth, sunDirection.y, sediment);
 		indirectLight *= beerLambert(extinction, waterDepth);

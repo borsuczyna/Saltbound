@@ -6,6 +6,7 @@
 #include "bindings.glsl"
 #include "atmosphere.glsl"
 #include "ocean.glsl"
+#include "sim_state.glsl"
 
 const float WATER_PI = 3.14159265;
 const float WATER_IOR = 1.333;
@@ -48,17 +49,18 @@ float waterSimWeight(vec2 xz) {
 	return smoothstep(0.0, band, waterDomainEdgeDistance(xz));
 }
 
+// Depth of the drawn surface (surf_faces.comp): the solver's water with the faces of the fronts.
 float waterSimDepth(vec2 uv) {
-	return textureLod(uW, uv, 0.0).r;
+	return simWaterDepth(uv);
 }
 
 float waterBedHeight(vec2 uv) {
-	return textureLod(uT, uv, 0.0).r;
+	return simSandHeight(uv);
 }
 
-// Simulated water surface elevation eta = sand height + water depth.
+// Simulated water surface elevation: the level of the drawn surface.
 float waterSimSurface(vec2 uv) {
-	return waterBedHeight(uv) + waterSimDepth(uv);
+	return simWaterLevel(uv);
 }
 
 // ---- Camera / depth reconstruction -----------------------------------------------------------

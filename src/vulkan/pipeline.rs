@@ -16,7 +16,7 @@ pub fn create_shader_module(context: &VulkanContext, name: &str) -> vk::ShaderMo
 	unsafe { context.device.create_shader_module(&info, None).unwrap() }
 }
 
-/// `name` is the shader file name, e.g. `"sand_avalanche.comp"`.
+/// `name` is the shader file name, e.g. `"sand_evolve.comp"`.
 pub fn create_compute_pipeline(
 	context: &VulkanContext,
 	layout: vk::PipelineLayout,

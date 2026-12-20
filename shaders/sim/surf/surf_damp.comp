@@ -1,0 +1,105 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/surf.wgsl (damp, free_column)
+//
+// Stones that water ran over, and the free water around solids.
+//
+// Water poured onto a stone, or a wave that washes over it, runs down its top and flanks in the
+// solver, whose bed there is the stone. Seen from above, that wets the stone wherever the water
+// went, from the top down, which a line up to which the water climbed (foam.w) cannot say. The
+// stone keeps it in one number per cell: 1 + DAMP_FILM while water runs, down to 0 as it dries.
+// Sand cells next to a stone carry its value, so that the stone's rim, which may lie in them,
+// reads it unthinned. Down a steep flank the water runs as a film a fraction of a millimetre thin,
+// and not in every cell: a stone cell between wet ones gets wet with them, a little less, so the
+// flank shows no stripes along the rows of cells.
+//
+// Push constants: p3.w = parity mask. Dispatch: N / 8 x N / 8.
+
+#include "surf_common.glsl"
+
+const float DAMP_WET = 0.0001;
+const float DAMP_FILM = 0.08;
+const float DAMP_SPREAD = 0.45;
+// The film runs off in DAMP_FILM_TIME seconds, the soak then goes in DAMP_DRY, about as long as the
+// band the surf leaves needs to fall from the top of a waist-high stone. The pace slows as the
+// pores empty.
+const float DAMP_FILM_TIME = 7.0;
+const float DAMP_DRY = 300.0;
+
+float dampDry(float v, float dt) {
+	if (v > 1.0) {
+		return max(1.0, v - dt * DAMP_FILM / DAMP_FILM_TIME);
+	}
+	return max(0.0, v - dt * (0.45 + 0.55 * v) * 1.45 / DAMP_DRY);
+}
+
+float dampOld(ivec2 j) {
+	return imageLoad(iSimR32[simRead(R32_DAMP, PAIR_DAMP)], j).x;
+}
+
+// The pressure head includes the displacement of moving and overhanging solids. It can lie inside
+// solid rock, especially while the bed rises after contact. Where rock raises the bed, find water
+// below the underside or above the top. Return the level, depth (negative inside a solid) and any
+// runoff wetting the rock from above, even a film too thin to draw as a sheet.
+vec3 freeColumn(ivec2 i, vec4 s, float sand, bool raised) {
+	float pressure = imageLoad(iSimR32[simRead(R32_LOAD, PAIR_LOAD)], i).x;
+	float level = s.w + s.x + pressure;
+	// Over an unraised bed, follow the solver head through the whole lift. The water volume alone
+	// would put the surface at the old underside.
+	if (!raised) {
+		return vec3(level, s.x, 0.0);
+	}
+	vec4 rock = imageLoad(iSimRgba16[RGBA16_SOLIDS], i);
+	// An empty column has inverted bounds. After a body leaves, its pressure still decays over
+	// several frames and remains part of the free surface.
+	if (rock.w > rock.x) {
+		return vec3(level, s.x, 0.0);
+	}
+	// At contact the water sits on the stone even if the film is thinner than the gap that prepare
+	// closed beneath it.
+	if (pressure == 0.0 && !touchesBed(rock.w, sand) && sand + s.x < rock.w) {
+		return vec3(sand + s.x, s.x, 0.0);
+	}
+	// A second stone passing overhead does not obscure the water on a ledge.
+	float top = -rock.z <= level ? rock.x : rock.y;
+	float depth = min(s.x, level - top);
+	return vec3(level, depth >= STONE_FILM ? depth : -1.0, max(depth, 0.0));
+}
+
+void main() {
+	ivec2 i = ivec2(gl_GlobalInvocationID.xy);
+	vec2 size = vec2(cellCount());
+	ivec2 edge = cellCount() - 1;
+	vec4 C = at(i);
+	float sand = simSandHeight((vec2(i) + 0.5) / size);
+	bool raised = C.w > sand + 0.015;
+	vec3 column = freeColumn(i, C, sand, raised);
+	imageStore(iSimRg32[RG32_FREE], i, vec4(column.xy, 0.0, 0.0));
+
+	float v = 0.0;
+	if (!pReset()) {
+		if (raised) {
+			v = dampDry(dampOld(i), pFrameDt());
+			if (column.z > DAMP_WET) {
+				v = max(v, 1.0 + DAMP_FILM * smoothstep(DAMP_WET, 0.002, column.z));
+			}
+			const ivec2 ring[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+			for (int k = 0; k < 4; k++) {
+				ivec2 j = clamp(i + ring[k], ivec2(0), edge);
+				if (onStone(at(j), j, size)) {
+					v = max(v, dampOld(j) - DAMP_SPREAD);
+				}
+			}
+		} else {
+			for (int y = -1; y <= 1; y++) {
+				for (int x = -1; x <= 1; x++) {
+					ivec2 j = clamp(i + ivec2(x, y), ivec2(0), edge);
+					if (onStone(at(j), j, size)) {
+						v = max(v, dampOld(j));
+					}
+				}
+			}
+		}
+	}
+	imageStore(iSimR32[simWrite(R32_DAMP, PAIR_DAMP)], i, vec4(v, 0.0, 0.0, 0.0));
+}

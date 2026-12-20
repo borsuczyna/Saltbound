@@ -50,41 +50,45 @@ impl ReadbackSlot {
 	}
 }
 
-/// Records copies of the counter buffer and the player window into `slot`.
-pub fn record_copies(
-	context: &VulkanContext,
-	command_buffer: vk::CommandBuffer,
-	slot: &mut ReadbackSlot,
-	counters: &Buffer,
-	terrain: &crate::vulkan::Image,
-	water: &crate::vulkan::Image,
-	origin: (usize, usize),
-) {
-	let region = vk::BufferImageCopy::default()
+fn window_region(offset: (usize, usize)) -> vk::BufferImageCopy {
+	vk::BufferImageCopy::default()
 		.image_subresource(vk::ImageSubresourceLayers {
 			aspect_mask: vk::ImageAspectFlags::COLOR,
 			mip_level: 0,
 			base_array_layer: 0,
 			layer_count: 1,
 		})
-		.image_offset(vk::Offset3D { x: origin.0 as i32, y: origin.1 as i32, z: 0 })
-		.image_extent(vk::Extent3D { width: WINDOW_SIZE as u32, height: WINDOW_SIZE as u32, depth: 1 });
+		.image_offset(vk::Offset3D { x: offset.0 as i32, y: offset.1 as i32, z: 0 })
+		.image_extent(vk::Extent3D { width: WINDOW_SIZE as u32, height: WINDOW_SIZE as u32, depth: 1 })
+}
+
+/// Records copies of the counter buffer and the player window into `slot`: the sand and the water
+/// of the windows the simulation packed around `origin` of the sand grid (`Simulation::record_window`).
+pub fn record_copies(
+	context: &VulkanContext,
+	command_buffer: vk::CommandBuffer,
+	slot: &mut ReadbackSlot,
+	counters: &Buffer,
+	sand_window: &crate::vulkan::Image,
+	water_window: &crate::vulkan::Image,
+	origin: (usize, usize),
+) {
 	unsafe {
 		let counter_region = vk::BufferCopy::default().size((COUNTER_COUNT * 4) as u64);
 		context.device.cmd_copy_buffer(command_buffer, counters.buffer, slot.counters.buffer, &[counter_region]);
 		context.device.cmd_copy_image_to_buffer(
 			command_buffer,
-			terrain.image,
+			sand_window.image,
 			vk::ImageLayout::GENERAL,
 			slot.terrain_window.buffer,
-			&[region],
+			&[window_region((0, 0))],
 		);
 		context.device.cmd_copy_image_to_buffer(
 			command_buffer,
-			water.image,
+			water_window.image,
 			vk::ImageLayout::GENERAL,
 			slot.water_window.buffer,
-			&[region],
+			&[window_region((0, 0))],
 		);
 	}
 	slot.window_origin = origin;

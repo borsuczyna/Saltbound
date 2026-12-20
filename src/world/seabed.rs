@@ -6,7 +6,7 @@ use glam::Vec2;
 use super::noise::Noise;
 
 /// Maximum depth (m) the shelf approaches far from the island.
-const SHELF_DEPTH: f32 = 3.8;
+pub const SHELF_DEPTH: f32 = 3.8;
 /// Slope of the submerged shoreface beyond the swash zone.
 const SHOREFACE_SLOPE: f32 = 0.095;
 

@@ -28,6 +28,7 @@ use winit::window::Window;
 
 use crate::config::{GiSettings, OceanSettings, SimSettings};
 use crate::sim::dispatch::Dispatcher;
+use crate::sim::images::GridSizes;
 use crate::sim::tools::ToolCommand;
 use crate::sim::{SimResources, Simulation};
 use crate::vulkan::buffer::Buffer;
@@ -147,6 +148,7 @@ impl Renderer {
 		window: &Window,
 		validation: bool,
 		resolution: u32,
+		water_resolution: u32,
 		domain_size: f32,
 		terrain: &[[f32; 4]],
 		seed: u32,
@@ -163,10 +165,10 @@ impl Renderer {
 		let global_illumination = GlobalIllumination::new(&context, pool, &descriptors, gi_settings);
 		let screen_ao = ScreenAo::new(&context, descriptors.pipeline_layout, gi_settings.screen_ao);
 		let ocean = OceanResources::new(&context, pool, &descriptors, OceanSettings::default(), seed);
-		let sim_resources = SimResources::new(&context, pool, resolution, terrain);
-		let simulation =
-			Simulation::new(&context, &descriptors, SimSettings::default(), resolution, domain_size);
-		let rocks = rocks::RockRenderer::new(&context, pool, &descriptors, resolution);
+		let sizes = GridSizes::new(water_resolution, resolution, domain_size);
+		let sim_resources = SimResources::new(&context, pool, sizes, domain_size, terrain);
+		let simulation = Simulation::new(&context, &descriptors, SimSettings::default(), sizes, domain_size);
+		let rocks = rocks::RockRenderer::new(&context, pool, &descriptors, water_resolution);
 		let scene = ScenePipelines::new(&context, &descriptors);
 		let post = PostPipelines::new(&context, &descriptors);
 		let taa = Taa::new(&context, descriptors.pipeline_layout); // ---- A5 ----
@@ -272,6 +274,7 @@ impl Renderer {
 			surface_height_at_camera: 0.0,
 			jitter_ndc: [0.0, 0.0], // ---- A5 ----
 			sand_detail: [0.0; 4],
+			sim_grid: self.simulation.grid_globals(),
 		});
 		self.globals_buffer.write(0, bytemuck::bytes_of(&globals));
 		submit_once(&self.context, self.pool, |command_buffer| {
@@ -305,11 +308,13 @@ impl Renderer {
 	/// Replaces the rock field (uploaded with the next frame).
 	pub fn set_rocks(&mut self, instances: &[crate::world::rocks::RockInstance]) {
 		self.rocks.set_instances(instances);
+		self.simulation.observe_rocks(instances);
 	}
 
 	/// New poses of moved rocks (held, thrown, settled), uploaded with the next frame.
 	pub fn update_rocks(&mut self, upload: &crate::world::rocks::interaction::RockUpload) {
 		self.rocks.update_poses(&upload.instances, upload.refresh_static);
+		self.simulation.observe_rocks(&upload.instances);
 	}
 
 	pub fn device_name(&self) -> String {

@@ -1,0 +1,23 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/sand/ground.wgsl (fill)
+//
+// The ground water at rest, into both halves of the ground pair: the resting table below the beach,
+// the sea level below the sea.
+//
+// Dispatch: GROUND_CELLS / 8 squared.
+
+#include "sand_ground.glsl"
+
+void main() {
+	ivec2 c = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 n = imageSize(iSimRgba32[RGBA32_GROUND]);
+	if (any(greaterThanEqual(c, n))) {
+		return;
+	}
+	vec2 uv = (vec2(c) + 0.5) / vec2(n);
+	vec2 o = sampleOrigin(uv);
+	vec4 ground = vec4(min(sandRestingTable(pSeaLevel(), o.y), max(o.x, pSeaLevel())), o.x, 0.0, 0.0);
+	imageStore(iSimRgba32[RGBA32_GROUND], c, ground);
+	imageStore(iSimRgba32[RGBA32_GROUND + 1], c, ground);
+}

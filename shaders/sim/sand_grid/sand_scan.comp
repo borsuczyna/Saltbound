@@ -1,0 +1,74 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/sand/grid.wgsl (scan)
+//
+// Which tiles have a reason to be awake this step: something changed in the last one, water is on
+// them (shallow enough to move the bed), a solid stands in the sand, a body moves near them or a tool
+// is at work.
+//
+// Push constants: p3.w = parity mask. Dispatch: ceil(T / 8) squared, T = tiles per side.
+
+#include "sand_grid_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main() {
+	uint count = uint(sandSize()) / uint(SAND_TILE);
+	uvec2 id = gl_GlobalInvocationID.xy;
+	if (any(greaterThanEqual(id, uvec2(count)))) {
+		return;
+	}
+	uint tile = id.y * count + id.x;
+	uint f = atomicExchange(uSandTiles.flags[tile], 0u);
+	vec2 lo = vec2(id) / float(count);
+	float span = 1.0 / float(count);
+
+	// Every texel of the water map that touches the tile is looked at; a thin tongue that only one of
+	// two neighbours knows about would cost sand.
+	int water = simRead(RGBA32_WATER, PAIR_WATER);
+	vec2 wn = vec2(textureSize(uSimRgba32[water], 0));
+	ivec2 a = ivec2(floor(lo * wn)) - 1;
+	ivec2 b = ivec2(ceil((lo + span) * wn)) + 1;
+	float least = 1000.0;
+	float most = 0.0;
+	for (int j = a.y; j < b.y; j += 2) {
+		for (int i = a.x; i < b.x; i += 2) {
+			vec4 d = textureGather(uSimRgba32[water], (vec2(float(i), float(j)) + 1.0) / wn, 0);
+			least = min(least, min(min(d.x, d.y), min(d.z, d.w)));
+			most = max(most, max(max(d.x, d.y), max(d.z, d.w)));
+		}
+	}
+	// Below wave base the bed is still.
+	if (most > 0.0002 && least < 1.2) {
+		f |= SAND_WATER;
+	}
+
+	vec2 sn = vec2(textureSize(uSimRgba16[RGBA16_SOLIDS], 0));
+	ivec2 c = ivec2(floor(lo * sn)) - 1;
+	ivec2 d = ivec2(ceil((lo + span) * sn)) + 1;
+	for (int j = c.y; j < d.y; j += 2) {
+		for (int i = c.x; i < d.x; i += 2) {
+			vec2 at = (vec2(float(i), float(j)) + 1.0) / sn;
+			vec4 under = textureGather(uSimRgba16[RGBA16_SOLIDS], at, 3);
+			float low = min(min(under.x, under.y), min(under.z, under.w));
+			if (low < 500.0 && low < sampleHeight(at) + 0.06) {
+				f |= SAND_SOLID;
+			}
+		}
+	}
+	vec2 centre = (lo + 0.5 * span - 0.5) * pDomain();
+	float level = sampleHeight(lo + 0.5 * span);
+	for (uint k = 0u; k < pMoverCount(); k++) {
+		vec4 m = uSimParams.movers[k];
+		if (distance(m.xz, centre) < m.w + 0.7072 * span * pDomain() + 4.0 * pDx() && m.y - m.w < level + 0.5) {
+			f |= SAND_BODY | SAND_CHANGED;
+		}
+	}
+	for (uint k = 0u; k < sandOpCount(); k++) {
+		if (sandOpDistance(k, centre) < sandOpB(k).w + 0.7072 * span * pDomain()) {
+			f |= SAND_TOUCHED;
+		}
+	}
+	// Solids that lie still on dry sand let the tile sleep: their flag alone does not wake it.
+	uSandTiles.needs[tile] = f;
+}

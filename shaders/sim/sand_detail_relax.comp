@@ -50,7 +50,7 @@ PairTexel loadPairTexel(ivec2 globalTexel) {
 	state.texel = globalTexel;
 	state.height = loadDetailHeight(globalTexel);
 	state.aux = loadDetailAux(globalTexel);
-	state.cell = imageLoad(iTsrc, detailTexelCell(globalTexel));
+	state.cell = loadT(detailTexelCell(globalTexel));
 
 	return state;
 }
@@ -81,7 +81,7 @@ bool relaxPair(ivec2 firstTexel, int direction, float rate) {
 	PairTexel second = loadPairTexel(secondTexel);
 
 	float distance = detailTexelSize() * (direction >= 2 ? 1.41421356 : 1.0);
-	float water = max(imageLoad(iW, detailTexelCell(firstTexel)).r, imageLoad(iW, detailTexelCell(secondTexel)).r);
+	float water = max(loadW(detailTexelCell(firstTexel)).r, loadW(detailTexelCell(secondTexel)).r);
 	float reposeTangent = detailPairReposeTangent(
 		detailStrength(first.aux, first.cell.g),
 		detailStrength(second.aux, second.cell.g),

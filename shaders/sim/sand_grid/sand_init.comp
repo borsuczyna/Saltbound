@@ -1,0 +1,36 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/sand/grid.wgsl (init)
+//
+// The state of the untouched beach, into both halves of the state pair (tiles that never wake must
+// look the same in both): the damp band that the last high waves left, with an uneven edge, the damp
+// band that the ground water holds above it, wind ripples on the dry sand. The heights come from the
+// island (uploaded into both halves of the height pair before this pass).
+//
+// Dispatch: N / 8 x N / 8, N = sand cells.
+
+#include "sand_grid_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main() {
+	ivec2 c = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThan(c, sandLast()))) {
+		return;
+	}
+	vec2 p = sandCellWorld(c);
+	vec2 uv = sandCellUv(c);
+	float y = loadHeight(c);
+	float sea = pSeaLevel();
+
+	// The last high waves left a damp band with an uneven edge.
+	float edge = y - sea + 0.05 * gnoise(p * 0.9 + 4.0) + 0.02 * gnoise(p * 3.1);
+	float below = smoothstep(0.02, -0.02, y - sea);
+	float ripples = max(smoothstep(0.05, 0.3, edge), 0.85 * smoothstep(0.35, 1.0, sea - y));
+	// Above it the damp band that the ground water holds, as sand_evolve keeps it.
+	float table = min(sandRestingTable(sea, sampleOrigin(uv).y), max(y, sea));
+	float band = sandBand(y - table - sandUneven(p));
+	vec4 state = vec4(max(max(0.74 * smoothstep(0.42, 0.20, edge), below), band), below, ripples, 0.0);
+	imageStore(iSimRgba16[RGBA16_SAND_STATE], c, state);
+	imageStore(iSimRgba16[RGBA16_SAND_STATE + 1], c, state);
+}

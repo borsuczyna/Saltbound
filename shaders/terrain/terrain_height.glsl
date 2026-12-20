@@ -27,10 +27,11 @@ BaseHeight sampleBaseHeight(vec2 worldXZ) {
 	// Texel-space gather positions sit on texel corners between the four tap columns / rows.
 	vec2 low = (baseCell) * inverseSize;
 	vec2 high = (baseCell + 2.0) * inverseSize;
-	vec4 gatherLowLow = textureGather(uT, vec2(low.x, low.y), 0);
-	vec4 gatherHighLow = textureGather(uT, vec2(high.x, low.y), 0);
-	vec4 gatherLowHigh = textureGather(uT, vec2(low.x, high.y), 0);
-	vec4 gatherHighHigh = textureGather(uT, vec2(high.x, high.y), 0);
+	int sand = simSandSlot();
+	vec4 gatherLowLow = textureGather(uSimR32[sand], vec2(low.x, low.y), 0);
+	vec4 gatherHighLow = textureGather(uSimR32[sand], vec2(high.x, low.y), 0);
+	vec4 gatherLowHigh = textureGather(uSimR32[sand], vec2(low.x, high.y), 0);
+	vec4 gatherHighHigh = textureGather(uSimR32[sand], vec2(high.x, high.y), 0);
 
 	// rows[row] = heights of columns i0-1 .. i0+2 on that row (row 0 = j0-1).
 	vec4 rows[4];

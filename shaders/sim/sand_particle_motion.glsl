@@ -7,6 +7,8 @@
 #ifndef SAND_PARTICLE_MOTION_GLSL
 #define SAND_PARTICLE_MOTION_GLSL
 
+#include "sim_state.glsl"
+
 const float GRAVITY = 9.81;
 const float AIR_DRAG = 0.35;                  // 1/s, a coherent mass of sand barely slows down
 const float WATER_DRAG = 9.0;                 // 1/s towards the local water velocity
@@ -52,14 +54,14 @@ vec3 tangentProject(vec3 vector, vec3 normal) {
 // 1 when the point is under standing water; also returns the water velocity there.
 float waterSubmersion(vec3 position, out vec3 fluidVelocity) {
 	vec2 uv = worldToUv(position.xz);
-	vec4 water = textureLod(uW, uv, 0.0);
-	float bed = textureLod(uT, uv, 0.0).r;
-	fluidVelocity = vec3(water.g, 0.0, water.b);
-	if (water.r < MIN_WATER_DEPTH_FOR_DRAG) {
+	vec2 drawn = simDrawn(uv);
+	vec2 flow = simFlow(uv).xy;
+	fluidVelocity = vec3(flow.x, 0.0, flow.y);
+	if (drawn.y < MIN_WATER_DEPTH_FOR_DRAG) {
 		return 0.0;
 	}
 
-	return position.y < bed + water.r ? 1.0 : 0.0;
+	return position.y < drawn.x ? 1.0 : 0.0;
 }
 
 float effectiveGravity(float submerged) {

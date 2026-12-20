@@ -1,0 +1,149 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/surf.wgsl (faces, front_face, front_profile, front_eddy, front_coarse)
+//
+// The drawn surface with its faces, its slopes and its first mip in one go: a workgroup computes
+// its cells and a ring around them, so the slopes need no second pass.
+//
+// Push constants: p0.x = front block, p3.w = parity mask. Dispatch: N / 8 x N / 8.
+
+#include "surf_common.glsl"
+
+shared vec4 frontFinal[100]; // this workgroup's 8 x 8 cells and one around
+
+vec2 base(ivec2 i) { return imageLoad(iSimRg32[RG32_BASE], i).xy; }
+
+// Share of the height reached at t = distance behind the toe / width: a short concave foot,
+// steepest a quarter of the way up, then rounding off into the crest. Integral of 20 t (1 - t)^3.
+float frontProfile(float t) {
+	float s = clamp(t, 0.0, 1.0);
+	return s * s * (10.0 + s * (-20.0 + s * (15.0 - 4.0 * s)));
+}
+
+// Unresolved eddies travel with the same turnover as the clusters of fresh foam.
+float frontEddy(vec2 p, vec2 velocity, float time, float scale, float period) {
+	FoamTurn turn = foamTurn(p, velocity, time, scale, period);
+	return dot(turn.weights, vec2(gnoise(turn.a), gnoise(turn.b)));
+}
+
+// One cell of the drawn surface. The share of a stretch along the direction of travel that is
+// still high water gives the height on the face. The roller spills some of that water forward.
+// Return level, depth, intensity and propagation speed.
+vec4 frontFace(ivec2 i, vec2 size) {
+	vec2 c = base(i);
+	if (c.y < 0.0) {
+		return vec4(c.x, -1.0 - c.y, 0.0, 0.0);
+	}
+	vec2 uv = (vec2(i) + 0.5) / size;
+	vec4 zn = frontSmooth(uSimRgba16[simRead(RGBA16_ZONE, PAIR_ZONE)], uv);
+	if (zn.w < 0.01) {
+		return vec4(c, 0.0, 0.0);
+	}
+	float dx = pDx();
+	float height = zn.x / zn.w;
+	vec2 facing = zn.yz / zn.w;
+	// Where fronts facing different ways meet, the direction is unsure: leave the surface alone.
+	float sure = smoothstep(0.35, 0.7, length(facing)) * smoothstep(0.004, 0.02, height);
+	vec2 dir = facing / max(length(facing), 1e-6);
+	vec3 roll = frontRoller(uv);
+	float strength = roll.z * sure * smoothstep(0.005, 0.06, c.y);
+	bool stone = onStone(at(i), i, size);
+	float width = frontWidth(height, strength);
+	// The aerated front reaches past the solver jump into the oncoming water. Keep the one-sided
+	// profile on dry sand and over stone ledges.
+	float lead = stone ? 0.0 : width * 0.16 * strength;
+	// Taps a fixed distance apart, the last one covering what is left of the width: a face that
+	// grows a little gets a little more, never a whole tap at once.
+	float gap = max(1.2 * dx, width / float(FRONT_TAPS));
+	int taps = min(int(ceil(width / gap)), FRONT_TAPS);
+	vec2 sum = vec2(0.0);
+	float body = 0.0;
+	float overturn = 0.0;
+	float done = 0.0;
+	vec2 held = c;
+	for (int k = 0; k < taps; k++) {
+		float near = float(k) * gap;
+		float far = min(near + gap, width);
+		float along = 0.5 * (near + far) - lead;
+		vec2 q = textureLod(uSimRg32[RG32_BASE], uv + dir * (along / (dx * size.x)), 0.0).xy;
+		// Through a stone the level in front of it holds. Stones carry depth -1 - depth, so the
+		// filtered depth tells how much of the tap lies in one, and the hold fades in at its rim
+		// instead of switching from one frame to the next.
+		vec2 next = mix(vec2(q.x, max(q.y, 0.0)), held, clamp(-q.y, 0.0, 1.0));
+		// Each drop carries a roller. The turn is fullest a third of the way up the face. Its
+		// leading slope catches air first. Flat water gives zero.
+		float t = near / width;
+		float bell = (held.x - next.x) * (6.75 * t * (1.0 - t) * (1.0 - t));
+		body += bell;
+		overturn += bell * 1.4 * (1.0 - t);
+		held = next;
+		float reached = mix(frontProfile(far / width), smoothstep(0.0, width, far), 0.68 * strength);
+		sum += (reached - done) * held;
+		done = reached;
+	}
+
+	// Cut back the high side with a soft start. On the low side only the leading part of a moving
+	// roller can raise the surface. A sheet spilling off a rock falls even as the water deepens.
+	// Only the drop in water depth is available to shape a bore over that ledge. Keep the full fall
+	// above for the air entrained where the sheet hits the pool.
+	float fall = c.x - sum.x;
+	float drop = stone ? min(fall, c.y - sum.y) : fall;
+	float cut = drop > 0.0 ? (drop < 0.01 ? drop * drop / 0.02 : drop - 0.005) * zn.w * sure : 0.0;
+	float core = strength * clamp(body / max(height, 0.05), 0.0, 1.0);
+	float surge = 0.0;
+	float chop = 0.0;
+	if (core > 0.001) {
+		vec2 p = (vec2(i) + 0.5 - 0.5 * size) * dx;
+		float time = pTime() - pDt() + pFrameDt();
+		// The first moment of the drops gives the position of the jump. Sample the large surge there
+		// so the whole face bulges together. Only the shorter folds race down the slope and
+		// overtake the foot.
+		float centre = clamp(1.0 - overturn / (1.4 * body), 0.0, 1.0);
+		vec2 jump = p + dir * (centre * width - lead);
+		surge = frontEddy(jump, roll.xy, time, 1.8, 0.95);
+		chop = frontEddy(p, roll.xy * FOAM_TURN_SPEED, time, 5.5, FOAM_TURN_PERIOD);
+	}
+	float spill = min(max(-fall, 0.0), core * height) * strength * smoothstep(0.0, 0.08, lead / width);
+	float lift = spill + core * min(height, 0.45) * (0.13 + 0.20 * surge + 0.09 * chop);
+	float intensity = strength * clamp(overturn / max(height, 0.05), 0.0, 1.0) * max(1.0 + 0.55 * surge + 0.62 * chop, 0.0);
+	float shift = stone ? max(lift - cut, STONE_FILM - c.y) : lift - cut;
+	return vec4(c.x + shift, max(c.y + shift, 0.0), intensity, strength > 0.005 ? length(roll.xy) : 0.0);
+}
+
+// Level of a coarser texel: it follows the wet part, so beaches do not pull the water up along the
+// shore. Depth is a plain mean.
+vec2 frontCoarse(vec2 a, vec2 b, vec2 c, vec2 d) {
+	vec4 w = vec4(a.y > 0.002 ? 1.0 : 0.02, b.y > 0.002 ? 1.0 : 0.02, c.y > 0.002 ? 1.0 : 0.02, d.y > 0.002 ? 1.0 : 0.02);
+	return vec2(dot(w, vec4(a.x, b.x, c.x, d.x)) / (w.x + w.y + w.z + w.w), 0.25 * (a.y + b.y + c.y + d.y));
+}
+
+void main() {
+	uvec2 wid = gl_WorkGroupID.xy;
+	uvec2 local = gl_LocalInvocationID.xy;
+	uint lid = gl_LocalInvocationIndex;
+	vec2 size = vec2(cellCount());
+	ivec2 last = ivec2(size) - 1;
+	ivec2 corner = ivec2(wid * 8u) - 1;
+	for (uint k = lid; k < 100u; k += 64u) {
+		frontFinal[k] = frontFace(clamp(corner + ivec2(int(k % 10u), int(k / 10u)), ivec2(0), last), size);
+	}
+	barrier();
+
+	ivec2 i = ivec2(wid * 8u + local);
+	uint centre = (local.y + 1u) * 10u + local.x + 1u;
+	imageStore(iSimRg32[RG32_SURFACE_MIP(0)], i, frontFinal[centre]);
+	float z[9];
+	for (uint y = 0u; y < 3u; y++) {
+		for (uint x = 0u; x < 3u; x++) {
+			z[y * 3u + x] = frontFinal[centre + y * 10u + x - 11u].x;
+		}
+	}
+	float k = 1.0 / (8.0 * pDx());
+	float sx = (z[2] + 2.0 * z[5] + z[8] - z[0] - 2.0 * z[3] - z[6]) * k;
+	float sz = (z[6] + 2.0 * z[7] + z[8] - z[0] - 2.0 * z[1] - z[2]) * k;
+	imageStore(iSimRgba16[RGBA16_SLOPE], i, vec4(sx, sz, frontFinal[centre].zw));
+	if ((local.x & 1u) == 0u && (local.y & 1u) == 0u) {
+		vec2 coarse = frontCoarse(frontFinal[centre].xy, frontFinal[centre + 1u].xy, frontFinal[centre + 10u].xy, frontFinal[centre + 11u].xy);
+		imageStore(iSimRg32[RG32_SURFACE_MIP(1)], i / 2, vec4(coarse, 0.0, 0.0));
+	}
+}

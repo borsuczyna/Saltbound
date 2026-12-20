@@ -1,0 +1,119 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/water.wgsl (prepare)
+//
+// Once per frame, before the substeps: the new bed, solids pressing on the water and the ground
+// water exchange. Works in place on the current state and load (one texel per invocation), and
+// measures the deepest water and the fastest deep flow for the next frame's time step
+// (uCnt.c[4] and c[5], as the bits of positive floats, which sort like the numbers).
+//
+// Push constants: p3.z = substep (0), p3.w = parity mask.
+// Dispatch: N / 8 x N / 8, N = water cells.
+
+#include "water_solver.glsl"
+
+shared uint deepestHere;
+shared uint fastestHere;
+
+void main() {
+	ivec2 i = ivec2(gl_GlobalInvocationID.xy);
+	uint li = gl_LocalInvocationIndex;
+	if (li == 0u) {
+		deepestHere = 0u;
+		fastestHere = 0u;
+	}
+	barrier();
+
+	vec2 n = vec2(waterSize());
+	int stateSlot = simRead(RGBA32_WATER, PAIR_WATER);
+	int loadSlot = simRead(R32_LOAD, PAIR_LOAD);
+	vec4 s = imageLoad(iSimRgba32[stateSlot], i);
+	vec2 uv = (vec2(i) + 0.5) / n;
+	float sand = simSandHeight(uv);
+	vec4 solid = imageLoad(iSimRgba16[RGBA16_SOLIDS], i); // top, resting top, negated moving bottom, bottom
+	float oldPress = imageLoad(iSimR32[loadSlot], i).x;
+	float previous = s.w + oldPress;
+	float frameDt = pFrameDt();
+
+	// Contact belongs to a column, not to the whole rigid body. Closing the space under an overhang
+	// when the body came to rest lifted all the water there up the flank. Only the immersed
+	// thickness displaces water in a gap. Include it in the bed so faceDepth sees the same head as
+	// gravity: excess water in a pocket can spill over the lip and drain.
+	float level = pReset() ? pSeaLevel() : previous + s.x;
+	float bed = sand;
+	float press = 0.0;
+	if (solid.y > sand + 0.01) {
+		if (touchesBed(solid.w, sand)) {
+			bed = solid.y;
+		} else {
+			bed += max(min(solid.y, level) - solid.w, 0.0);
+		}
+	}
+	if (solid.x > max(solid.y, sand) + 0.01) {
+		float bottom = -solid.z;
+		if (touchesBed(bottom, bed)) {
+			bed = solid.x;
+		} else if (s.x > DRY || oldPress > 0.0 || pReset()) {
+			// Floating, falling or carried: the submerged part lifts the pressure head.
+			press = clamp(min(solid.x, level) - max(bottom, solid.y), 0.0, 3.0);
+		}
+	}
+
+	// A column has only one bed. Where an immersed overhang raises it, use stone drying even over
+	// sand so seepage cannot feed the sheet above.
+	bool stone = bed > sand;
+	if (pReset()) {
+		s = vec4(max(pSeaLevel() - bed - press, 0.0), 0.0, 0.0, bed);
+	} else {
+		float rate = 5.0 * frameDt;
+		if ((stone && s.x > DRY) || press > 0.0 || oldPress > 0.0) {
+			// The same solid displaces water first as a pressure load, then as raised bed. Transfer
+			// the head already there on contact. Starting the bed at the sand again would open a hole
+			// the height of the boulder, then fill it a second time.
+			float change = bed + press - previous;
+			float head = bed + press;
+			if (abs(change) > DRY) {
+				// A depth-averaged column cannot follow every edge that crosses a cell in one frame.
+				// Spread changes (also the trailing edge) over the time a gravity wave takes to cross
+				// one water depth, h / sqrt(g h). Leave water mass alone.
+				float depth = max(s.x + previous - sand, pDx());
+				float follow = 1.0 - exp(-frameDt * sqrt(pG() / depth));
+				head = previous + clamp(follow * change, -rate, rate);
+			}
+			if (stone) {
+				bed = max(sand, min(bed, head));
+			}
+			press = max(0.0, head - bed);
+		} else {
+			bed = clamp(bed, s.w - 20.0 * rate, s.w + rate);
+		}
+		s.w = bed;
+	}
+
+	// Water on a stone does not reach the sand below it: it runs off, and what is left in a thin
+	// film or a hollow of the stone dries up, without the ground water that wells up through the
+	// sand around it.
+	if (stone) {
+		s.x = max(s.x - STONE_DRYING * frameDt * pSeep() * (1.0 - smoothstep(0.005, 0.01, s.x)), 0.0);
+	} else {
+		s.x = max(s.x + textureLod(uSimR32[R32_SEEPAGE], uv, 0.0).x * frameDt * pSeep(), 0.0);
+	}
+
+	// A cell whose numbers broke, however it came to that, is still water again rather than the
+	// seed of a blow-up.
+	if (!(finiteValue(s.x) && finiteValue(s.y) && finiteValue(s.z))) {
+		s = vec4(max(pSeaLevel() - s.w, 0.0), 0.0, 0.0, s.w);
+	}
+	imageStore(iSimRgba32[stateSlot], i, s);
+	imageStore(iSimR32[loadSlot], i, vec4(press, 0.0, 0.0, 0.0));
+
+	// The deepest water and the fastest deep flow, per workgroup first and then once into the book.
+	float fast = max(abs(s.y), abs(s.z)) * deepShare(s.x);
+	atomicMax(deepestHere, s.x > 0.0 ? floatBitsToUint(s.x) : 0u);
+	atomicMax(fastestHere, fast > 0.0 ? floatBitsToUint(fast) : 0u);
+	barrier();
+	if (li == 0u) {
+		atomicMax(uCnt.c[4], deepestHere);
+		atomicMax(uCnt.c[5], fastestHere);
+	}
+}

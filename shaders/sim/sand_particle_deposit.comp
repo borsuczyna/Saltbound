@@ -1,7 +1,7 @@
 #version 450
 // Applies and clears the deposit images inside this frame's dirty boxes (see sand_deposit.glsl):
 //   mode 0: iSandDeposit (global detail texels)  -> added to iSandDetail
-//   mode 1: iCoarseDeposit (sim cells outside the window) -> added to the sand height in iTsrc
+//   mode 1: iCoarseDeposit (sim cells outside the window) -> added to the height of the main sand grid
 // Runs after every particle pass and before the detail RESOLVE, which carries the detail
 // heights into the sim heightfield.
 //
@@ -69,8 +69,6 @@ void main() {
 		return;
 	}
 
-	vec4 sand = imageLoad(iTsrc, coordinate);
-	sand.r += float(units) / DETAIL_DEPOSIT_SCALE;
-	imageStore(iTsrc, coordinate, sand);
+	storeSandHeight(coordinate, loadT(coordinate).r + float(units) / DETAIL_DEPOSIT_SCALE);
 	imageStore(iCoarseDeposit, coordinate, uvec4(0u));
 }

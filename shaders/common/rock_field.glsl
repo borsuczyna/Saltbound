@@ -11,9 +11,8 @@
 //   - Two 64 x 64 grids of 64-bit instance masks accelerate queries (rock_grid.comp, every frame):
 //     a world XZ grid over the simulation domain for point queries and a grid in the plane normal to
 //     the sun for sun-shadow queries.
-//   - uRockHeight (sim grid, rock_height_map.comp): r top of the rock, g underside, b the bed the
-//     shallow-water solver sees (top where the rock rests on the sand, else ROCK_NO_HEIGHT), a = 1
-//     where a rock covers the cell.
+//   - The solid map (water grid, solid_map.comp, see sim_images.glsl): top, resting top, negated
+//     moving underside and underside of the rocks over every cell, rebuilt every frame.
 //   - uRockWetness: per instance an octahedral 64 x 64 map (rock-local direction from the centre)
 //     of surface wetness in [0, 1], raised by water contact and drying over ~15 s (rock_wetness.comp).
 //
@@ -27,10 +26,6 @@
 //   float rockSunVisibility(vec3 origin, vec3 dir)       soft visibility [0,1] along a ray (fast path for the sun)
 //   bool  rockRayIntersect(origin, dir, maxT, out t, out normal, out index)   closest hit along a ray
 //   float rockTopHeight(vec2 xz)                         top of the rock above xz or ROCK_NO_HEIGHT
-//   float rockWaterBedCell(ivec2 cell, float sand)       bed height for the shallow-water solver
-//   float rockWaterBedUv(vec2 uv, float sand)            same, bilinear, for the water renderer
-//   float rockSimulatedBedUv(vec2 uv, float sand)        bed the solver integrates on today (see below)
-//   float rockImpactPower(ivec2 cell, vec2 velocity)     foam source where flow hits a rock face
 //   float rockSurfaceWetness(int index, vec3 local)      wetness of an instance's surface point
 //   float rockDistanceListed(vec3 p, out int index)      exact closest rock near surfaces (contacts)
 //   vec3  rockInstanceNormal(int index, vec3 p)          outward normal of one instance
@@ -39,6 +34,7 @@
 #define ROCK_FIELD_GLSL
 
 #include "bindings.glsl"
+#include "sim_images.glsl"
 
 const int ROCK_MAX_ARCHETYPES = 8;
 const int ROCK_MAX_INSTANCES = 64;
@@ -462,67 +458,19 @@ float rockSunVisibility(vec3 origin, vec3 direction) {
 	return visibility;
 }
 
-// ---- Simulation grid ---------------------------------------------------------------------------
+// ---- Solid map ---------------------------------------------------------------------------------
 
-vec4 rockHeightTexel(ivec2 cell) {
-	if (!rockEnabled()) {
-		return vec4(ROCK_NO_HEIGHT, -ROCK_NO_HEIGHT, ROCK_NO_HEIGHT, 0.0);
-	}
-
-	int size = int(G.sim.y + 0.5);
-	return texelFetch(uRockHeight, clamp(cell, ivec2(0), ivec2(size - 1)), 0);
-}
-
-// Top of the rock covering the sim cell under a world position, or ROCK_NO_HEIGHT.
+// Top of the rock above a world position from the solid map (solid_map.comp, water grid), or
+// ROCK_NO_HEIGHT where no rock is.
 float rockTopHeight(vec2 worldXZ) {
-	ivec2 cell = ivec2(floor((worldXZ + 0.5 * G.sim.x) / G.sim.z));
-	return rockHeightTexel(cell).r;
-}
-
-// Bed the shallow-water solver sees: the rock top where a rock rests on the sand (water piles up
-// against it and flows around it), otherwise the sand itself.
-float rockWaterBedCell(ivec2 cell, float sandHeight) {
-	return max(sandHeight, rockHeightTexel(cell).b);
-}
-
-float rockWaterBedUv(vec2 uv, float sandHeight) {
 	if (!rockEnabled()) {
-		return sandHeight;
+		return ROCK_NO_HEIGHT;
 	}
 
-	return max(sandHeight, textureLod(uRockHeight, uv, 0.0).b);
-}
-
-// True once the water solver (water_flux.comp, foam.comp) uses rockWaterBedCell as its bed. Until
-// then the water flows through the rocks' cells and its surface sits on the sand. The water
-// shaders are owned by the water engineer; see docs/sand_architecture.md, "Rocks", for the hook.
-const bool ROCK_WATER_SOLVER_SEES_ROCKS = false;
-
-// Bed under the simulated water depth at uv: what the solver currently integrates on.
-float rockSimulatedBedUv(vec2 uv, float sandHeight) {
-	return ROCK_WATER_SOLVER_SEES_ROCKS ? rockWaterBedUv(uv, sandHeight) : sandHeight;
-}
-
-// Foam source (same units as breakerPower in foam.comp) where the flow runs into a rock face:
-// only the faces whose neighbour is a rock and that the velocity points at, i.e. upstream.
-float rockImpactPower(ivec2 cell, vec2 velocity, float depth) {
-	if (!rockEnabled() || depth < 0.004) {
-		return 0.0;
-	}
-
-	const ivec2 faces[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
-	float ownBed = rockHeightTexel(cell).b;
-	float power = 0.0;
-	for (int face = 0; face < 4; face++) {
-		vec4 neighbour = rockHeightTexel(cell + faces[face]);
-		bool rockFace = neighbour.a > 0.5 && neighbour.b > ownBed + 0.02;
-		float approach = dot(velocity, vec2(faces[face]));
-		if (rockFace && approach > 0.05) {
-			power += approach * approach * approach / G.sim.z;
-		}
-	}
-
-	return power;
+	ivec2 size = textureSize(uSimRgba16[RGBA16_SOLIDS], 0);
+	ivec2 cell = clamp(ivec2(floor(simUv(worldXZ) * vec2(size))), ivec2(0), size - 1);
+	float top = texelFetch(uSimRgba16[RGBA16_SOLIDS], cell, 0).r;
+	return top > -500.0 ? top : ROCK_NO_HEIGHT;
 }
 
 // ---- Wetness -----------------------------------------------------------------------------------

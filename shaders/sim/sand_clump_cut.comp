@@ -76,7 +76,7 @@ void capture(ClumpCutPlan plan) {
 uint carveTexel(ClumpCutPlan plan, ivec2 globalTexel, vec2 worldXZ) {
 	ivec2 slot = detailSlot(globalTexel);
 	float height = imageLoad(iSandDetail, slot).r;
-	float bedrock = texture(uT, worldToUv(worldXZ)).a;
+	float bedrock = simSandFloor(worldToUv(worldXZ));
 	float floorHeight = max(clumpCutBottomHeight(plan, worldXZ), bedrock);
 
 	uint units = uint(max(height - floorHeight, 0.0) * DETAIL_DEPOSIT_SCALE);

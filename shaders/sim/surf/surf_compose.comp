@@ -1,0 +1,166 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/surf.wgsl (compose, compose_cell, front_pair)
+//
+// The surface before the faces, plus per block of cells the steep drops of water in it: highest
+// and lowest level involved, steepest slope, and the angle of the direction towards the low side.
+//
+// Push constants: p0.x = front block, p3.w = parity mask. Dispatch: N / 8 x N / 8.
+
+#include "surf_common.glsl"
+
+shared vec2 frontCells[64];
+shared uint frontHigh[16];
+shared uint frontLow[16];
+shared uint frontSteep[16];
+shared int frontDir[32];
+
+vec2 freeWater(ivec2 j) { return imageLoad(iSimRg32[RG32_FREE], j).xy; }
+
+// Wet cells are lightly smoothed, dry cells next to water extend it into steep banks. Extend the
+// current water into exposed rock for the mesh and the slope filter. Negative depth (-1 - depth)
+// stops the breaking front at that contact line.
+vec2 composeCell(ivec2 i, vec2 size) {
+	ivec2 edge = ivec2(size) - 1;
+	vec2 C = freeWater(i);
+
+	if (C.y > DRY) {
+		float z = 0.0;
+		float h = 0.0;
+		float w = 0.0;
+		for (int y = -1; y <= 1; y++) {
+			for (int x = -1; x <= 1; x++) {
+				vec2 s = freeWater(clamp(i + ivec2(x, y), ivec2(0), edge));
+				// A sheet spilling from above this column is not part of its surface.
+				if (s.y > DRY && s.x - s.y <= C.x) {
+					float k = float((2 - abs(x)) * (2 - abs(y)));
+					z += k * s.x;
+					h += k * s.y;
+					w += k;
+				}
+			}
+		}
+		// At a ledge the neighbouring water can be much deeper and lower. Smooth the level, but
+		// measure the sheet from the actual lip of the stone.
+		if (onStone(at(i), i, size)) {
+			float lip = C.x - C.y;
+			float sheet = max(z / w - lip, STONE_FILM);
+			return vec2(lip + sheet, sheet);
+		}
+		return vec2(z / w, h / w);
+	}
+
+	const ivec2 ring[8] = ivec2[8](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1), ivec2(1, 1), ivec2(-1, 1), ivec2(1, -1), ivec2(-1, -1));
+	float z = 0.0;
+	float h = 0.0;
+	float w = 0.0;
+	bool solid = C.y < 0.0;
+	for (int r = 1; r <= 2; r++) {
+		for (int k = 0; k < 8; k++) {
+			vec2 s = freeWater(clamp(i + ring[k] * r, ivec2(0), edge));
+			if (s.y > 0.002 || (solid && s.y >= 0.0)) {
+				float share = s.y <= DRY ? 0.12 : 1.0;
+				z += share * s.x;
+				h += share * s.y;
+				w += share;
+			}
+		}
+		if (w > 0.0) {
+			break;
+		}
+	}
+	if (solid && w == 0.0) {
+		// Beyond the contact line, relax the hidden interior as before. Only these cells, out of
+		// the mesh filter's reach, need the previous frame.
+		for (int k = 0; k < 8; k++) {
+			vec2 old = imageLoad(iSimRg32[RG32_SURFACE_MIP(0)], clamp(i + ring[k], ivec2(0), edge)).xy;
+			z += old.x;
+			h += old.y;
+		}
+		return vec2(z / 8.0, -1.0 - h / 8.0);
+	}
+	float sand = simSandHeight((vec2(i) + 0.5) / size);
+	if (w == 0.0) {
+		return vec2(sand, 0.0);
+	}
+	z /= w;
+	h /= w;
+	if (solid) {
+		return vec2(z, -1.0 - h);
+	}
+	float bank = smoothstep(0.0, 0.03, sand - z);
+	return vec2(mix(sand, z, bank), h * bank);
+}
+
+struct FrontSum { float high; float low; float steep; vec2 dir; };
+
+// Two neighbouring cells (level, depth) along an axis. Only a steep drop from water counts: dry
+// sand rising out of still water is no front, and exposed rocks (negative depth) never are.
+void frontPair(inout FrontSum s, vec2 a, vec2 b, vec2 axis, float dx) {
+	if (min(a.y, b.y) < 0.0) {
+		return;
+	}
+	float d = b.x - a.x;
+	vec2 top = d > 0.0 ? b : a;
+	if (top.y < FRONT_WET || abs(d) < FRONT_SLOPE * dx) {
+		return;
+	}
+	s.high = max(s.high, top.x);
+	s.low = min(s.low, min(a.x, b.x));
+	s.steep = max(s.steep, abs(d) / dx);
+	s.dir += axis * d * abs(d);
+}
+
+void main() {
+	ivec2 i = ivec2(gl_GlobalInvocationID.xy);
+	uvec2 local = gl_LocalInvocationID.xy;
+	uint lid = gl_LocalInvocationIndex;
+	vec2 size = vec2(cellCount());
+	vec2 c = composeCell(i, size);
+	imageStore(iSimRg32[RG32_BASE], i, vec4(c, 0.0, 0.0));
+
+	if (lid < 16u) {
+		frontHigh[lid] = 0u;
+		frontLow[lid] = 0xffffffffu;
+		frontSteep[lid] = 0u;
+		frontDir[2u * lid] = 0;
+		frontDir[2u * lid + 1u] = 0;
+	}
+	frontCells[lid] = c;
+	barrier();
+
+	// Every cell pairs with its neighbours in +x and +z. Across workgroups use the unsmoothed level.
+	FrontSum s = FrontSum(-1e4, 1e4, 0.0, vec2(0.0));
+	ivec2 last = ivec2(size) - 1;
+	float dx = pDx();
+	if (i.x < last.x) {
+		vec2 r = local.x < 7u ? frontCells[lid + 1u] : freeWater(i + ivec2(1, 0));
+		frontPair(s, c, r, vec2(1.0, 0.0), dx);
+	}
+	if (i.y < last.y) {
+		vec2 r = local.y < 7u ? frontCells[lid + 8u] : freeWater(i + ivec2(0, 1));
+		frontPair(s, c, r, vec2(0.0, 1.0), dx);
+	}
+	uint block = uint(frontBlock());
+	uvec2 b = local / block;
+	uint slot = b.x + (8u / block) * b.y;
+	if (s.steep > 0.0) {
+		atomicMax(frontHigh[slot], floatBitsToUint(s.high + FRONT_LIFT));
+		atomicMin(frontLow[slot], floatBitsToUint(max(s.low + FRONT_LIFT, 0.0)));
+		atomicMax(frontSteep[slot], floatBitsToUint(s.steep));
+		atomicAdd(frontDir[2u * slot], int(round(s.dir.x * 1e6)));
+		atomicAdd(frontDir[2u * slot + 1u], int(round(s.dir.y * 1e6)));
+	}
+	barrier();
+
+	if (all(equal(local % block, uvec2(0u)))) {
+		float steep = uintBitsToFloat(frontSteep[slot]);
+		vec2 dir = vec2(float(frontDir[2u * slot]), float(frontDir[2u * slot + 1u]));
+		vec4 t = vec4(-1e4, 1e4, 0.0, 0.0);
+		if (steep > 0.0) {
+			t = vec4(uintBitsToFloat(frontHigh[slot]) - FRONT_LIFT, uintBitsToFloat(frontLow[slot]) - FRONT_LIFT,
+				steep, dot(dir, dir) > 0.0 ? atan(-dir.y, -dir.x) : 0.0);
+		}
+		imageStore(iSimRgba16[RGBA16_FRONTS], ivec2(gl_GlobalInvocationID.xy / block), t);
+	}
+}

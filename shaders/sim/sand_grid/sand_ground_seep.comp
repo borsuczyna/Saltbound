@@ -1,0 +1,26 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/sand/ground.wgsl (seep)
+//
+// The exchange of water between the sand and the water solver, on the solver's side: m/s welling up
+// (+) or soaking in (-). water_prepare.comp adds it to the depth.
+//
+// Push constants: p3.w = parity mask. Dispatch: ceil(side / 8) squared, side of R32_SEEPAGE.
+
+#include "sand_ground.glsl"
+
+void main() {
+	ivec2 c = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 n = imageSize(iSimR32[R32_SEEPAGE]);
+	if (any(greaterThanEqual(c, n))) {
+		return;
+	}
+	vec2 uv = (vec2(c) + 0.5) / vec2(n);
+	float depth = sampleDepth(uv);
+	float sand = sampleHeight(uv);
+	float table = sampleGround(uv).x;
+	float damp = sampleState(uv).x;
+	// Open water finds its own level.
+	float shallow = smoothstep(1.0, 0.5, depth);
+	imageStore(iSimR32[R32_SEEPAGE], c, vec4(shallow * sandExchange(table, sand, depth, damp), 0.0, 0.0, 0.0));
+}

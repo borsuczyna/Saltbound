@@ -1,0 +1,317 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/sand/grid.wgsl (evolve)
+//
+// One step of the sand in one awake tile: the tools, the transport by water, three steps of sliding
+// (Culmann strength of damp, packed or loose sand; sand squeezed out from below bodies), the beach
+// recovering its profile under running water, and the state: moisture from the water, the ground
+// water and drying, the water film, ripples and packing.
+//
+// The sand that tools cut or add is booked into uCnt.c[0] / c[1] (1e-6 m3), exactly as stored.
+//
+// Push constants: p3.w = parity mask. Reads the current height and state, writes the others.
+// Dispatch: indirect from uSandTiles.args, one workgroup per awake tile.
+
+#include "sand_grid_common.glsl"
+#include "sand_marks.glsl"
+#include "sand_evolve_flux.glsl"
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+// Sand moved by the tools in this workgroup, in 1e-9 m3.
+shared uint wCut;
+shared uint wPut;
+
+void main() {
+	uint index = gl_LocalInvocationIndex;
+	uint entry = uSandTiles.list[gl_WorkGroupID.x];
+	ivec2 corner = ivec2(int(entry & 1023u), int((entry >> 10u) & 1023u)) * SAND_T - SAND_A;
+	uint flags = entry >> 20u;
+	bool wet = (flags & SAND_WATER) != 0u;
+	bool nearSolid = (flags & SAND_SOLID) != 0u;
+	bool touched = (flags & SAND_TOUCHED) != 0u;
+	ivec2 last = sandLast();
+	pCorner = corner;
+	if (index == 0u) {
+		wBusy = 0u;
+		wNote = 0u;
+		wSqueeze = 0u;
+		wCut = 0u;
+		wPut = 0u;
+	}
+	barrier();
+
+	for (uint k = index; k < SAND_RR; k += 256u) {
+		ivec2 local = ivec2(int(k) % SAND_R, int(k) / SAND_R);
+		ivec2 c = clamp(corner + local, ivec2(0), last);
+		vec2 uv = sandCellUv(c);
+		float h = loadHeight(c);
+		vec4 s = loadState(c);
+		float depth = wet ? sampleDepth(uv) : 0.0;
+		float even = 0.0;
+		vec2 p = sandCellWorld(c);
+		// Sand hidden in a fixed body is out of reach of tools too.
+		vec2 body = sandBodyAt(c, uv);
+		bool frozen = sandFrozen(h, body.x, body.y);
+		// What the tools of this step make of the sand counts at once: a lump that lands holds in its
+		// first step.
+		vec4 felt = s;
+		if (touched && !frozen) {
+			float before = h;
+			h += sandToolAt(p, before);
+			even = sandLevelling(p);
+			felt = sandMark(s, p, sandBareAt(uv, h), before);
+		}
+		vec4 ground = sampleGround(uv);
+		SandStrength force = sandStrengthOf(felt.x, felt.w, h - ground.y, depth, sandPerched(h - ground.x));
+		if (force.crit > 0.8) {
+			// Damp walls stand, and so do pillars and fins of grown or packed sand (Pakpour et al. 2012:
+			// columns 2 cm thick stand 27 cm high); loose ones crumble.
+			float x = max(loadHeight(c - ivec2(1, 0)), loadHeight(c + ivec2(1, 0)));
+			float z = max(loadHeight(c - ivec2(0, 1)), loadHeight(c + ivec2(0, 1)));
+			float fin = smoothstep(0.12, 0.45, (h - min(x, z)) / pDx()) * smoothstep(0.0, 0.6, felt.w);
+			if (fin > 0.0) {
+				force.crit = mix(sandFirm(force.crit), min(force.crit, 0.6), fin);
+			}
+		}
+		if (even > 0.0) {
+			float loosened = min(even * 40.0, 1.0);
+			force.crit = sandFirm(force.crit) * (1.0 - loosened);
+			force.rate = mix(force.rate, min(even * 4.0, 0.2), loosened);
+		}
+		float roof = SAND_OPEN;
+		if (frozen) {
+			roof = SAND_FROZEN;
+		} else if (body.x < h + 0.06 && !(body.y > -500.0 && h >= body.y - SAND_HELD)) {
+			// Below a body, but not over a fixed one.
+			roof = body.x;
+		}
+		// Bodies that were placed, not dropped, take the place of the sand without a rim.
+		if (pSettle()) {
+			h = min(h, roof);
+		}
+		if (h > roof) {
+			atomicOr(wSqueeze, 1u);
+		}
+		vec2 q = vec2(0.0);
+		if (wet && roof > 900.0 && !frozen) {
+			vec3 load = sandCellLoad(uv, h, depth, nearSolid);
+			q = load.xy * sandDryGain(c, uv, h, load.xy);
+			roof += 100.0 * load.z;
+			// Around a stone the swash keeps the sand loose and soaked: no damp wall there stands steeper
+			// than the angle of repose, and the walls of its moat slide as fast as it is dug.
+			float worked = load.z * smoothstep(0.0005, 0.004, depth);
+			if (worked > 0.0) {
+				force.crit = mix(sandFirm(force.crit), min(force.crit, 0.62), worked);
+			}
+			force.rate = mix(force.rate, max(force.rate, 0.06), worked);
+		}
+		wHeight[0][k] = h;
+		wDamp[0][k] = s.x;
+		wForce[k] = sandPackStrength(force);
+		wRoof[k] = roof;
+		// No cell may change by more than a few millimetres per step.
+		float most = 0.0035 * pDx() / max(pDt(), 1e-4) * 0.5;
+		wLoad[k] = packHalf2x16(clamp(q, vec2(-most), vec2(most)) * 1024.0);
+		// Below a body there is no bed load: the slot keeps the velocity of the body for sandAhead.
+		if (roof < 900.0) {
+			wLoad[k] = packHalf2x16(sandMoverAt(p).xy);
+		}
+	}
+	barrier();
+
+	// Step 1: transport by water.
+	for (uint k = index; k < SAND_RR; k += 256u) {
+		uint x = k % uint(SAND_R);
+		uint z = k / uint(SAND_R);
+		if (x < 1u || z < 1u || x > 22u || z > 22u) {
+			continue;
+		}
+		float h = wHeight[0][k];
+		if (wet) {
+			h += sandWash(k - 1u, k, 0u) - sandWash(k, k + 1u, 0u) + sandWash(k - 24u, k, 1u) - sandWash(k, k + 24u, 1u);
+		}
+		wHeight[1][k] = h;
+		wDamp[1][k] = wDamp[0][k];
+	}
+	barrier();
+
+	// Anything steep or squeezed?
+	for (uint k = index; k < SAND_RR; k += 256u) {
+		uint x = k % uint(SAND_R);
+		uint z = k / uint(SAND_R);
+		if (x < 2u || z < 2u || x > 21u || z > 21u) {
+			continue;
+		}
+		if (abs(sandSlide(1u, k - 1u, k, 24u)) + abs(sandSlide(1u, k, k + 1u, 24u))
+			+ abs(sandSlide(1u, k - 24u, k, 1u)) + abs(sandSlide(1u, k, k + 24u, 1u)) > 0.0) {
+			atomicOr(wBusy, 1u);
+		}
+	}
+	barrier();
+
+	// Steps 2 to 4: sliding.
+	bool busy = wBusy != 0u;
+	for (uint iteration = 0u; iteration < 3u; iteration++) {
+		uint b = 1u - (iteration & 1u);
+		if (busy) {
+			uint lo = 2u + iteration;
+			uint hi = 21u - iteration;
+			for (uint k = index; k < SAND_RR; k += 256u) {
+				uint x = k % uint(SAND_R);
+				uint z = k / uint(SAND_R);
+				if (x < lo || z < lo || x > hi || z > hi) {
+					continue;
+				}
+				float w = sandSlide(b, k - 1u, k, 24u);
+				float e = -sandSlide(b, k, k + 1u, 24u);
+				float n = sandSlide(b, k - 24u, k, 1u);
+				float s = -sandSlide(b, k, k + 24u, 1u);
+				wHeight[1u - b][k] = wHeight[b][k] + w + e + n + s;
+				// What arrives brings its moisture along and mixes with the top layer.
+				vec4 gain = max(vec4(w, e, n, s), vec4(0.0));
+				vec4 their = vec4(wDamp[b][k - 1u], wDamp[b][k + 1u], wDamp[b][k - 24u], wDamp[b][k + 24u]);
+				wDamp[1u - b][k] = (wDamp[b][k] * 0.03 + dot(gain, their)) / (0.03 + dot(gain, vec4(1.0)));
+			}
+		}
+		barrier();
+	}
+	uint done = busy ? 0u : 1u;
+
+	// The cell that belongs to this invocation.
+	ivec2 local = ivec2(int(index % 16u), int(index / 16u));
+	ivec2 c = corner + SAND_A + local;
+	uint k = uint((local.y + SAND_A) * SAND_R + local.x + SAND_A);
+	vec2 uv = sandCellUv(c);
+	vec2 p = sandCellWorld(c);
+	float oldHeight = loadHeight(c);
+	vec4 old = loadState(c);
+	vec4 g = sampleGround(uv);
+	float origin = sampleOrigin(uv).x;
+	float h = wHeight[done][k];
+	float slid = abs(h - wHeight[1][k]) * (busy ? 1.0 : 0.0);
+	bool frozen = wRoof[k] >= SAND_FROZEN;
+	vec4 painted = old;
+	if (frozen) {
+		sandPaint(k, done, c, sandBodyAt(c, uv), h, painted);
+	}
+	// What the tools did here, booked as cut or added sand.
+	if (touched && !frozen) {
+		float tool = sandToolAt(p, oldHeight);
+		uint volume = uint(abs(tool) * pDx() * pDx() * 1.0e9 + 0.5);
+		if (tool < 0.0) {
+			atomicAdd(wCut, volume);
+		} else if (tool > 0.0) {
+			atomicAdd(wPut, volume);
+		}
+	}
+
+	float depth = 0.0;
+	float speed = 0.0;
+	if (wet) {
+		depth = sampleDepth(uv);
+		speed = length(sampleFlow(uv)) * smoothstep(0.0006, 0.004, depth);
+		// Where water works the bed the beach keeps its shape: broad losses are made good within
+		// minutes, single marks only very slowly.
+		if (wRoof[k] > 900.0 && !frozen) {
+			float working = smoothstep(0.1, 0.7, speed) * smoothstep(1.2, 0.5, depth);
+			h += working * pDt() * (g.w / 60.0 + (origin - h) / pRecovery());
+		}
+	}
+
+	vec4 s = vec4(wDamp[done][k], old.yzw);
+	float fresh = smoothstep(0.0002, 0.003, slid);
+	s.z *= 1.0 - fresh;
+	// Sand that slid down or was squeezed out lies loose, the bank it came from keeps its hold. Packed
+	// sand stays packed below what lands on it, but no longer as firmly.
+	float arrived = max(wHeight[done][k] - wHeight[1][k], 0.0) * (busy ? 1.0 : 0.0);
+	if (s.w >= 0.0) {
+		s.w = max(s.w, max(smoothstep(0.0, 0.0006, arrived), wSqueeze != 0u ? fresh : 0.0));
+	} else {
+		s.w = min(s.w + arrived / 0.01, 0.0);
+	}
+	// Below a body the sand loosens no more.
+	if (wRoof[k] < 900.0) {
+		s.w = max(min(s.w, old.w), -1.0);
+	}
+	if (touched && !frozen) {
+		s = sandMark(s, p, sandBareAt(uv, h), oldHeight);
+	}
+
+	float wetness = smoothstep(0.0003, 0.0015, depth);
+	float above = h - g.x; // height over the water table
+	vec2 random = swashHash22(vec2(c) + 0.618 * float(pFrame() % 1024u));
+	float dt = pDt();
+	if (wetness > 0.0) {
+		s.x = mix(s.x, 1.0, wetness * (1.0 - exp(-dt * 9.0)));
+		s.y = mix(s.y, 1.0, wetness * (1.0 - exp(-dt * 14.0)));
+		// Water loosens what is packed only where it runs.
+		s.w *= exp(-dt * wetness * ((s.w > 0.0 ? 0.25 : 0.0) + 1.6 * speed));
+		// Swash wipes wind ripples. Under waves the bed forms its own, until the current gets so strong
+		// that the sand moves as a sheet.
+		float swept = wetness * smoothstep(0.12, 0.7, speed) * smoothstep(0.5, 0.2, depth) * 1.8 + smoothstep(0.75, 1.2, speed) * 0.5;
+		s.z *= exp(-dt * swept);
+		s.z += (0.85 - s.z) * (1.0 - exp(-dt / 45.0)) * smoothstep(0.25, 0.7, depth) * smoothstep(0.06, 0.2, speed) * smoothstep(0.9, 0.6, speed);
+	}
+	if (wetness < 1.0) {
+		float patches = sandPatches(p);
+		// The damp band that capillary rise holds, and the damp layers below the dry crust that a hole
+		// lays open. High above the ground water the beach is dry all the way down.
+		float band = sandBand(above - sandUneven(p));
+		float buried = sandBare(above, origin - g.x, origin - h);
+		float rest = sandDither(max(band, buried), 0.5);
+		// Free water leaves the pores the faster the more there is: an exponential return over about
+		// three seconds, slower where the ground water is close.
+		float drains = s.x > 0.74 ? (s.x - 0.70) / 3.0 * smoothstep(-0.02, 0.08, above) : 0.0;
+		// In time lapse: real sand takes hours. Sand wetted high above the ground water dries slower,
+		// as it keeps drawing on the water that soaked in below; packed sand slower still, and it keeps
+		// some water in its fine pores.
+		float pack = sandPack(s.w);
+		float dries = 0.0042 * (0.35 + 1.3 * patches) * (1.0 + 1.5 * sandLoose(s.w)) * mix(1.0, 0.3, smoothstep(0.3, 0.45, above))
+			* (pack > 0.2 ? 0.33 : 1.0);
+		float lowest = max(rest, pack > 0.2 ? min(s.x, 0.20) : 0.0);
+		float quiet = 1.0 - wetness;
+		if (s.x > rest) {
+			s.x = max(s.x - (drains + dries) * dt * quiet, lowest);
+		} else {
+			// Capillary rise wets the surface of the beach within a second, but takes long to climb into
+			// sand heaped onto it: a dry heap on damp ground stays dry.
+			float heaped = smoothstep(0.01, 0.06, h - origin);
+			s.x += (rest - s.x) * (1.0 - exp(-dt * mix(1.4, 0.015, heaped))) * quiet;
+		}
+		// The film lasts where ground water keeps welling out.
+		float seeps = smoothstep(0.035, 0.0, above);
+		float life = mix(mix(1.8, 2.6, smoothstep(0.035, 0.2, above)), 0.10, seeps) * (0.65 + 0.7 * patches);
+		s.y = max(s.y - dt / pFilmTime() * life * quiet, 0.0);
+		// Wind restores ripples on dry loose sand, over a quarter of an hour.
+		s.z = min(s.z + dt / 900.0 * smoothstep(0.12, 0.04, s.x) * smoothstep(0.25, 0.45, above) * quiet, max(1.0, s.z));
+		if (s.w > 0.0) {
+			s.w = max(s.w - dt / 1500.0, 0.0);
+		}
+	}
+	if (frozen) {
+		s = painted;
+	}
+	s = vec4(sandDither(s.x, random.x), s.y < 2.0e-4 ? 0.0 : s.y, sandDither(s.z, random.y), sandDither(s.w, fract(random.x + random.y)));
+
+	imageStore(iSimR32[simWrite(R32_SAND, PAIR_SAND)], c, vec4(h, 0.0, 0.0, 0.0));
+	imageStore(iSimRgba16[simWrite(RGBA16_SAND_STATE, PAIR_SAND_STATE)], c, s);
+	// Compare what is stored, not what was computed.
+	vec2 xy = unpackHalf2x16(packHalf2x16(s.xy));
+	vec2 zw = unpackHalf2x16(packHalf2x16(s.zw));
+	if (h != oldHeight || any(notEqual(xy, old.xy)) || any(notEqual(zw, old.zw))) {
+		atomicOr(wNote, SAND_CHANGED);
+	}
+	barrier();
+	if (index == 0u) {
+		int count = sandSize() / SAND_TILE;
+		ivec2 tile = (corner + SAND_A) / SAND_TILE;
+		atomicOr(uSandTiles.flags[tile.y * count + tile.x], wNote & SAND_CHANGED);
+		if (wCut > 0u) {
+			atomicAdd(uCnt.c[0], (wCut + 500u) / 1000u);
+		}
+		if (wPut > 0u) {
+			atomicAdd(uCnt.c[1], (wPut + 500u) / 1000u);
+		}
+	}
+}

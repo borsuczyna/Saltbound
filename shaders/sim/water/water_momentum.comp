@@ -1,0 +1,111 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/water.wgsl (momentum)
+//
+// Momentum of one substep: upwinded advection that conserves momentum across bores, the pressure
+// gradient of the head (water, bed and the load of solids), bed friction after Manning, and a
+// viscosity on converging flow only that takes out the short waves shallow-water theory lets run
+// too fast. Velocities live on the +x and +z faces of each cell.
+//
+// Push constants: p3.z = substep, p3.w = parity mask. Reads the current state, writes the other.
+// Dispatch: N / 8 x N / 8.
+
+#include "water_solver.glsl"
+
+void main() {
+	ivec2 i = ivec2(gl_GlobalInvocationID.xy);
+	vec4 C = loadState(i);
+	vec4 E = loadState(i + ivec2(1, 0));
+	vec4 W = loadState(i + ivec2(-1, 0));
+	vec4 S = loadState(i + ivec2(0, 1));
+	vec4 N = loadState(i + ivec2(0, -1));
+
+	if (C.x + E.x + S.x < DRY) {
+		storeState(i, vec4(C.x, 0.0, 0.0, C.w));
+		return;
+	}
+
+	vec4 EE = loadState(i + ivec2(2, 0));
+	vec4 SS = loadState(i + ivec2(0, 2));
+	vec4 SE = loadState(i + ivec2(1, 1));
+	vec4 NE = loadState(i + ivec2(1, -1));
+	vec4 SW = loadState(i + ivec2(-1, 1));
+
+	float dt = pDt();
+	float dx = pDx();
+	float g = pG();
+	float manning = pManning();
+	float k = dt / dx;
+	float headC = C.x + C.w + loadPress(i);
+
+	// Volume fluxes through the faces around both velocity points.
+	float qxW = faceDepth(W, C, W.y) * W.y;
+	float hE = faceDepth(C, E, C.y);
+	float qxC = hE * C.y;
+	float qxE = faceDepth(E, EE, E.y) * E.y;
+	float qzN = faceDepth(N, C, N.z) * N.z;
+	float hS = faceDepth(C, S, C.z);
+	float qzC = hS * C.z;
+	float qzS = faceDepth(S, SS, S.z) * S.z;
+	float qzE = faceDepth(E, SE, E.z) * E.z;
+	float qzNE = faceDepth(NE, E, NE.z) * NE.z;
+	float qxS = faceDepth(S, SE, S.y) * S.y;
+	float qxSW = faceDepth(SW, S, SW.y) * SW.y;
+
+	// Shallow water theory lets short waves run as fast as long ones, up to four times too fast,
+	// and nothing here would ever stop them: the surface jitters. A viscosity that acts on
+	// converging flow alone takes them out. Swell, bores and currents do not notice it.
+	float calm = min(pCalm(), 0.07 * dx * dx / dt) * dt / (dx * dx);
+	float outC = qxC - qxW + qzC - qzN;
+	float outE = qxE - qxC + qzE - qzNE;
+	float outS = qxS - qxSW + qzS - qzC;
+
+	float u = 0.0;
+	if (hE > DRY) {
+		float hm = max(0.5 * (C.x + E.x), 0.5 * hE);
+		float a = 0.5 * (qxW + qxC);
+		float b = 0.5 * (qxC + qxE);
+		float c = 0.5 * (qzN + qzNE);
+		float d = 0.5 * (qzC + qzE);
+		float adv = max(a, 0.0) * (C.y - W.y) + min(b, 0.0) * (E.y - C.y)
+			+ max(c, 0.0) * (C.y - N.y) + min(d, 0.0) * (S.y - C.y);
+		float headE = E.x + E.w + loadPress(i + ivec2(1, 0));
+		u = C.y - k * adv / max(hm, 0.004) - faceGravity(C, E, k) * k * (headE - headC)
+			+ calm * smoothstep(0.015, 0.12, min(C.x, E.x)) * (outE - outC) / max(hm, 0.004);
+		float vm = 0.25 * (C.z + E.z + N.z + NE.z);
+		float speed = sqrt(u * u + vm * vm);
+		float hf = max(hm, 0.002);
+		u /= 1.0 + dt * (g * manning * manning * speed / pow(hf, 4.0 / 3.0) + 3.0e-6 / (hf * hf));
+		float cap = min(mix(FLOW_COURANT_THIN, FLOW_COURANT_DEEP, deepShare(hf)) / k, 3.2 * sqrt(g * (hf + 0.02)));
+		u = clamp(u, -cap, cap);
+	}
+
+	float v = 0.0;
+	if (hS > DRY) {
+		float hm = max(0.5 * (C.x + S.x), 0.5 * hS);
+		float a = 0.5 * (qzN + qzC);
+		float b = 0.5 * (qzC + qzS);
+		float c = 0.5 * (qxW + qxSW);
+		float d = 0.5 * (qxC + qxS);
+		float adv = max(a, 0.0) * (C.z - N.z) + min(b, 0.0) * (S.z - C.z)
+			+ max(c, 0.0) * (C.z - W.z) + min(d, 0.0) * (E.z - C.z);
+		float headS = S.x + S.w + loadPress(i + ivec2(0, 1));
+		v = C.z - k * adv / max(hm, 0.004) - faceGravity(C, S, k) * k * (headS - headC)
+			+ calm * smoothstep(0.015, 0.12, min(C.x, S.x)) * (outS - outC) / max(hm, 0.004);
+		float um = 0.25 * (C.y + S.y + W.y + SW.y);
+		float speed = sqrt(v * v + um * um);
+		float hf = max(hm, 0.002);
+		v /= 1.0 + dt * (g * manning * manning * speed / pow(hf, 4.0 / 3.0) + 3.0e-6 / (hf * hf));
+		float cap = min(mix(FLOW_COURANT_THIN, FLOW_COURANT_DEEP, deepShare(hf)) / k, 3.2 * sqrt(g * (hf + 0.02)));
+		v = clamp(v, -cap, cap);
+	}
+
+	ivec2 edge = waterSize() - 1;
+	if (i.x >= edge.x) {
+		u = 0.0;
+	}
+	if (i.y >= edge.y) {
+		v = 0.0;
+	}
+	storeState(i, vec4(C.x, u, v, C.w));
+}

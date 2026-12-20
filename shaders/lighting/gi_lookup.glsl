@@ -8,6 +8,7 @@
 
 #include "gi_common.glsl"
 #include "atmosphere.glsl"
+#include "sim_images.glsl"
 
 struct GiSample {
 	vec3 terrainRadiance;   // light arriving from terrain and distant ground, as irradiance / pi
@@ -87,7 +88,7 @@ vec3 giObjectIrradiance(vec3 position, vec3 normal) {
 
 	float horizontalLength = length(normal.xz);
 	vec2 outward = horizontalLength > 1.0e-3 ? normal.xz / horizontalLength : vec2(0.0);
-	float sandHeight = textureLod(uT, position.xz / G.sim.x + 0.5, 0.0).r;
+	float sandHeight = simSandHeight(position.xz / G.sim.x + 0.5);
 	float reach = 0.35 + max(position.y - sandHeight, 0.0);
 	vec3 nearGround = giSurfaceRadianceAt(position.xz + outward * reach, G.giNear.xy).rgb;
 	vec3 farGround = giSurfaceRadianceAt(position.xz + outward * reach * 3.0, G.giNear.xy).rgb;

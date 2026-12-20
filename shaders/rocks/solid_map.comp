@@ -1,0 +1,77 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/SolidMap.ts
+//
+// Top-down map of every solid object at the water grid, rebuilt every frame from the rock
+// instances: r = highest point, g = top of the resting bodies, b = negated underside of the moving
+// ones, a = lowest point. G and B keep the top of the resting bodies and the underside of the
+// moving ones apart; otherwise a stone flying over a submerged rock joins it into one tall wall.
+// swash rasterises the bodies with max / min blending; here every cell traces the instances its
+// world grid cell lists, vertically, through the signed distance atlas.
+//
+// The water solver reads it to block, squeeze and displace water; the sand reads it to keep sand
+// out of objects and to press prints.
+//
+// A rock counts as moving until AFTERMATH seconds after it last moved (RockInstance.linearVelocity.w,
+// written by the physics); fixed scenery boulders (angularVelocity.w = 1) always rest.
+//
+// Push constants: p3.w = parity mask (unused).
+// Dispatch: ceil(N / 8) x ceil(N / 8) x 1, N = water grid cells.
+
+#define SIM_PASS
+#include "rock_field.glsl"
+#include "sim_images.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// Seconds after its last motion that a body still counts as moving (swash BodyMaps AFTERMATH).
+const float AFTERMATH = 0.8;
+const int VERTICAL_STEPS = 40;
+const vec4 EMPTY = vec4(-1000.0, -1000.0, -1000.0, 1000.0);
+
+// Height where a vertical ray from `startHeight` travelling in `direction` (+1 up, -1 down) first
+// meets the instance, or `startHeight + direction * span` when it misses.
+float verticalHit(int index, vec2 worldXZ, float startHeight, float direction, float span) {
+	vec3 origin = vec3(worldXZ.x, startHeight, worldXZ.y);
+	float hitDistance;
+	bool hit = rockMarchInstance(index, origin, vec3(0.0, direction, 0.0), 0.0, span, 0.0, VERTICAL_STEPS, hitDistance);
+
+	return hit ? startHeight + direction * hitDistance : startHeight + direction * span;
+}
+
+void main() {
+	ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+	int size = int(waterCells() + 0.5);
+	if (any(greaterThanEqual(cell, ivec2(size)))) {
+		return;
+	}
+
+	vec2 worldXZ = (vec2(cell) + 0.5) * waterDx() - 0.5 * G.sim.x;
+	vec4 solid = EMPTY;
+
+	uvec2 mask = rockEnabled() ? rockWorldMask(worldXZ) : uvec2(0u);
+	while (any(notEqual(mask, uvec2(0u)))) {
+		int index = rockPopMask(mask);
+		vec3 center = rockCenter(index);
+		float radius = rockRadius(index);
+		vec2 offset = worldXZ - center.xz;
+		if (dot(offset, offset) > radius * radius) {
+			continue;
+		}
+
+		float span = 2.0 * radius;
+		float top = verticalHit(index, worldXZ, center.y + radius, -1.0, span);
+		if (top <= center.y - radius + 1.0e-3) {
+			continue;
+		}
+
+		float bottom = verticalHit(index, worldXZ, center.y - radius, 1.0, span);
+		RockInstance rock = rockInstances[index];
+		bool fixedBoulder = rock.angularVelocity.w > 0.5;
+		bool moving = !fixedBoulder && rock.linearVelocity.w < AFTERMATH;
+		vec4 body = moving ? vec4(top, -1000.0, -bottom, bottom) : vec4(top, top, -1000.0, bottom);
+		solid = vec4(max(solid.xyz, body.xyz), min(solid.w, body.w));
+	}
+
+	imageStore(iSimRgba16[RGBA16_SOLIDS], cell, solid);
+}

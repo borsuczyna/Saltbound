@@ -174,6 +174,9 @@ impl VulkanContext {
 		let extensions = [khr::swapchain::NAME.as_ptr()];
 		let features = vk::PhysicalDeviceFeatures::default()
 			.shader_storage_image_extended_formats(true)
+			// The simulation core indexes its image arrays with push constants (sim_images.glsl).
+			.shader_sampled_image_array_dynamic_indexing(true)
+			.shader_storage_image_array_dynamic_indexing(true)
 			.sampler_anisotropy(true)
 			.fragment_stores_and_atomics(true)
 			.vertex_pipeline_stores_and_atomics(true)

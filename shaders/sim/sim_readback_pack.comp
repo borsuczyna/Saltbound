@@ -1,0 +1,29 @@
+#version 450
+// The window of the simulation that the CPU reads back around the player (the player's collision
+// and the water depth of the HeightField mirror), sampled at the cell centres of the sand grid, so
+// the CPU sees one grid for sand and water whatever the water's resolution.
+//
+// RGBA32_WINDOW_SAND:  x sand height, y moisture, z looseness, w floor that is not dug through.
+// RGBA32_WINDOW_WATER: x depth of the solver, y/z velocity (m/s), w level of the drawn surface.
+//
+// Push constants: p0.xy = window origin (sand cells), p0.z = sand cells per side.
+// Dispatch: ceil(96 / 8)^2.
+
+#include "sim_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main() {
+	ivec2 i = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(i, imageSize(iSimRgba32[RGBA32_WINDOW_WATER])))) {
+		return;
+	}
+	ivec2 cell = ivec2(pc.p0.xy + 0.5) + i;
+	vec2 uv = (pc.p0.xy + vec2(i) + 0.5) / pc.p0.z;
+	imageStore(iSimRgba32[RGBA32_WINDOW_SAND], i, loadT(cell));
+
+	// The solver's depth is the volume of the cell; the velocities sit on the faces, their bilinear
+	// sample is close enough to the cell centre for wading and swimming.
+	vec4 state = simWaterState(uv);
+	imageStore(iSimRgba32[RGBA32_WINDOW_WATER], i, vec4(state.x, state.y, state.z, simWaterLevel(uv)));
+}

@@ -1,7 +1,7 @@
 // Deposition of loose sand volume into the heightfield through the deposit images.
 // OWNER: particle system. Any compute pass may deposit with sandDepositVolume(); the particle
 // system adds the accumulated images to iSandDetail (inside the detail window) or to the sim
-// height in iTsrc (outside it) and clears them once per frame, before the detail RESOLVE.
+// height of the main sand grid (outside it) and clears them once per frame, before the detail RESOLVE.
 //
 // Contract: write the deposit images ONLY through this file. Every deposit also grows the dirty
 // boxes in the particle control block, which bound the apply pass (nothing else is visited).

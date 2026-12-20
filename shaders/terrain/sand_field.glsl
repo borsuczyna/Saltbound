@@ -6,6 +6,7 @@
 
 #include "terrain_height.glsl"
 #include "sand_noise.glsl"
+#include "sim_state.glsl"
 
 struct SandField {
 	vec2 worldXZ;
@@ -46,13 +47,14 @@ SandField sampleSandField(vec2 worldXZ) {
 	field.baseSlope = base.slope;
 
 	vec2 uv = worldToUv(worldXZ);
-	vec4 simState = texture(uT, uv);
-	field.waterDepth = texture(uW, uv).r;
+	// Swash sand state: moisture, film, ripples, packing (loose sand is disturbed).
+	vec4 simState = simSandState(uv);
+	field.waterDepth = simWaterDepth(uv);
 
 	// Ragged wet/dry edges: the sim moisture is only 8 cm resolution.
 	float edgeNoise = 0.16 * sandGradientNoise(worldXZ / 0.45) + 0.08 * sandGradientNoise(worldXZ / 0.11);
-	field.moisture = clamp(simState.g + edgeNoise * (0.4 + 1.2 * simState.g * (1.0 - simState.g) * 2.0), 0.0, 1.0);
-	field.disturbance = simState.b;
+	field.moisture = clamp(simState.x + edgeNoise * (0.4 + 1.2 * simState.x * (1.0 - simState.x) * 2.0), 0.0, 1.0);
+	field.disturbance = clamp(simState.w, 0.0, 1.0);
 
 	// Vary spacing through bounded phase warps in ripplePhase.
 	// Multiplying a changing direction or frequency by absolute world

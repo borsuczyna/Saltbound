@@ -29,6 +29,8 @@ pub struct Globals {
 	pub detail: [f32; 4],
 	pub gi_near: [f32; 4],
 	pub beach: [f32; 4],
+	/// Water cells per side, metres per water cell, drift blend, parity mask of the simulation core.
+	pub sim_grid: [f32; 4],
 }
 
 // Shared with shaders/common/bindings.glsl. Dynamic uniform slots are 768 bytes.
@@ -65,6 +67,8 @@ pub struct GlobalsInput {
 	pub jitter_ndc: [f32; 2],
 	/// Sand detail window (`G.detail`), zero when unused.
 	pub sand_detail: [f32; 4],
+	/// `G.simGrid`, see `Simulation::grid_globals`.
+	pub sim_grid: [f32; 4],
 }
 
 impl Globals {
@@ -113,6 +117,7 @@ impl Globals {
 			beach: input.environment.beach,
 			rock: input.rock.map_or([0.0; 4], |p| [p.x, p.y, p.z, 1.0]),
 			detail: input.sand_detail,
+			sim_grid: input.sim_grid,
 			misc: [
 				input.debug_mode as f32,
 				input.jitter_ndc[0],

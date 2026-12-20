@@ -17,9 +17,13 @@ Every file that ports swash code starts with:
 - Water grid (Stelling & Duinmeijer, `refs/swash/src/sim/water.wgsl`): Ultra 2048 (7.8 cm),
   High 1536, Medium 1024, Low 768. The time step follows the cell size and the fastest water
   (`Water.ts`), substeps per frame as needed.
-- Sand main grid (`grid.wgsl`): same domain; resolution chosen by the sim port (2048 on Ultra, more
-  only if the memory and time budget allow). Fine relief (`detail.wgsl`, ~6 mm per texel) in a
-  wrapping window around the player with the GPU tile bank (`DetailField.ts`).
+- Sand main grid (`grid.wgsl`, `src/sim/sand_grid/`, `shaders/sim/sand_grid/`): same domain, tiles of
+  16 cells that sleep while nothing changes. Ultra 2048 and High 2048 (7.8 cm), Medium 1536, Low 1024.
+  The fine relief is our sand detail window (`shaders/sim/sand_detail_*`, clumps, particles), which
+  follows this grid and writes its results back into both halves of the height pair
+  (`storeSandHeight` in `shaders/sim/sim_common.glsl`, which also wakes the tile). swash's own
+  `detail.wgsl` / `DetailField.ts`, rills and pebble trails are not ported; bodies squeeze their sand
+  out through the main grid (no transit).
 - Swell: the two systems of `longwaves.ts` (groundswell + JONSWAP young swell, cnoidal crests) drive
   the rim; the open ocean outside the domain is displaced to match. Our big-wave button and the
   Waves tab remain and feed this model.
@@ -32,7 +36,7 @@ Every file that ports swash code starts with:
 
 | Port | Owns |
 |---|---|
-| **sim** (water + sand on the GPU) | `shaders/sim/*`, `shaders/common/sand_*.glsl`, `shaders/water/*`, sand-state reads in `shaders/terrain/*`, `shaders/audio/acoustic_features.glsl`, `src/sim/*`, `src/excavation.rs`, quality resolutions in `src/config.rs`, `shaders/rocks/rock_height_map.comp` (becomes the solid map), bindings 150-169 |
+| **sim** (water + sand on the GPU) | `shaders/sim/*`, `shaders/common/sand_*.glsl`, `shaders/water/*`, sand-state reads in `shaders/terrain/*`, `shaders/audio/acoustic_features.glsl`, `src/sim/*`, `src/excavation.rs`, quality resolutions in `src/config.rs`, `shaders/rocks/solid_map.comp`, bindings 150-169 |
 | **bodies** (CPU physics) | new `src/physics/*`, `src/world/rocks/dynamics.rs`, `handling.rs`, `interaction.rs`, `collision_shape.rs`, `src/player.rs` collision, `Cargo.toml` (`rapier3d`), probe shader `shaders/physics/*`, bindings 170-179 |
 
 Shared files (`src/vulkan/descriptors.rs`, `shaders/common/bindings.glsl`, `src/renderer/frame.rs`,
@@ -85,3 +89,37 @@ rock stamps (kinds 5 and 6 of the sand detail editing); sim removes their consum
 `src/world/rocks/sand_contact.rs`.
 Volumes that bodies or hands put down or take (swash `Sand.mound`, lumps, the handful) go through
 the existing tool path (`ToolCommand` / sand detail editing), extended by sim if needed.
+
+### Simulation core bindings (sim, 150-159)
+
+- 150 `SimParams` (std430 SSBO, `shaders/common/sim_params.glsl`, `src/sim/params.rs`): per-substep
+  water parameters, the swell stages (one per substep plus the drawn moment), sand parameters, the
+  tool operations of the main sand grid and its movers, written once per frame with
+  `vkCmdUpdateBuffer`. Movers (`movers[64]`: centre xyz, reach; `motions[64]`: velocity xz) are the
+  rocks that move or stopped less than 0.8 s ago, built on the CPU from the instances the renderer
+  receives (`Renderer::set_rocks` / `update_rocks`, then `Simulation::observe_rocks`). A rock moves
+  when it is not fixed and has speed above 2 cm/s or `0 < still_seconds < 0.8`; the body map applies
+  the same rule on the GPU.
+- 151/152 rgba32f, 153/154 r32f, 155/156 rg32f, 157/158 rgba16f: descriptor arrays of the
+  simulation images, sampled / storage (`shaders/common/sim_images.glsl`, `src/sim/images.rs`).
+  Ping-pong pairs sit in adjacent slots; which half is current is one bit per pair in a parity
+  mask: sim passes get it in `pc.p3.w`, everything drawn reads `G.simGrid.w` (the mask after the
+  frame's passes). `G.simGrid` = (water cells per side, water cell size, foam drift blend, mask).
+- The solid map of the rocks (`RGBA16_SOLIDS`, swash `SolidMap`) replaces the old rock height map:
+  bindings 124/125 are gone. Readers use `rockTopHeight` in `rock_field.glsl` or `simDrawn` /
+  `simWaterDepth` in `shaders/common/sim_state.glsl`.
+- The body map (`RGBA16_BODIES`, swash `BodyMaps`): undersides of resting and moving rocks and the
+  tops of fixed boulders over the whole domain, at most 2048 texels, rebuilt every frame by
+  `sand_body_map.comp` from the rock instances.
+- 159 `SandTiles` (std430 SSBO, `shaders/sim/sand_grid/sand_tiles.glsl`): indirect arguments of the
+  sand step, what each tool meets, and the flags / needs / list of the tiles. Anything that edits the
+  main sand grid from outside must write both halves of the height pair and wake the tile
+  (`storeSandHeight`).
+- The old sand terrain (bindings 20-22, `uT` / `iTsrc` / `iTdst`) and its two descriptor set
+  variants are gone: `SET_VARIANTS = 1`, `GlobalDescriptors::variant()` takes no argument. Old
+  `T` readers use `loadT` (sim passes) or `simSandHeight` / `simSandState` / `simSandFloor`
+  (`sim_images.glsl`). `groundSandState` returns the swash state (x moisture, y film, z ripples,
+  w packing).
+- Feedback counters (binding 32): `c[4]` / `c[5]` = deepest water / fastest deep flow of the frame
+  (float bits), read back for the next time step. `c[0]` / `c[1]` = sand removed / added by the tools
+  (1e-6 m3), from the detail window and the main grid alike.

@@ -70,19 +70,19 @@ void main() {
 	// Debug views 7 / 8 (sim state): 7 = surface above (R) / below (G) sea level x2, foam (B);
 	// 8 = speed (R, x0.25), depth (G, x1), foam (B).
 	int debugMode = int(G.misc.x + 0.5);
-	// Red = breaking intensity, green = milky veil, blue = floating foam.
+	// Red = breaking (solver and roller), green = entrained air, blue = floating foam.
 	if (debugMode == 9 && insideDomain) {
-		vec4 state = textureLod(uFoam, simUV, 0.0);
-		outColor = vec4(textureLod(uW, simUV, 0.0).a, state.a, state.r, 1.0);
+		vec4 state = simFoam(simUV);
+		outColor = vec4(max(simFlow(simUV).z, simSurfSlope(simUV).z), state.y, state.x, 1.0);
 		return;
 	}
 	if ((debugMode == 7 || debugMode == 8) && insideDomain) {
-		vec4 simState = textureLod(uW, simUV, 0.0);
+		vec4 simState = simWaterState(simUV);
 		float eta = waterSimSurface(simUV);
-		float foamAmount = textureLod(uFoam, simUV, 0.0).r;
+		float foamAmount = simFoam(simUV).x;
 		outColor = debugMode == 7
 			? vec4(max(eta, 0.0) * 8.0, max(-eta, 0.0) * 8.0, foamAmount, 1.0)
-			: vec4(length(simState.gb) * 0.25, simState.r, foamAmount, 1.0);
+			: vec4(length(simState.yz) * 0.25, simState.x, foamAmount, 1.0);
 		return;
 	}
 

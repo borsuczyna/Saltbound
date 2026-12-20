@@ -1,17 +1,18 @@
 // Per-cell acoustic features of the shallow-water state (see docs/audio.md, "GPU analysis").
 //
 // Every feature is an intensive source strength (per square metre of water surface) of one
-// physical sound-producing process. They are read-only views of the water solver outputs:
-//   iW     r = depth (m), g/b = velocity (m/s)
-//   iFlux  outflow through the faces (-x, +x, -z, +z) in m^2/s, from the last sub-step
-//   iFoamSrc  r = surface bubbles, g = entrained air, b = recent wash, a = breaker activity
-//   iTsrc  r = sand bed height (m)
-// The rate of change of the depth is rebuilt from the face fluxes (continuity), so no history
-// is needed: dh/dt = (inflow - outflow) / dx.
+// physical sound-producing process. They are read-only views of the simulation, sampled at the
+// centres of the cells of the analysis grid (G.sim):
+//   simDrawn  level and depth of the drawn water surface
+//   simFlow   xy velocity (m/s), z breaking, w rate of rise of the surface (m/s, continuity)
+//   simFoam   x surface bubbles, y entrained air
+//   simSandFilm  water film left on the sand after the swash drained
+//   simSandHeight  sand bed height (m)
 #ifndef ACOUSTIC_FEATURES_GLSL
 #define ACOUSTIC_FEATURES_GLSL
 
 #include "sim_common.glsl"
+#include "sim_state.glsl"
 #include "acoustic_layout.glsl"
 
 const float WET_DEPTH = 0.002;
@@ -32,34 +33,29 @@ struct Neighbourhood {
 	vec2 velocity[4];
 };
 
-float faceInflow(ivec2 cell, int face) {
-	ivec2 neighbour = cell + EDGE_OFFSETS[face];
-	if (!cellInBounds(neighbour)) {
-		return 0.0;
-	}
-
-	// The neighbour sends water towards us through its opposite face.
-	return imageLoad(iFlux, neighbour)[face ^ 1];
+vec2 acousticUv(ivec2 cell) {
+	return (vec2(clampCell(cell)) + 0.5) / G.sim.y;
 }
 
-float depthRate(ivec2 cell, vec4 ownOutflow) {
-	float inflow = 0.0;
-	for (int face = 0; face < 4; ++face) {
-		inflow += faceInflow(cell, face);
-	}
+// x depth, yz velocity, w rate of rise at the centre of an analysis cell.
+vec4 acousticWater(ivec2 cell) {
+	vec2 uv = acousticUv(cell);
+	vec4 flow = simFlow(uv);
+	return vec4(simWaterDepth(uv), flow.xy, flow.w);
+}
 
-	float outflow = ownOutflow.x + ownOutflow.y + ownOutflow.z + ownOutflow.w;
-	return (inflow - outflow) / cellSize();
+float acousticBed(ivec2 cell) {
+	return simSandHeight(acousticUv(cell));
 }
 
 Neighbourhood loadNeighbourhood(ivec2 cell) {
 	Neighbourhood around;
 	for (int face = 0; face < 4; ++face) {
 		ivec2 neighbour = cell + EDGE_OFFSETS[face];
-		vec4 water = loadW(neighbour);
-		around.depth[face] = water.r;
-		around.velocity[face] = water.gb;
-		around.bed[face] = loadT(neighbour).r;
+		vec4 water = acousticWater(neighbour);
+		around.depth[face] = water.x;
+		around.velocity[face] = water.yz;
+		around.bed[face] = acousticBed(neighbour);
 	}
 
 	return around;
@@ -82,7 +78,7 @@ float bankDistance(ivec2 cell, vec2 direction, float bankHeight, int steps) {
 			return -1.0;
 		}
 
-		float probeBed = imageLoad(iTsrc, probe).r;
+		float probeBed = acousticBed(probe);
 		if (probeBed > bankHeight) {
 			return float(step) * cellSize();
 		}
@@ -112,27 +108,29 @@ AcousticFeatures evaluateAcousticFeatures(ivec2 cell, vec4 rock) {
 		features.values[index] = 0.0;
 	}
 
-	vec4 water = imageLoad(iW, cell);
-	vec4 foam = imageLoad(iFoamSrc, cell);
-	float depth = water.r;
-	float bed = imageLoad(iTsrc, cell).r;
+	vec2 uv = acousticUv(cell);
+	vec4 water = acousticWater(cell);
+	vec4 foam = simFoam(uv);
+	float breaker = max(simFlow(uv).z, simSurfSlope(uv).z);
+	float depth = water.x;
+	float bed = acousticBed(cell);
 
-	// Freshly drained sand keeps fizzing for a moment after the water has gone. The wash memory
-	// is 1 while flooded and decays at 0.45 / s afterwards: the fizz window is ~0.1 s to 2 s.
+	// Freshly drained sand keeps fizzing for a moment after the water has gone, while the film the
+	// swash left drains into the sand.
+	float film = simSandFilm(uv);
 	float nearlyDry = 1.0 - smoothstep(WET_DEPTH, 0.015, depth);
-	float drained = smoothstep(0.35, 0.6, foam.b) * (1.0 - smoothstep(0.93, 0.985, foam.b));
+	float drained = smoothstep(0.1, 0.4, film) * (1.0 - smoothstep(0.85, 0.98, film));
 	features.values[FEATURE_FIZZ] = nearlyDry * drained;
 	if (depth < WET_DEPTH) {
 		return features;
 	}
 
-	vec2 velocity = water.gb;
+	vec2 velocity = water.yz;
 	float speed = length(velocity);
 	vec2 flowDirection = speed > 1.0e-4 ? velocity / speed : vec2(0.0);
 	float surface = bed + depth;
 
-	vec4 outflow = imageLoad(iFlux, cell);
-	float rate = depthRate(cell, outflow);
+	float rate = water.w;
 	Neighbourhood around = loadNeighbourhood(cell);
 
 	vec2 depthGradient = faceGradient(around.depth[0], around.depth[1], around.depth[2], around.depth[3]);
@@ -147,14 +145,14 @@ AcousticFeatures evaluateAcousticFeatures(ivec2 cell, vec4 rock) {
 	float thin = 1.0 - smoothstep(0.03, 0.12, depth);
 	float draining = smoothstep(0.0, 0.02, -rate);
 	features.values[FEATURE_WET_AREA] = 1.0;
-	features.values[FEATURE_FIZZ] += thin * draining * smoothstep(0.35, 0.95, foam.b) * nearlyDry;
+	features.values[FEATURE_FIZZ] += thin * draining * smoothstep(0.1, 0.6, film) * nearlyDry;
 
-	// Breaking: the solver's breaker activity marks compressive fronts that entrain air.
-	features.values[FEATURE_BREAKING] = foam.a * min(depth, 1.5) * (0.5 + speed);
-	features.values[FEATURE_ENTRAINED_AIR] = foam.g * min(depth, 1.0);
+	// Breaking: the bores of the solver and the rollers of the surf entrain air.
+	features.values[FEATURE_BREAKING] = breaker * min(depth, 1.5) * (0.5 + speed);
+	features.values[FEATURE_ENTRAINED_AIR] = foam.y * min(depth, 1.0);
 	// Foam bubbles burst audibly where the foam is stranded in the swash; foam floating on deeper
 	// water (most of the sea surface) is drowned out and must not crackle all the time.
-	features.values[FEATURE_FOAM_POP] = foam.r * thin;
+	features.values[FEATURE_FOAM_POP] = foam.x * thin;
 
 	// Bore: a fast front advancing into shallower water, or water rising quickly.
 	float advancing = smoothstep(0.02, 0.25, dot(velocity, -depthGradient));
@@ -196,8 +194,9 @@ AcousticFeatures evaluateAcousticFeatures(ivec2 cell, vec4 rock) {
 	// Pour: discharge over a step whose foot lies below this cell's bed (free fall).
 	for (int face = 0; face < 4; ++face) {
 		float drop = bed - (around.bed[face] + around.depth[face]);
-		if (drop > POUR_MIN_DROP && outflow[face] > 1.0e-5) {
-			float power = outflow[face] * GRAV * min(drop, 2.0) / cellSize();
+		float discharge = depth * max(dot(velocity, vec2(EDGE_OFFSETS[face])), 0.0);
+		if (drop > POUR_MIN_DROP && discharge > 1.0e-5) {
+			float power = discharge * GRAV * min(drop, 2.0) / cellSize();
 			features.values[FEATURE_POUR] += power;
 			features.values[FEATURE_POUR_DROP] += power * min(drop, 2.0);
 		}
@@ -211,7 +210,7 @@ AcousticFeatures evaluateAcousticFeatures(ivec2 cell, vec4 rock) {
 	ivec2 aheadOffset = abs(flowDirection.x) > abs(flowDirection.y)
 			? ivec2(sign(flowDirection.x), 0) : ivec2(0, sign(flowDirection.y));
 	if (speed > 0.2) {
-		float aheadBed = loadT(cell + aheadOffset).r;
+		float aheadBed = acousticBed(cell + aheadOffset);
 		float wall = smoothstep(0.0, 0.1, aheadBed - surface);
 		features.values[FEATURE_IMPACT] = wall * depth * speed * speed;
 	}

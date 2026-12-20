@@ -89,7 +89,7 @@ vec2 stampCenter() {
 
 // Sand available above bedrock at a texel.
 float erodibleDepth(ivec2 globalTexel, float height) {
-	float bedrock = imageLoad(iTsrc, detailTexelCell(globalTexel)).a;
+	float bedrock = loadT(detailTexelCell(globalTexel)).a;
 
 	return max(height - bedrock, 0.0);
 }
@@ -139,8 +139,8 @@ StampEffect footEffect(vec2 position, float height, ivec2 globalTexel, out float
 
 	// Damp sand holds a shallow crisp print, dry sand a deep soft one.
 	ivec2 centerCell = detailTexelCell(detailTexelAt(stampCenter()));
-	float moisture = imageLoad(iTsrc, centerCell).g;
-	float water = imageLoad(iW, centerCell).r;
+	float moisture = loadT(centerCell).g;
+	float water = loadW(centerCell).r;
 	float depth = mix(FOOT_DEPTH_DRY, FOOT_DEPTH_DAMP, smoothstep(0.08, 0.55, moisture));
 	depth = water > 0.01 ? FOOT_DEPTH_SUBMERGED : depth;
 	depth *= pc.p1.x;
@@ -281,7 +281,7 @@ void emitEjecta(uint particleIndex, ivec2 globalTexel) {
 	float speed = pc.p3.z * (0.6 + 0.8 * ejectaHash(seed + 3u));
 	vec3 velocity = speed * normalize(vec3(outward.x * 0.75, 1.0, outward.y * 0.75) + random * EJECTA_RANDOM_SPEED);
 	vec3 position = vec3(source.x, top + 0.015, source.y) + vec3(random.x, 0.0, random.z) * 0.02;
-	float moisture = imageLoad(iTsrc, detailTexelCell(globalTexel)).g;
+	float moisture = loadT(detailTexelCell(globalTexel)).g;
 
 	uint slot = sandParticleAllocate(1u);
 	sandParticleEmit(slot, position, volume, velocity, moisture);

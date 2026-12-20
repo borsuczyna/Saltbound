@@ -1,0 +1,40 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/sand/grid.wgsl (list)
+//
+// A tile is awake when it or a neighbour has a reason to be: sand that crosses the border of a tile
+// is therefore always booked on both sides. Awake tiles are appended to the list that the indirect
+// dispatch of sand_evolve walks (uSandTiles.args, reset to (0, 1, 1) before the scan).
+//
+// Push constants: p3.w = parity mask. Dispatch: ceil(T / 8) squared, T = tiles per side.
+
+#include "sand_grid_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main() {
+	int count = sandSize() / SAND_TILE;
+	ivec2 id = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(id, ivec2(count)))) {
+		return;
+	}
+	uint f = 0u;
+	for (int k = 0; k < 25; k++) {
+		ivec2 o = ivec2(k % 5, k / 5) - 2;
+		ivec2 t = id + o;
+		if (any(lessThan(t, ivec2(0))) || any(greaterThanEqual(t, ivec2(count)))) {
+			continue;
+		}
+		uint their = uSandTiles.needs[t.y * count + t.x];
+		// The wake of a stone reaches further than its neighbours.
+		f |= all(lessThanEqual(abs(o), ivec2(1))) ? their : (their & SAND_SOLID);
+	}
+	if (pWakeAll()) {
+		f |= SAND_CHANGED;
+	}
+	if ((f & (SAND_CHANGED | SAND_TOUCHED | SAND_WATER)) == 0u) {
+		return;
+	}
+	uint slot = atomicAdd(uSandTiles.args[0], 1u);
+	uSandTiles.list[slot] = uint(id.x) | (uint(id.y) << 10u) | (f << 20u);
+}
