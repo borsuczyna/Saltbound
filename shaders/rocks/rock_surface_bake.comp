@@ -1,0 +1,43 @@
+#version 450
+// Bakes the surface of every rock archetype seen from its centre (rock_surface.glsl): for each
+// octahedral texel of a wetness tile, the rock-local point where a march inward along the texel's
+// direction meets the distance field, and the outward normal there. The wetness pass reads them
+// instead of marching every rock every frame.
+//
+// Push constants: p0.x = archetype count.
+// Dispatch: (64 / 8, 64 / 8, archetype count), run once right after rock_bake.comp.
+
+#define ROCK_SURFACE_WRITER
+#include "rock_surface.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const int SURFACE_STEPS = 40;
+
+// Rock-local surface point seen from outside along `direction` (towards the centre).
+vec3 surfacePointAlong(int archetype, vec3 direction) {
+	vec3 point = direction * 1.75;
+	for (int stepIndex = 0; stepIndex < SURFACE_STEPS; stepIndex++) {
+		float distanceToSurface = rockLocalDistance(archetype, point);
+		if (distanceToSurface < 0.002 || dot(point, direction) < 0.0) {
+			break;
+		}
+
+		point -= direction * distanceToSurface * ROCK_MARCH_STEP_FACTOR;
+	}
+
+	return point;
+}
+
+void main() {
+	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+	int archetype = int(gl_GlobalInvocationID.z);
+	if (archetype >= int(pc.p0.x + 0.5) || archetype >= ROCK_MAX_ARCHETYPES
+			|| any(greaterThanEqual(texel, ivec2(ROCK_WETNESS_TILE)))) {
+		return;
+	}
+
+	vec3 direction = rockOctahedralDecode((vec2(texel) + 0.5) / float(ROCK_WETNESS_TILE));
+	vec3 local = surfacePointAlong(archetype, direction);
+	rockStoreSurface(archetype, texel, local, rockLocalNormal(archetype, local));
+}

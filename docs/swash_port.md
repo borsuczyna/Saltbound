@@ -320,6 +320,14 @@ Grass and litter come from the island (flora placement, `uLitterMap`) and never 
 litter under a heap is buried (`floorLitterLeft`). Laid soil is bare and shades as the forest floor
 (`applySoil`: humus and sandy soil scans, triplanar on the terrain).
 
+### Baked rock surface (215)
+
+| Binding | Name | Kind | Written by | Read by |
+|---|---|---|---|---|
+| 215 | `RockSurfaceBuffer` | storage buffer, 8 archetypes x 64^2 wetness texels x 2 vec4 (local surface point seen from the centre, local normal), `shaders/common/rock_surface.glsl` | `rock_surface_bake.comp` (once, after `rock_bake.comp`) | `rock_wetness.comp` |
+
+216-219 are reserved for the rocks.
+
 ### Flora port: what came from swash
 
 The vegetation is described in `docs/flora.md`. Ported (adapted, with the MIT header): the

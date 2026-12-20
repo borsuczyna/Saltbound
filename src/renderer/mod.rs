@@ -337,10 +337,15 @@ impl Renderer {
 		self.simulation.observe_rocks(instances);
 	}
 
-	/// New poses of moved rocks (held, thrown, settled), uploaded with the next frame.
+	/// New poses of moved rocks (held, thrown, settled), uploaded with the next frame. The rock
+	/// layer of the sun shadow map is redrawn only where a rock moved.
 	pub fn update_rocks(&mut self, upload: &crate::world::rocks::interaction::RockUpload) {
-		self.rocks.update_poses(&upload.instances, upload.refresh_static);
-		self.flora.invalidate_rocks();
+		let changes = self.rocks.update_poses(&upload.instances, upload.refresh_static);
+		if changes.replaced {
+			self.flora.invalidate_rocks();
+		} else {
+			self.flora.rocks_moved(&changes.moved);
+		}
 		self.simulation.observe_rocks(&upload.instances);
 	}
 

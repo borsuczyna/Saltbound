@@ -1,7 +1,8 @@
 #version 450
 // Surface wetness of every rock, stored per instance as an octahedral map of rock-local
-// directions (rock_field.glsl, rockSurfaceWetness). Each texel finds its surface point by marching
-// inward from outside the rock, then compares it with the simulated water next to it:
+// directions (rock_field.glsl, rockSurfaceWetness). Each texel's surface point and normal were
+// baked once per archetype (rock_surface_bake.comp, rock_surface.glsl); here they are moved into
+// the world and compared with the simulated water next to them:
 //   submerged or reached by run-up (v^2 / 2g of the flow against the face) or spray -> wetness 1,
 //   otherwise the film of water evaporates: wetness decays with the time constant p0.z.
 // The time a texel stays dark therefore follows the recent water line, like in the reference.
@@ -9,7 +10,7 @@
 // Push constants: p0 = (dt, reset (1 = initialise from sea level), drying time constant (s), 0).
 // Dispatch: (64 / 8, 64 / 8, instance count). Run every frame after the water simulation.
 
-#include "rock_field.glsl"
+#include "rock_surface.glsl"
 #include "sim_state.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -17,22 +18,6 @@ layout(local_size_x = 8, local_size_y = 8) in;
 const float GRAVITY = 9.81;
 const float WET_DEPTH = 0.004;
 const float PROBE_OUTSET = 0.12;
-const int SURFACE_STEPS = 40;
-
-// Rock-local surface point seen from outside along `direction` (towards the centre).
-vec3 surfacePointAlong(int archetype, vec3 direction) {
-	vec3 point = direction * 1.75;
-	for (int stepIndex = 0; stepIndex < SURFACE_STEPS; stepIndex++) {
-		float distanceToSurface = rockLocalDistance(archetype, point);
-		if (distanceToSurface < 0.002 || dot(point, direction) < 0.0) {
-			break;
-		}
-
-		point -= direction * distanceToSurface * ROCK_MARCH_STEP_FACTOR;
-	}
-
-	return point;
-}
 
 void main() {
 	int index = int(gl_GlobalInvocationID.z);
@@ -43,10 +28,8 @@ void main() {
 
 	ivec2 atlasTexel = rockWetnessTileOrigin(index) + texel;
 	int archetype = rockArchetypeIndex(index);
-	vec3 direction = rockOctahedralDecode((vec2(texel) + 0.5) / float(ROCK_WETNESS_TILE));
-	vec3 local = surfacePointAlong(archetype, direction);
-	vec3 worldPos = rockToWorld(index, local);
-	vec3 worldNormal = rockDirectionToWorld(index, rockLocalNormal(archetype, local));
+	vec3 worldPos = rockToWorld(index, rockSurfacePoint(archetype, texel));
+	vec3 worldNormal = rockDirectionToWorld(index, rockSurfaceNormal(archetype, texel));
 
 	float dt = pc.p0.x;
 	if (pc.p0.y > 0.5) {

@@ -84,6 +84,8 @@ pub mod binding {
 	pub const ROCK_SDF_STORE: u32 = 123;
 	pub const ROCK_WETNESS: u32 = 126;
 	pub const ROCK_WETNESS_STORE: u32 = 127;
+	/// Baked surface point and normal per archetype and wetness texel (rock_surface.glsl).
+	pub const ROCK_SURFACE: u32 = 215;
 	// ---- Simulation core (150-169), see shaders/common/sim_images.glsl ----
 	pub const SIM_PARAMS: u32 = 150;
 	pub const SIM_RGBA32: u32 = 151;
@@ -304,7 +306,7 @@ impl GlobalDescriptors {
 		// ---- Audio ----
 		add(ACOUSTIC_BINS, Kind::STORAGE_BUFFER);
 		// ---- Rocks ----
-		for index in [ROCK_FIELD, ROCK_GRIDS] {
+		for index in [ROCK_FIELD, ROCK_GRIDS, ROCK_SURFACE] {
 			add(index, Kind::STORAGE_BUFFER);
 		}
 		for index in [ROCK_SDF, ROCK_WETNESS] {
@@ -570,6 +572,7 @@ impl GlobalDescriptors {
 		let rocks = sources.rocks;
 		list.push(buffer(ROCK_FIELD, Kind::STORAGE_BUFFER, &rocks.field, vk::WHOLE_SIZE));
 		list.push(buffer(ROCK_GRIDS, Kind::STORAGE_BUFFER, &rocks.grids, vk::WHOLE_SIZE));
+		list.push(buffer(ROCK_SURFACE, Kind::STORAGE_BUFFER, &rocks.surface, vk::WHOLE_SIZE));
 		list.push(sampled(ROCK_SDF, &rocks.sdf_atlas, samplers.linear_clamp));
 		list.push(storage(ROCK_SDF_STORE, &rocks.sdf_atlas));
 		list.push(sampled(ROCK_WETNESS, &rocks.wetness, samplers.linear_clamp));
