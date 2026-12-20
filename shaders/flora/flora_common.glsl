@@ -19,6 +19,8 @@ const uint FLORA_SHRUB_LEAF = 4u;
 const uint FLORA_STEM = 5u;
 const uint FLORA_FIBRE = 6u;
 const uint FLORA_GRASS = 7u;
+const uint FLORA_ROOT = 8u;
+const uint FLORA_RACHIS = 9u;
 
 const float FLORA_PI = 3.14159265;
 
@@ -29,7 +31,7 @@ struct FloraVertex {
 	float param;           // along the part (rings of a trunk, share of a frond or leaf)
 	uint acrossOcclusion;  // unorm16 across the part, unorm8 baked occlusion
 	uint wind;             // unorm8: sway (height share), branch (along the frond), flutter (along the leaflet), phase
-	uint tint;             // unorm8 rgb of half the tint
+	uint tint;             // unorm8 rgb of half the tint, unorm8 extra (height share of a trunk, share along a leaflet)
 };
 
 struct FloraInstance {
@@ -42,7 +44,7 @@ struct FloraModel {
 	vec4 bounds;           // bounding sphere centre (model space), radius
 	vec4 crown;            // crown centre (model space), radius
 	vec4 shape;            // x = height, y = crown swing, z = trunk length, w = stiffness
-	uvec4 info;            // x = kind, y = first view draw slot, z = first shadow draw slot
+	uvec4 info;            // x = kind, y = first view draw slot, z = first shadow draw slot, w = level height (float bits)
 };
 
 layout(std430, set=0, binding=180) readonly buffer FloraVertexBuffer {

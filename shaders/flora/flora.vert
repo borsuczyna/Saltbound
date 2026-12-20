@@ -22,5 +22,7 @@ void main() {
 	vInfo = uvec2(placed.material, visible.y);
 	vCrown = model.info.x == FLORA_KIND_SHRUB ? vec4(0.0) : placed.crown;
 	vSeed = placed.seed;
+	vExtra = placed.extra;
+	vTrunkLength = model.shape.z * instance.positionScale.w;
 	gl_Position = G.viewProj * vec4(placed.position, 1.0);
 }

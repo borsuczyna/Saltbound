@@ -177,6 +177,7 @@ fn build_stem(mesh: &mut MeshBuilder, stem: &Stem, detail: &ShrubDetail, height:
 				occlusion: 0.5 + 0.5 * share,
 				wind: Wind { sway: (point.y / height.max(0.1)).clamp(0.0, 1.0), branch: share, flutter: 0.0, phase: 0.0 },
 				tint: Vec3::ONE,
+				extra: share,
 			});
 		}
 		rows += 1;
@@ -239,6 +240,7 @@ fn build_leaf(
 				occlusion: 0.65 + 0.35 * sway,
 				wind: Wind { sway, branch: 1.0, flutter: q, phase },
 				tint,
+				extra: q,
 			});
 		}
 	}

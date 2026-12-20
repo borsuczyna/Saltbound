@@ -1,15 +1,19 @@
 //! A whole coconut palm: the trunk (`trunk.rs`), a crown of pinnate fronds (`frond.rs`) set in a
 //! spiral by the golden angle, the youngest standing up as a closed spear, the oldest bending
 //! down, dead brown fronds hanging along the trunk below them, and bunches of coconuts at the
-//! frond bases. A young palm is a short bole with up-swept fronds and a skirt of dry ones that
-//! reach the ground. Local frame: foot at the origin, the trunk leaning towards +X.
+//! frond bases; under the crown the fibrous leaf sheaths and old frond stubs (`crown_base.rs`),
+//! at the foot the root plate (`roots.rs`). A young palm is a short bole with up-swept fronds and
+//! a skirt of dry ones that reach the ground. Local frame: foot at the origin, the trunk leaning
+//! towards +X.
 
 use glam::{Quat, Vec3};
 
+use super::crown_base::{build_boots, build_sheath, CrownFrame, FrondBase, SheathDetail};
 use super::frond::{build_frond, FrondDetail, FrondParams};
 use super::mesh::{Material, MeshBuilder, VertexInput, Wind};
 use super::random::FloraRng;
-use super::trunk::{build_trunk, TrunkAxis, TrunkDetail, TrunkParams};
+use super::roots::{build_roots, RootDetail};
+use super::trunk::{build_trunk, TrunkAxis, TrunkDetail, TrunkParams, TrunkSurface};
 
 const GOLDEN_ANGLE: f32 = 2.399_963;
 
@@ -22,6 +26,7 @@ pub struct PalmParams {
 	pub dry_fronds: u32,
 	pub frond_length: f32,
 	pub leaflet_length: f32,
+	pub leaflet_width: f32,
 	/// Upward sweep of the whole crown: young palms hold their fronds up.
 	pub sweep: f32,
 	pub coconuts: u32,
@@ -36,6 +41,8 @@ pub struct PalmDetail {
 	pub frond: FrondDetail,
 	/// Sides of a coconut (0: no coconuts).
 	pub coconut_sides: u32,
+	pub roots: RootDetail,
+	pub sheath: SheathDetail,
 }
 
 /// Crown of a built palm, local metres: centre and radius, for lighting and culling.
@@ -49,13 +56,19 @@ pub fn build_palm(mesh: &mut MeshBuilder, params: &PalmParams, detail: &PalmDeta
 	let mut rng = FloraRng::new(params.seed);
 	let mut axis_rng = rng.fork(1);
 	let axis = params.trunk.axis(&mut axis_rng);
+	let surface = TrunkSurface::new(&mut rng.fork(4));
 	let bark_tint = Vec3::new(1.0, 1.0, 1.0) * rng.range(0.9, 1.1);
-	build_trunk(mesh, &params.trunk, &axis, detail.trunk, bark_tint);
+	build_trunk(mesh, &params.trunk, &axis, &surface, detail.trunk, bark_tint);
+	if detail.roots.thick + detail.roots.thin > 0 {
+		build_roots(mesh, &params.trunk, &axis, &surface, detail.roots, &mut rng.fork(5));
+	}
 
 	let top = axis.top();
 	// The crown stands nearly upright whatever the trunk does.
 	let crown_up = (axis.top_tangent() + Vec3::Y * 2.0).normalize();
 	let crown_turn = Quat::from_rotation_arc(Vec3::Y, crown_up);
+	let frame = CrownFrame { top, turn: crown_turn, radius: params.trunk.radius_at(axis.length() - 0.05) };
+	let mut sheath_rng = rng.fork(6);
 	let mut reach: f32 = 0.0;
 	let crown_rng = rng.fork(2);
 	let total = params.green_fronds.max(1);
@@ -63,10 +76,15 @@ pub fn build_palm(mesh: &mut MeshBuilder, params: &PalmParams, detail: &PalmDeta
 		let mut frond_rng = crown_rng.fork(10 + index);
 		let age = (index as f32 + 0.5) / total as f32;
 		let frond = green_frond(params, index, age, &mut frond_rng);
-		let base = top + crown_turn * frond_base(index, age, params.trunk.top_radius);
-		build_frond(mesh, base, &turned(&frond, crown_turn), &detail.frond, &mut frond_rng);
+		let local_base = frond_base(index, age, params.trunk.top_radius);
+		build_frond(mesh, top + crown_turn * local_base, &turned(&frond, crown_turn), &detail.frond, &mut frond_rng);
+		if detail.sheath.rows > 0 && index > 0 {
+			let base = FrondBase { position: local_base, azimuth: index as f32 * GOLDEN_ANGLE, age };
+			build_sheath(mesh, &frame, &base, detail.sheath, &mut sheath_rng);
+		}
 		reach = reach.max(frond.length * 0.85);
 	}
+	build_boots(mesh, &frame, params.trunk.collar, detail.sheath, &mut rng.fork(7));
 	for index in 0..params.dry_fronds {
 		let mut frond_rng = crown_rng.fork(100 + index);
 		let frond = dry_frond(params, index, &mut frond_rng);
@@ -105,15 +123,18 @@ fn green_frond(params: &PalmParams, index: u32, age: f32, rng: &mut FloraRng) ->
 		curl: rng.range(-0.25, 0.25),
 		heading: index as f32 * GOLDEN_ANGLE,
 		leaflet_length: params.leaflet_length * if spear { 0.55 } else { 0.85 + 0.15 * young_growth },
-		leaflet_width: if spear { 0.025 } else { 0.042 },
-		leaflet_angle: if spear { 0.18 } else { rng.range(1.0, 1.2) },
-		fold: if spear { 0.05 } else { rng.range(0.32, 0.55) },
-		hang: if spear { 0.05 } else { 0.22 + 0.25 * age },
+		leaflet_width: if spear { 0.03 } else { params.leaflet_width },
+		leaflet_angle: if spear { 0.18 } else { rng.range(0.95, 1.15) },
+		// Young fronds hold their leaflets up in a V, old ones let them fall.
+		fold: if spear { 0.05 } else { -0.3 + 0.8 * age + rng.range(-0.08, 0.08) },
+		crease: if spear { 0.6 } else { 0.42 },
+		hang: if spear { 0.05 } else { 0.24 + 0.36 * age },
 		ragged: if age > 0.75 { 0.06 } else { 0.015 },
 		dry: false,
 		tint,
 		sway: 1.0,
-		inner_shade: 0.45,
+		// Low, old fronds lie in the shade of the young ones above them.
+		inner_shade: 0.62 - 0.3 * age,
 	}
 }
 
@@ -130,9 +151,10 @@ fn dry_frond(params: &PalmParams, index: u32, rng: &mut FloraRng) -> FrondParams
 		curl: rng.range(-0.5, 0.5),
 		heading: (params.green_fronds + index) as f32 * GOLDEN_ANGLE + rng.range(-0.3, 0.3),
 		leaflet_length: params.leaflet_length * rng.range(0.7, 0.95),
-		leaflet_width: 0.032,
+		leaflet_width: params.leaflet_width * 0.7,
 		leaflet_angle: rng.range(0.5, 0.9),
 		fold: rng.range(0.8, 1.2),
+		crease: 0.75,
 		hang: rng.range(0.5, 0.9),
 		ragged: rng.range(0.15, 0.35),
 		dry: true,
@@ -187,6 +209,7 @@ fn build_nut(mesh: &mut MeshBuilder, centre: Vec3, radii: Vec3, sides: u32, tint
 				occlusion: 0.55 + 0.35 * (1.0 - row as f32 / rows as f32),
 				wind: Wind { sway: 1.0, branch: 0.05, flutter: 0.0, phase },
 				tint,
+				extra: 0.0,
 			});
 		}
 	}

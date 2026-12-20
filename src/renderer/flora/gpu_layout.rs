@@ -29,7 +29,7 @@ pub struct GpuInstance {
 	pub info: [u32; 4],
 }
 
-/// `FloraModel`: bounds, crown, shape and the first draw slots.
+/// `FloraModel`: bounds, crown, shape, the first draw slots and the height levels switch by.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct GpuModel {
@@ -95,18 +95,21 @@ pub fn gpu_instance(plant: &PlantInstance) -> GpuInstance {
 pub fn gpu_model(index: usize, model: &FloraModel, models: usize) -> GpuModel {
 	let kind = model.spec.kind;
 	let trunk = model.trunk.as_ref().map_or(0.0, |axis| axis.length());
-	// Fronds swing by about half their length; shrubs and grass by little.
+	// Fronds swing by about half their length; small plants are stiff (swash plant.wgsl scales the
+	// sway by size): a young palm or a shrub barely sways, its leaves still flutter.
 	let (swing, stiffness) = match kind {
-		PlantKind::Palm => (2.6, 1.0),
-		PlantKind::YoungPalm => (1.4, 1.0),
-		PlantKind::Shrub => (0.5, 1.6),
+		PlantKind::Palm => (2.4, 1.0),
+		PlantKind::YoungPalm => (0.45, 3.5),
+		PlantKind::Shrub => (0.25, 3.0),
 		PlantKind::Grass => (0.0, 1.0),
 	};
+	// Palms switch levels as if they were half as tall: their leaflets need the full mesh nearer.
+	let level_height = if kind == PlantKind::Palm { model.height * 0.5 } else { model.height };
 	let point = |value: Vec3, w: f32| [value.x, value.y, value.z, w];
 	GpuModel {
 		bounds: point(model.centre, model.radius),
 		crown: point(model.crown_centre, model.crown_radius),
 		shape: [model.height, swing, trunk, stiffness],
-		info: [kind_code(kind), (index * LEVELS) as u32, (models * LEVELS + index * LEVELS) as u32, 0],
+		info: [kind_code(kind), (index * LEVELS) as u32, (models * LEVELS + index * LEVELS) as u32, level_height.to_bits()],
 	}
 }

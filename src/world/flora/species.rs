@@ -5,8 +5,10 @@
 
 use glam::Vec3;
 
+use super::crown_base::SheathDetail;
 use super::frond::FrondDetail;
 use super::palm::{PalmDetail, PalmParams};
+use super::roots::RootDetail;
 use super::shrub::{ShrubDetail, ShrubForm, ShrubParams};
 use super::trunk::{TrunkDetail, TrunkParams};
 
@@ -46,30 +48,34 @@ impl ModelSpec {
 	}
 }
 
-fn trunk(height: f32, lean: f32, recovery: f32, base_radius: f32) -> TrunkParams {
+fn trunk(height: f32, lean: f32, recovery: f32, bend: f32, base_radius: f32) -> TrunkParams {
 	TrunkParams {
 		height,
 		base_radius,
-		top_radius: base_radius * 0.78,
-		flare: base_radius * 0.75,
-		flare_height: 0.45,
+		top_radius: base_radius * 0.76,
+		flare: base_radius * 0.8,
+		flare_height: 0.5,
 		lean,
 		recovery,
-		wobble: 0.35,
-		ring_spacing: [0.3, 0.12],
-		collar: 0.55,
+		bend,
+		wobble: 0.5,
+		ring_spacing: [0.27, 0.1],
+		collar: 0.7,
+		scar_depth: 0.011,
+		crown_swell: 0.3,
 	}
 }
 
-#[allow(clippy::too_many_arguments)]
-fn mature(seed: u64, height: f32, lean: f32, recovery: f32, green: u32, dry: u32, coconuts: u32, hue: f32) -> PalmParams {
+/// A mature palm; `shape` = (lean, recovery, S bend) of the trunk, radians and share.
+fn mature(seed: u64, height: f32, shape: [f32; 3], green: u32, dry: u32, coconuts: u32, hue: f32) -> PalmParams {
 	PalmParams {
 		seed,
-		trunk: trunk(height, lean, recovery, 0.17),
+		trunk: trunk(height, shape[0], shape[1], shape[2], 0.18),
 		green_fronds: green,
 		dry_fronds: dry,
-		frond_length: 5.0,
-		leaflet_length: 0.92,
+		frond_length: 5.3,
+		leaflet_length: 1.05,
+		leaflet_width: 0.052,
 		sweep: 0.0,
 		coconuts,
 		tint: Vec3::new(1.0 + hue, 1.0, 1.0 - hue),
@@ -77,17 +83,21 @@ fn mature(seed: u64, height: f32, lean: f32, recovery: f32, green: u32, dry: u32
 }
 
 fn young(seed: u64, height: f32, green: u32, dry: u32, frond_length: f32) -> PalmParams {
-	let mut trunk = trunk(height, 0.05, 0.3, 0.2);
-	trunk.flare = 0.12;
+	let mut trunk = trunk(height, 0.05, 0.3, 0.0, 0.16);
+	trunk.flare = 0.08;
 	trunk.collar = height * 0.6;
 	trunk.ring_spacing = [0.08, 0.06];
+	trunk.scar_depth = 0.004;
+	trunk.crown_swell = 0.1;
+	trunk.wobble = 0.1;
 	PalmParams {
 		seed,
 		trunk,
 		green_fronds: green,
 		dry_fronds: dry,
 		frond_length,
-		leaflet_length: 0.7,
+		leaflet_length: 0.55,
+		leaflet_width: 0.045,
 		sweep: 1.0,
 		coconuts: 0,
 		tint: Vec3::new(0.95, 1.05, 0.95),
@@ -100,9 +110,9 @@ fn naupaka(seed: u64, stems: u32, length: [f32; 2]) -> ShrubParams {
 		form: ShrubForm::Naupaka,
 		stems,
 		stem_length: length,
-		leaf_length: 0.13,
-		leaf_width: 0.058,
-		rosette: 11,
+		leaf_length: 0.16,
+		leaf_width: 0.075,
+		rosette: 12,
 		along: 4,
 		tint: Vec3::ONE,
 	}
@@ -114,8 +124,8 @@ fn hibiscus(seed: u64, stems: u32, length: [f32; 2]) -> ShrubParams {
 		form: ShrubForm::Hibiscus,
 		stems,
 		stem_length: length,
-		leaf_length: 0.16,
-		leaf_width: 0.14,
+		leaf_length: 0.18,
+		leaf_width: 0.16,
 		rosette: 4,
 		along: 9,
 		tint: Vec3::new(0.95, 0.97, 1.0),
@@ -125,12 +135,12 @@ fn hibiscus(seed: u64, stems: u32, length: [f32; 2]) -> ShrubParams {
 /// Every model, in model index order. Deterministic: the seeds are part of the catalogue.
 pub fn catalogue() -> Vec<ModelSpec> {
 	vec![
-		ModelSpec { name: "palm_upright", kind: PlantKind::Palm, build: ModelBuild::Palm(mature(11, 11.5, 0.06, 0.5, 24, 4, 12, 0.0)) },
-		ModelSpec { name: "palm_lean", kind: PlantKind::Palm, build: ModelBuild::Palm(mature(23, 12.5, 0.24, 0.6, 22, 3, 10, 0.04)) },
-		ModelSpec { name: "palm_bent", kind: PlantKind::Palm, build: ModelBuild::Palm(mature(37, 10.5, 0.42, 0.65, 23, 5, 8, -0.03)) },
-		ModelSpec { name: "palm_beach", kind: PlantKind::Palm, build: ModelBuild::Palm(mature(41, 12.0, 0.62, 0.72, 21, 3, 6, 0.02)) },
-		ModelSpec { name: "palm_young_low", kind: PlantKind::YoungPalm, build: ModelBuild::Palm(young(53, 0.6, 12, 9, 2.6)) },
-		ModelSpec { name: "palm_young_tall", kind: PlantKind::YoungPalm, build: ModelBuild::Palm(young(67, 1.5, 14, 8, 3.2)) },
+		ModelSpec { name: "palm_upright", kind: PlantKind::Palm, build: ModelBuild::Palm(mature(11, 11.5, [0.06, 0.5, 0.05], 27, 5, 12, 0.0)) },
+		ModelSpec { name: "palm_lean", kind: PlantKind::Palm, build: ModelBuild::Palm(mature(23, 12.5, [0.24, 0.6, 0.08], 26, 4, 10, 0.04)) },
+		ModelSpec { name: "palm_bent", kind: PlantKind::Palm, build: ModelBuild::Palm(mature(37, 10.5, [0.42, 0.7, -0.06], 26, 6, 8, -0.03)) },
+		ModelSpec { name: "palm_beach", kind: PlantKind::Palm, build: ModelBuild::Palm(mature(41, 12.0, [0.62, 0.78, 0.04], 25, 4, 6, 0.02)) },
+		ModelSpec { name: "palm_young_low", kind: PlantKind::YoungPalm, build: ModelBuild::Palm(young(53, 0.35, 7, 5, 1.6)) },
+		ModelSpec { name: "palm_young_tall", kind: PlantKind::YoungPalm, build: ModelBuild::Palm(young(67, 0.9, 9, 5, 2.2)) },
 		ModelSpec { name: "naupaka_small", kind: PlantKind::Shrub, build: ModelBuild::Shrub(naupaka(71, 7, [0.3, 0.6])) },
 		ModelSpec { name: "naupaka_mound", kind: PlantKind::Shrub, build: ModelBuild::Shrub(naupaka(83, 11, [0.45, 0.9])) },
 		ModelSpec { name: "naupaka_wide", kind: PlantKind::Shrub, build: ModelBuild::Shrub(naupaka(97, 14, [0.55, 1.1])) },
@@ -148,26 +158,32 @@ pub fn models_of(catalogue: &[ModelSpec], kind: PlantKind) -> Vec<usize> {
 pub fn palm_detail(lod: usize) -> PalmDetail {
 	match lod {
 		0 => PalmDetail {
-			trunk: TrunkDetail { sides: 14, rings_per_metre: 3.0 },
-			frond: FrondDetail { leaflets: 44, leaflet_segments: 3, rachis_segments: 10, widen: 1.0, solid_rachis: true },
+			trunk: TrunkDetail { sides: 22, rings_per_metre: 4.0, relief_rings: 8.0, relief_height: 3.5 },
+			frond: FrondDetail { leaflets: 50, leaflet_segments: 4, rachis_segments: 12, widen: 1.0, solid_rachis: true, folded: true },
 			coconut_sides: 10,
+			roots: RootDetail { thick: 9, thin: 30, sides: 5, segments: 4 },
+			sheath: SheathDetail { rows: 3, columns: 4, boots: 5 },
 		},
 		1 => PalmDetail {
-			trunk: TrunkDetail { sides: 8, rings_per_metre: 1.5 },
-			frond: FrondDetail { leaflets: 24, leaflet_segments: 2, rachis_segments: 6, widen: 1.55, solid_rachis: false },
+			trunk: TrunkDetail { sides: 10, rings_per_metre: 2.5, relief_rings: 0.0, relief_height: 0.0 },
+			frond: FrondDetail { leaflets: 26, leaflet_segments: 2, rachis_segments: 6, widen: 1.75, solid_rachis: false, folded: false },
 			coconut_sides: 6,
+			roots: RootDetail { thick: 7, thin: 0, sides: 3, segments: 2 },
+			sheath: SheathDetail { rows: 2, columns: 2, boots: 3 },
 		},
 		_ => PalmDetail {
-			trunk: TrunkDetail { sides: 6, rings_per_metre: 0.6 },
-			frond: FrondDetail { leaflets: 11, leaflet_segments: 1, rachis_segments: 4, widen: 2.6, solid_rachis: false },
+			trunk: TrunkDetail { sides: 6, rings_per_metre: 0.7, relief_rings: 0.0, relief_height: 0.0 },
+			frond: FrondDetail { leaflets: 11, leaflet_segments: 1, rachis_segments: 4, widen: 3.4, solid_rachis: false, folded: false },
 			coconut_sides: 0,
+			roots: RootDetail { thick: 0, thin: 0, sides: 3, segments: 2 },
+			sheath: SheathDetail { rows: 0, columns: 0, boots: 0 },
 		},
 	}
 }
 
 pub fn shrub_detail(lod: usize) -> ShrubDetail {
 	match lod {
-		0 => ShrubDetail { stem_sides: 5, stem_segments: 8, leaf_rows: 3, leaf_stride: 1 },
+		0 => ShrubDetail { stem_sides: 5, stem_segments: 8, leaf_rows: 4, leaf_stride: 1 },
 		1 => ShrubDetail { stem_sides: 3, stem_segments: 4, leaf_rows: 1, leaf_stride: 1 },
 		_ => ShrubDetail { stem_sides: 2, stem_segments: 2, leaf_rows: 1, leaf_stride: 2 },
 	}

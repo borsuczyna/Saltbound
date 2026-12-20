@@ -40,7 +40,10 @@ fn mature_palms_are_tall_with_wide_crowns() {
 	for model in library.models.iter().filter(|model| model.spec.kind == PlantKind::Palm) {
 		assert!((8.0..16.0).contains(&model.height), "{} height {}", model.spec.name, model.height);
 		assert!((3.0..7.0).contains(&model.crown_radius), "{} crown {}", model.spec.name, model.crown_radius);
-		assert!(model.lods[0].count / 3 < 40_000, "{} has {} triangles", model.spec.name, model.lods[0].count / 3);
+		let triangles = model.lods.map(|lod| lod.count / 3);
+		println!("{}: {:?} triangles", model.spec.name, triangles);
+		assert!(triangles[0] < 90_000, "{} has {} triangles", model.spec.name, triangles[0]);
+		assert!(triangles[1] < 12_000 && triangles[2] < 2_500, "{} far levels {:?}", model.spec.name, triangles);
 	}
 }
 
@@ -65,6 +68,9 @@ fn planting_is_deterministic_and_follows_the_grove() {
 	assert!(shrubs > 20, "{shrubs} shrubs");
 	assert!(grass > 300, "{grass} tussocks");
 	assert!(!first.trunks.is_empty());
+	let young = first.plants.iter().filter(|p| kind(p.model) == PlantKind::YoungPalm).count();
+	println!("{} palms, {young} young palms, {shrubs} shrubs, {grass} tussocks", palms.len());
+	assert!(young * 4 < shrubs, "{young} young palms against {shrubs} shrubs");
 
 	// Denser in the grove than on the open beach.
 	let point = |p: &&super::PlantInstance| glam::Vec2::new(p.position.x, p.position.z);
