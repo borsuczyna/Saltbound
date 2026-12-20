@@ -19,7 +19,8 @@ pub struct Args {
 	pub sun_elevation_deg: Option<f32>,
 	pub exposure: Option<f32>,
 	pub fly: bool,
-	pub path_trace: bool,
+	pub global_illumination: bool,
+	pub screen_ao: bool,
 	pub glossy_rays: bool,
 	pub rock: bool,
 	/// Scripted tool use for tests: "dig", "deposit" held from frame 5 on.
@@ -42,7 +43,8 @@ impl Args {
 			sun_elevation_deg: None,
 			exposure: None,
 			fly: false,
-			path_trace: false,
+			global_illumination: true,
+			screen_ao: true,
 			glossy_rays: false,
 			rock: false,
 			script_tool: None,
@@ -64,9 +66,11 @@ impl Args {
 				"--look" => args.camera_yaw_pitch = Some(parse_floats::<2>(&value())),
 				"--sun" => args.sun_elevation_deg = value().parse().ok(),
 				"--exposure" => args.exposure = value().parse().ok(),
-				"--rtgi" => args.path_trace = true,
+				"--rtgi" | "--gi" => args.global_illumination = true,
+				"--no-gi" => args.global_illumination = false,
+				"--no-ssao" => args.screen_ao = false,
 				"--path-trace" => {
-					args.path_trace = true;
+					args.global_illumination = true;
 					args.glossy_rays = true;
 				}
 				"--rock" => args.rock = true,

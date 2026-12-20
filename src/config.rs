@@ -20,6 +20,52 @@ impl Quality {
 		}
 	}
 
+	/// Heightfield global illumination and screen-space ambient occlusion budget.
+	pub fn global_illumination(self) -> GiSettings {
+		match self {
+			Quality::Low => GiSettings {
+				resolution: 128,
+				near_extent: 24.0,
+				slices: 3,
+				steps: 8,
+				history_frames: 8.0,
+				near_radius: 6.0,
+				far_radius: 30.0,
+				screen_ao: None,
+			},
+			Quality::Medium => GiSettings {
+				resolution: 160,
+				near_extent: 28.0,
+				slices: 4,
+				steps: 9,
+				history_frames: 7.0,
+				near_radius: 7.0,
+				far_radius: 35.0,
+				screen_ao: Some(ScreenAoSettings { slices: 1, steps: 4, radius: 0.3 }),
+			},
+			Quality::High => GiSettings {
+				resolution: 192,
+				near_extent: 32.0,
+				slices: 4,
+				steps: 10,
+				history_frames: 6.0,
+				near_radius: 8.0,
+				far_radius: 40.0,
+				screen_ao: Some(ScreenAoSettings { slices: 2, steps: 4, radius: 0.35 }),
+			},
+			Quality::Ultra => GiSettings {
+				resolution: 256,
+				near_extent: 32.0,
+				slices: 6,
+				steps: 12,
+				history_frames: 6.0,
+				near_radius: 9.0,
+				far_radius: 40.0,
+				screen_ao: Some(ScreenAoSettings { slices: 2, steps: 6, radius: 0.4 }),
+			},
+		}
+	}
+
 	pub fn from_name(name: &str) -> Option<Self> {
 		match name.to_lowercase().as_str() {
 			"low" => Some(Quality::Low),
@@ -29,6 +75,35 @@ impl Quality {
 			_ => None,
 		}
 	}
+}
+
+/// Heightfield global illumination: a two-level world-space clipmap of sky visibility, bent
+/// normal and terrain bounce (see shaders/lighting/gi_common.glsl).
+#[derive(Clone, Copy, Debug)]
+pub struct GiSettings {
+	/// Texels per side of both clipmap levels (multiple of 8).
+	pub resolution: u32,
+	/// Side length in metres of the camera-centred near level; the far level spans the domain.
+	pub near_extent: f32,
+	/// Vertical slices gathered per texel and frame (each slice marches both ways).
+	pub slices: u32,
+	/// Height samples per slice side, geometrically spaced out to the march radius.
+	pub steps: u32,
+	/// Effective number of frames blended by the exponential history (rotated slices).
+	pub history_frames: f32,
+	/// March radius in metres of near and far texels.
+	pub near_radius: f32,
+	pub far_radius: f32,
+	pub screen_ao: Option<ScreenAoSettings>,
+}
+
+/// Screen-space ambient occlusion for detail below the clipmap resolution.
+#[derive(Clone, Copy, Debug)]
+pub struct ScreenAoSettings {
+	pub slices: u32,
+	pub steps: u32,
+	/// World-space radius in metres.
+	pub radius: f32,
 }
 
 /// Physical parameters of the sand and water solvers.

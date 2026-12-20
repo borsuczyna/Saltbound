@@ -25,31 +25,33 @@ pub struct ScenePipelines {
 impl ScenePipelines {
 	pub fn new(context: &VulkanContext, descriptors: &GlobalDescriptors) -> Self {
 		let layout = descriptors.pipeline_layout;
-		let colors = [HDR_FORMAT];
+		// Opaque shaders also write their indirect light for screen-space ambient occlusion.
+		let opaque_colors = [HDR_FORMAT, HDR_FORMAT];
+		let water_colors = [HDR_FORMAT];
 		let sky = create_graphics_pipeline(
 			context,
 			layout,
-			&GraphicsDesc::new("sky.vert", "sky.frag", &colors).with_depth(DEPTH_FORMAT, false, false),
+			&GraphicsDesc::new("sky.vert", "sky.frag", &opaque_colors).with_depth(DEPTH_FORMAT, false, false),
 		);
 		let terrain = create_graphics_pipeline(
 			context,
 			layout,
-			&GraphicsDesc::new("terrain.vert", "terrain.frag", &colors).with_depth(DEPTH_FORMAT, true, true),
+			&GraphicsDesc::new("terrain.vert", "terrain.frag", &opaque_colors).with_depth(DEPTH_FORMAT, true, true),
 		);
 		let water = create_graphics_pipeline(
 			context,
 			layout,
-			&GraphicsDesc::new("water.vert", "water.frag", &colors).with_depth(DEPTH_FORMAT, true, true),
+			&GraphicsDesc::new("water.vert", "water.frag", &water_colors).with_depth(DEPTH_FORMAT, true, true),
 		);
 		let handful = create_graphics_pipeline(
 			context,
 			layout,
-			&GraphicsDesc::new("handful.vert", "handful.frag", &colors).with_depth(DEPTH_FORMAT, true, true),
+			&GraphicsDesc::new("handful.vert", "handful.frag", &opaque_colors).with_depth(DEPTH_FORMAT, true, true),
 		);
 		let rock = create_graphics_pipeline(
 			context,
 			layout,
-			&GraphicsDesc::new("rock.vert", "rock.frag", &colors).with_depth(DEPTH_FORMAT, true, true),
+			&GraphicsDesc::new("rock.vert", "rock.frag", &opaque_colors).with_depth(DEPTH_FORMAT, true, true),
 		);
 		Self { sky, terrain, handful, rock, water }
 	}
@@ -61,19 +63,27 @@ impl ScenePipelines {
 	}
 }
 
+/// The opaque pass clears and writes the HDR and ambient targets; the water pass loads HDR only.
 fn begin_rendering(
 	context: &VulkanContext,
 	command_buffer: vk::CommandBuffer,
 	targets: &RenderTargets,
-	clear: bool,
+	opaque: bool,
 ) {
-	let load_op = if clear { vk::AttachmentLoadOp::CLEAR } else { vk::AttachmentLoadOp::LOAD };
+	let load_op = if opaque { vk::AttachmentLoadOp::CLEAR } else { vk::AttachmentLoadOp::LOAD };
+	let clear_color = vk::ClearValue { color: vk::ClearColorValue { float32: [0.0; 4] } };
 	let color = vk::RenderingAttachmentInfo::default()
 		.image_view(targets.hdr.view)
 		.image_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
 		.load_op(load_op)
 		.store_op(vk::AttachmentStoreOp::STORE)
-		.clear_value(vk::ClearValue { color: vk::ClearColorValue { float32: [0.0; 4] } });
+		.clear_value(clear_color);
+	let ambient = vk::RenderingAttachmentInfo::default()
+		.image_view(targets.ambient.view)
+		.image_layout(vk::ImageLayout::GENERAL)
+		.load_op(vk::AttachmentLoadOp::CLEAR)
+		.store_op(vk::AttachmentStoreOp::STORE)
+		.clear_value(clear_color);
 	let depth = vk::RenderingAttachmentInfo::default()
 		.image_view(targets.depth.view)
 		.image_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
@@ -83,11 +93,13 @@ fn begin_rendering(
 			depth_stencil: vk::ClearDepthStencilValue { depth: 1.0, stencil: 0 },
 		});
 	let extent = vk::Extent2D { width: targets.width, height: targets.height };
-	let colors = [color];
+	let opaque_colors = [color, ambient];
+	let water_colors = [color];
+	let colors: &[vk::RenderingAttachmentInfo] = if opaque { &opaque_colors } else { &water_colors };
 	let info = vk::RenderingInfo::default()
 		.render_area(vk::Rect2D { offset: vk::Offset2D::default(), extent })
 		.layer_count(1)
-		.color_attachments(&colors)
+		.color_attachments(colors)
 		.depth_attachment(&depth);
 	unsafe {
 		context.device.cmd_begin_rendering(command_buffer, &info);

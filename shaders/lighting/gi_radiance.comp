@@ -1,0 +1,74 @@
+// Heightfield global illumination, pass 1 of 2: outgoing radiance of every clipmap texel.
+// Direct sun (heightfield, rock and carried sand shadows, water column) plus the previous frame's
+// indirect light, so bounces accumulate over frames. Dispatch (R/8, R/8, 2): z = clipmap level.
+// Push constants: p0.x = history valid, p1.xy = previous near origin, p2.y = previous parity.
+#version 450
+
+#include "gi_surface.glsl"
+#include "gi_lookup.glsl"
+#include "terrain_shadow.glsl"
+#include "handful.glsl"
+#include "underwater.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const float GI_MAX_RADIANCE = 60000.0;
+
+float giSunVisibility(GiSurface surface, vec3 sunDirection) {
+	vec3 lifted = surface.position + surface.normal * 0.04;
+	float visibility = ptRockVisibility(lifted, sunDirection) * scoopVisibility(surface.position, sunDirection);
+	if (visibility <= 0.0) {
+		return 0.0;
+	}
+
+	return visibility * terrainSunShadow(surface.position, surface.normal);
+}
+
+// Irradiance / pi from sky and terrain, taken from last frame's gather at this position.
+vec3 giPreviousIndirect(GiSurface surface) {
+	if (pc.p0.x < 0.5) {
+		return atmoSkyIrradiance(surface.normal) + atmoGroundRadiance() * (0.5 - 0.5 * surface.normal.y);
+	}
+
+	int previousParity = int(pc.p2.y + 0.5);
+	GiSample previous = giSampleAt(surface.position.xz, previousParity, pc.p1.xy);
+
+	return giIrradiance(previous, surface.normal, surface.normal);
+}
+
+void main() {
+	int level = int(gl_WorkGroupID.z);
+	GiLevel grid = giLevel(level, G.giNear.xy);
+	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(texel, ivec2(grid.resolution)))) {
+		return;
+	}
+
+	vec2 worldXZ = giTexelCenter(grid, texel);
+	GiSurface surface = giSurface(worldXZ, grid.texelSize);
+	vec3 sunDirection = normalize(G.sunDir.xyz);
+	float sunCosine = max(dot(surface.normal, sunDirection), 0.0);
+
+	vec3 sunLight = vec3(0.0);
+	if (sunCosine > 0.0) {
+		sunLight = atmoSunIlluminanceAtGround(sunDirection.y) * giSunVisibility(surface, sunDirection) * sunCosine / GI_PI;
+	}
+	vec3 indirectLight = giPreviousIndirect(surface);
+
+	// Light reaching a submerged bed is absorbed on the way down and again on the way back up.
+	vec2 simUv = worldToUv(worldXZ);
+	float waterDepth = surface.rock ? 0.0 : textureLod(uW, simUv, 0.0).r;
+	vec3 exitTransmittance = vec3(1.0);
+	if (waterDepth > MIN_WATER_DEPTH) {
+		float sediment = textureLod(uS, simUv, 0.0).r;
+		vec3 extinction = waterExtinction(sediment);
+		sunLight *= sunlightThroughWater(waterDepth, sunDirection.y, sediment);
+		indirectLight *= beerLambert(extinction, waterDepth);
+		exitTransmittance = beerLambert(extinction, waterDepth);
+	}
+
+	vec3 radiance = surface.albedo * (sunLight + indirectLight) * exitTransmittance;
+	radiance = clamp(radiance, vec3(0.0), vec3(GI_MAX_RADIANCE));
+
+	imageStore(iGiRadiance, ivec3(texel, level), vec4(radiance, surface.position.y));
+}

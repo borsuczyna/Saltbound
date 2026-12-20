@@ -3,10 +3,12 @@
 #include "handful.glsl"
 #include "path_trace.glsl"
 #include "sand_noise.glsl"
+#include "scene_ambient.glsl"
 layout(location=0) in vec2 local;
 layout(location=1) flat in vec4 centreRadius;
 layout(location=2) flat in vec2 wetSeed;
 layout(location=0) out vec4 outColor;
+layout(location=1) out vec4 outAmbient;
 
 void main() {
 	vec2 p = local * centreRadius.w;
@@ -22,11 +24,11 @@ void main() {
 	gl_FragDepth = clip.z / clip.w;
 
 	vec3 normal = normalize(basis * sphere + 0.32 * ballSample(wetSeed.y));
-	vec3 ambient = atmoShIrradiance(normal);
-	if (ptEnabled()) ambient = cachedAmbient(world,normal);
+	vec3 ambient = giEnabled() ? giObjectIrradiance(world,normal) : atmoShIrradiance(normal);
 	vec3 light = ambient
 		+ atmoSunIlluminanceAtGround(G.sunDir.y) * ptRockVisibility(world,G.sunDir.xyz) * max(dot(normal, G.sunDir.xyz), 0.0) / 3.141593;
 	vec3 sand = mix(vec3(0.62,0.51,0.40), vec3(0.36,0.28,0.20), wetSeed.x);
 	float variation = 0.94 + 0.24 * grit + 0.11 * (fract(wetSeed.y * 0.618) - 0.5);
 	outColor = vec4(sand * light * variation, 1.0);
+	outAmbient = sceneAmbientOutput(sand * ambient * variation, sand);
 }

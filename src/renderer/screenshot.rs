@@ -120,6 +120,7 @@ impl Renderer {
 		self.sim_resources.reset(&self.context, self.pool, terrain);
 		self.simulation.parity = Default::default();
 		self.taa.invalidate_history();
+		self.global_illumination.invalidate_history();
 		for slot in &mut self.readbacks { slot.valid = false; }
 	}
 }

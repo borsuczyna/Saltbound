@@ -10,9 +10,12 @@
 #include "sand_material.glsl"
 #include "pbr.glsl"
 #include "underwater.glsl"
+#include "gi_debug.glsl"
+#include "scene_ambient.glsl"
 
 layout(location = 0) in vec3 inWorldPos;
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outAmbient;
 
 const float DRY_F0 = 0.04;
 const float WET_F0 = 0.02;
@@ -48,13 +51,6 @@ float roughDiffuse(vec3 normal, vec3 viewDir, vec3 sunDir) {
 	return nDotL * (a + b * azimuth * sinAlpha * tanBeta);
 }
 
-// ==== INDIRECT LIGHT BLOCK ====================================================
-// Diffuse indirect light comes from the terrain irradiance cache (shaders/lighting/terrain_lighting.glsl).
-vec3 sandIndirectLight(vec3 worldPos, vec3 normal, vec3 albedo, float ambientOcclusion, vec3 sunIlluminance, vec3 ambientVisibility) {
-	return terrainIndirect(worldPos, normal, albedo, ambientOcclusion) * ambientVisibility;
-}
-// ==== END INDIRECT LIGHT BLOCK ================================================
-
 void main() {
 	vec3 worldPos = inWorldPos;
 	vec3 viewVector = G.camPos.xyz - worldPos;
@@ -74,14 +70,7 @@ void main() {
 	vec3 normal = surface.normal;
 
 	int debugMode = int(G.misc.x + 0.5);
-	if (debugMode == 9 && ptEnabled()) {
-		ivec2 tile = ivec2(0,256)+clamp(ivec2(uv*32.0),ivec2(0),ivec2(31));
-		float changed = texelFetch(uLightCache,tile,0).r;
-		float source = texelFetch(uLightCache,tile+ivec2(32,0),0).r;
-		float gather = texelFetch(uLightCache,tile+ivec2(64,0),0).r;
-		outColor = vec4(changed,source-changed,gather-source,1.0);
-		return;
-	}
+	outAmbient = vec4(0.0);
 	if (debugMode >= 1 && debugMode <= 4) {
 		outColor = vec4(debugView(debugMode, field, sediment, normal), 1.0);
 		return;
@@ -89,9 +78,9 @@ void main() {
 
 	vec3 sunDir = normalize(G.sunDir.xyz);
 	vec3 sunIlluminance = atmoSunIlluminanceAtGround(sunDir.y);
-	float shadow = terrainSunShadow(worldPos, normalize(heightfieldNormal(worldPos.xz)));
+	vec3 heightNormal = normalize(heightfieldNormal(worldPos.xz));
+	float shadow = terrainSunShadow(worldPos, heightNormal);
 	shadow *= scoopVisibility(worldPos, sunDir) * ptRockVisibility(worldPos, sunDir);
-	float ambientOcclusion = terrainAmbientOcclusion(worldPos, normal) * surface.occlusion;
 
 	// Water column above the sand: attenuates and focuses the light.
 	float columnDepth = field.waterDepth;
@@ -110,7 +99,8 @@ void main() {
 	vec3 sunLight = sunIlluminance * sunVisibility * shadow;
 	float diffuseTerm = roughDiffuse(normal, viewDir, sunDir) * surface.occlusion;
 	vec3 diffuse = surface.albedo / PBR_PI * sunLight * diffuseTerm * (1.0 - surfaceFresnel);
-	vec3 ambient = sandIndirectLight(worldPos, normal, surface.albedo, ambientOcclusion, sunIlluminance, ambientVisibility);
+	float skyVisibility;
+	vec3 ambient = terrainIndirect(worldPos, normal, heightNormal, surface.albedo, surface.occlusion, skyVisibility) * ambientVisibility;
 
 	float traceWeight = glossyEnabled() && !submerged ? 1.0 - smoothstep(13.0, 23.0, viewDistance) : 0.0;
 
@@ -131,21 +121,26 @@ void main() {
 		vec3 traced = ptRadiance(worldPos + specularNormal*0.018,gloss,true,5.0);
 		environment = mix(environment,traced,traceWeight*surface.filmWeight);
 	}
-	vec3 skyReflection = environment * reflectionWeight * mix(0.4, 1.0, ambientOcclusion);
+	vec3 skyReflection = environment * reflectionWeight * mix(0.4, 1.0, skyVisibility);
 
 	float nDotL = max(dot(normal, sunDir), 0.0);
 	vec3 sparkleLight = sunLight * sandGlint(surface, viewDir, sunDir) * 0.02 * nDotL;
 
 	vec3 color = diffuse + ambient + sunSpecular + skyReflection + sparkleLight;
+	if (debugMode >= GI_DEBUG_FIRST && debugMode <= GI_DEBUG_LAST) {
+		color = giDebugColor(debugMode, ambient, skyVisibility, terrainBounce(worldPos, surface.albedo) * ambientVisibility);
+	}
 
+	vec3 transmittance = vec3(1.0);
 	if (cameraIsUnderwater()) {
 		color = applyUnderwaterFog(color, viewDistance, atmoShIrradiance(vec3(0.0, 1.0, 0.0)));
+		transmittance = beerLambert(WATER_ABSORPTION + vec3(0.02), viewDistance);
 	} else {
 		vec3 inscatter;
-		vec3 transmittance;
 		atmoAerial(gl_FragCoord.xy * G.screen.zw, viewDistance, inscatter, transmittance);
 		color = color * transmittance + inscatter;
 	}
 
 	outColor = vec4(color, 1.0);
+	outAmbient = sceneAmbientOutput(ambient * transmittance, surface.albedo);
 }

@@ -2,7 +2,7 @@
 
 use super::atmosphere::AtmosphereResources;
 use super::globals::GLOBALS_STRIDE;
-use super::lighting::LightingResources;
+use super::global_illumination::GlobalIllumination;
 use super::ocean::OceanResources;
 use super::targets::RenderTargets;
 use crate::sim::SimResources;
@@ -12,7 +12,7 @@ use crate::vulkan::descriptors::BindingSources;
 pub fn sources<'a>(
 	globals: &'a Buffer,
 	atmosphere: &'a AtmosphereResources,
-	lighting: &'a LightingResources,
+	global_illumination: &'a GlobalIllumination,
 	ocean: &'a OceanResources,
 	sim: &'a SimResources,
 	targets: &'a RenderTargets,
@@ -42,7 +42,10 @@ pub fn sources<'a>(
 		post_a: &targets.post_a,
 		post_b: &targets.post_b,
 		// ---- A4 ----
-		light_cache: &lighting.cache,
+		gi_radiance: &global_illumination.radiance,
+		gi_cache: &global_illumination.cache,
+		scene_ambient: &targets.ambient,
+		scene_hdr: &targets.hdr,
 		// ---- A5 ----
 		taa_history: &targets.taa_history,
 		taa_history_next: &targets.taa_history_next,

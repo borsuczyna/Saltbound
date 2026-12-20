@@ -51,5 +51,10 @@ void main() {
             if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
             uSH.shCoef[i] = vec4(c, 0.0);
         }
+        // Constant radiance of the assumed ground, so lighting can swap it for traced terrain.
+        if (any(isnan(Lg)) || any(isinf(Lg))) Lg = vec3(0.0);
+        uSH.shCoef[0].w = Lg.r;
+        uSH.shCoef[1].w = Lg.g;
+        uSH.shCoef[2].w = Lg.b;
     }
 }

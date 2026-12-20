@@ -8,9 +8,10 @@
 #include "sand_noise.glsl"
 
 #include "rock_geometry.glsl"
-#include "cache_lookup.glsl"
-bool glossyEnabled() { return G.tracing.x > 0.5 && G.tracing.y > 0.5; }
-bool ptEnabled() { return G.tracing.x > 0.5; }
+#include "gi_lookup.glsl"
+
+// Glossy paths read surface radiance from the global illumination clipmap.
+bool glossyEnabled() { return giEnabled() && G.tracing.y > 0.5; }
 
 vec2 ptRandom(float dimension) {
 	// Cranley-Patterson rotation of a per-pixel sequence. The HDR TAA
@@ -120,7 +121,7 @@ vec3 ptRadiance(vec3 o, vec3 d, bool includeWater, float dimension) {
 		float vis = cosine > 0.0 ? ptSunVisibility(next,sun) : 0.0;
 		if (h.kind == PT_WATER) {
 			float f = fresnelSchlickScalar(dot(n,-d),0.02);
-			vec3 bed = lightPage(uv,0.0).rgb;
+			vec3 bed = giSurfaceRadianceAt(p.xz, G.giNear.xy).rgb;
 			vec3 tr = exp(-vec3(0.60,0.22,0.15)*textureLod(uW,uv,0.0).r);
 			result += weight*((1.0-f)*bed*tr + vis*irradiance*specularGgx(n,-d,sun,0.19,0.02));
 			weight *= f;

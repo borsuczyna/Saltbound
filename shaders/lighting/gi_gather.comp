@@ -1,0 +1,129 @@
+// Heightfield global illumination, pass 2 of 2: per clipmap texel, gather sky visibility, the
+// bent normal and the radiance of the occluding terrain (shaders/lighting/gi_horizon.glsl), then
+// blend with the reprojected history. Dispatch (R/8, R/8, 2): z = clipmap level.
+// Push constants:
+//   p0 = history valid, rotation of this frame's slices [0,1), slice count, steps per side
+//   p1 = previous near origin (xy), history blend factor, near march radius (m)
+//   p2 = far march radius (m), previous parity
+#version 450
+
+#include "gi_horizon.glsl"
+#include "gi_lookup.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const float GI_HEIGHT_CHANGE_RESET = 0.02;    // metres of local digging that discard the history
+
+// Surface radiance and height seen by a march from `level`. Near marches leave their level for the far one.
+vec4 giMarchSample(int level, vec2 worldXZ) {
+	if (level == GI_NEAR) {
+		return giSurfaceRadianceAt(worldXZ, G.giNear.xy);
+	}
+
+	vec2 farUv = giUv(giLevel(GI_FAR, G.giNear.xy), worldXZ);
+	if (!giUvInside(farUv)) {
+		return vec4(atmoGroundRadiance(), -1.0);
+	}
+
+	return textureLod(uGiRadiance, vec3(farUv, float(GI_FAR)), 0.0);
+}
+
+float giLoadHeight(ivec2 texel, int level, int resolution) {
+	ivec2 clamped = clamp(texel, ivec2(0), ivec2(resolution - 1));
+
+	return imageLoad(iGiRadiance, ivec3(clamped, level)).a;
+}
+
+// Interleaved gradient noise (Jimenez 2014): decorrelates neighbouring texels.
+float giTexelNoise(ivec2 texel) {
+	return fract(52.9829189 * fract(dot(vec2(texel), vec2(0.06711056, 0.00583715))));
+}
+
+void giMarchSide(inout GiGather gather, int level, vec3 origin, vec3 normal, vec2 side, float startRadius, float growth, int steps) {
+	vec3 side3 = vec3(side.x, 0.0, side.y);
+	vec2 projected = vec2(dot(normal, side3), normal.y);
+	float projectedLength = length(projected);
+	float gamma = atan(projected.x, projected.y);
+	float lobeEnd = min(gamma + GI_HALF_PI, GI_PI);
+
+	gather.totalWeight += giArcWeight(0.0, lobeEnd, gamma) * projectedLength;
+
+	float horizon = lobeEnd;
+	float radius = startRadius;
+	vec3 lastRadiance = atmoGroundRadiance();
+	for (int stepIndex = 0; stepIndex < steps; stepIndex++) {
+		vec4 surface = giMarchSample(level, origin.xz + side * radius);
+		float sampleAngle = atan(radius, surface.a - origin.y);
+		if (sampleAngle < horizon) {
+			gather.terrainRadiance += surface.rgb * giArcWeight(sampleAngle, horizon, gamma) * projectedLength;
+			horizon = sampleAngle;
+		}
+
+		lastRadiance = surface.rgb;
+		radius *= growth;
+	}
+
+	giCloseSide(gather, side, horizon, lobeEnd, gamma, projectedLength, lastRadiance);
+}
+
+void main() {
+	int level = int(gl_WorkGroupID.z);
+	GiLevel grid = giLevel(level, G.giNear.xy);
+	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(texel, ivec2(grid.resolution)))) {
+		return;
+	}
+
+	// Surface and normal from the heights written by the radiance pass.
+	float height = giLoadHeight(texel, level, grid.resolution);
+	float left = giLoadHeight(texel - ivec2(1, 0), level, grid.resolution);
+	float right = giLoadHeight(texel + ivec2(1, 0), level, grid.resolution);
+	float back = giLoadHeight(texel - ivec2(0, 1), level, grid.resolution);
+	float front = giLoadHeight(texel + ivec2(0, 1), level, grid.resolution);
+	vec3 normal = normalize(vec3(left - right, 2.0 * grid.texelSize, back - front));
+	vec2 worldXZ = giTexelCenter(grid, texel);
+	vec3 origin = vec3(worldXZ.x, height + 0.1 * grid.texelSize, worldXZ.y);
+
+	int sliceCount = int(pc.p0.z + 0.5);
+	int steps = int(pc.p0.w + 0.5);
+	float maxRadius = level == GI_NEAR ? pc.p1.w : pc.p2.x;
+	float noise = giTexelNoise(texel);
+	float startRadius = 0.6 * grid.texelSize * (0.75 + 0.5 * fract(noise * 7.0 + pc.p0.y * 3.0));
+	float growth = pow(maxRadius / startRadius, 1.0 / float(max(steps - 1, 1)));
+
+	GiGather gather = giGatherEmpty();
+	for (int sliceIndex = 0; sliceIndex < sliceCount; sliceIndex++) {
+		float angle = (float(sliceIndex) + fract(pc.p0.y + noise)) * GI_PI / float(sliceCount);
+		vec2 side = vec2(cos(angle), sin(angle));
+		giMarchSide(gather, level, origin, normal, side, startRadius, growth, steps);
+		giMarchSide(gather, level, origin, normal, -side, startRadius, growth, steps);
+	}
+
+	float totalWeight = max(gather.totalWeight, 1.0e-5);
+	vec3 terrainRadiance = gather.terrainRadiance / totalWeight;
+	float skyVisibility = clamp(gather.skyWeight / max(gather.openSkyWeight, 1.0e-5), 0.0, 1.0);
+	vec3 bentNormal = length(gather.bentDirection) > 1.0e-5 ? normalize(gather.bentDirection) : normal;
+
+	// Reproject the history: the near level scrolls by whole texels with the camera.
+	int parity = giCurrentParity();
+	int previousParity = int(pc.p2.y + 0.5);
+	ivec2 shift = level == GI_NEAR ? ivec2(round((G.giNear.xy - pc.p1.xy) / grid.texelSize)) : ivec2(0);
+	ivec2 previousTexel = texel + shift;
+	bool historyInside = all(greaterThanEqual(previousTexel, ivec2(0))) && all(lessThan(previousTexel, ivec2(grid.resolution)));
+
+	vec4 currentIrradiance = vec4(terrainRadiance, skyVisibility);
+	vec4 currentDirection = vec4(bentNormal, height);
+	float blend = 1.0;
+	if (pc.p0.x > 0.5 && historyInside) {
+		vec4 previousIrradiance = imageLoad(iGiCache, ivec3(previousTexel, giCacheLayer(level, previousParity, GI_KIND_IRRADIANCE)));
+		vec4 previousDirection = imageLoad(iGiCache, ivec3(previousTexel, giCacheLayer(level, previousParity, GI_KIND_DIRECTION)));
+		if (abs(previousDirection.w - height) < GI_HEIGHT_CHANGE_RESET) {
+			blend = pc.p1.z;
+			currentIrradiance = mix(previousIrradiance, currentIrradiance, blend);
+			currentDirection.xyz = normalize(mix(previousDirection.xyz, currentDirection.xyz, blend));
+		}
+	}
+
+	imageStore(iGiCache, ivec3(texel, giCacheLayer(level, parity, GI_KIND_IRRADIANCE)), currentIrradiance);
+	imageStore(iGiCache, ivec3(texel, giCacheLayer(level, parity, GI_KIND_DIRECTION)), currentDirection);
+}

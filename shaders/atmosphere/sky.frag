@@ -3,6 +3,7 @@
 #include "water_underwater.glsl"
 
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outAmbient;   // no indirect light: untouched by screen-space AO
 
 void main() {
     vec2 uv = gl_FragCoord.xy * G.screen.zw;
@@ -24,4 +25,5 @@ void main() {
     if (G.sea.y > 0.5) L = waterUnderwaterBackground(dir);   // A3: underwater volume instead of sky
     if (any(isnan(L)) || any(isinf(L))) L = vec3(0.0);
     outColor = vec4(L, 1.0);
+    outAmbient = vec4(0.0);
 }

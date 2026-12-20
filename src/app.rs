@@ -79,6 +79,7 @@ impl App {
 			DOMAIN_SIZE,
 			&terrain,
 			self.args.seed,
+			self.args.quality.global_illumination(),
 		);
 		println!("renderer ready on {} ({resolution}x{resolution} simulation)", renderer.device_name());
 		let field = HeightField::new(resolution as usize, DOMAIN_SIZE, terrain);
@@ -169,7 +170,7 @@ impl App {
 			let fps = running.stats_frames as f32 / running.stats_timer;
 			if running.game.show_stats {
 				running.window.set_title(&format!(
-					"Saltbound b{} | {:.0} fps ({:.2} ms) | sand {:.0}% | sun {:.0} deg | exposure {:.2} | view {} | RTGI {} | rock {}",
+					"Saltbound b{} | {:.0} fps ({:.2} ms) | sand {:.0}% | sun {:.0} deg | exposure {:.2} | view {} | GI {} | rock {}",
 					BUILD_STAMP % 100000,
 					fps,
 					1000.0 / fps,
@@ -177,7 +178,7 @@ impl App {
 					running.game.environment.sun().y.asin().to_degrees(),
 					running.game.exposure,
 					running.game.debug_mode,
-					if running.game.path_trace { "on" } else { "off" },
+					if running.game.global_illumination { "on" } else { "off" },
 					if running.game.rock { "on" } else { "off" },
 				));
 			} else {

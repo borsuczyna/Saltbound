@@ -54,8 +54,12 @@ pub mod binding {
 	// ---- A1 ----
 	// (bindings 41-49 reserved for the ocean agent; none used yet)
 	// ---- A4 ----
-	pub const LIGHT_CACHE_STORE: u32 = 70;
-	pub const LIGHT_CACHE: u32 = 71;
+	pub const GI_RADIANCE_STORE: u32 = 70;
+	pub const GI_RADIANCE: u32 = 71;
+	pub const GI_CACHE_STORE: u32 = 72;
+	pub const GI_CACHE: u32 = 73;
+	pub const SCENE_AMBIENT: u32 = 74;
+	pub const SCENE_HDR_STORE: u32 = 75;
 	// ---- A5 ---- (TAA, reserved range 80-89)
 	pub const TAA_HISTORY: u32 = 80;
 	pub const TAA_HISTORY_NEXT_STORE: u32 = 81;
@@ -90,7 +94,10 @@ pub struct BindingSources<'a> {
 	pub post_a: &'a Image,
 	pub post_b: &'a Image,
 	// ---- A4 ----
-	pub light_cache: &'a Image,
+	pub gi_radiance: &'a Image,
+	pub gi_cache: &'a Image,
+	pub scene_ambient: &'a Image,
+	pub scene_hdr: &'a Image,
 	// ---- A5 ----
 	pub taa_history: &'a Image,
 	pub taa_history_next: &'a Image,
@@ -168,8 +175,12 @@ impl GlobalDescriptors {
 			add(index, Kind::STORAGE_IMAGE);
 		}
 		// ---- A4 ----
-		add(LIGHT_CACHE_STORE, Kind::STORAGE_IMAGE);
-		add(LIGHT_CACHE, Kind::COMBINED_IMAGE_SAMPLER);
+		for index in [GI_RADIANCE_STORE, GI_CACHE_STORE, SCENE_HDR_STORE] {
+			add(index, Kind::STORAGE_IMAGE);
+		}
+		for index in [GI_RADIANCE, GI_CACHE, SCENE_AMBIENT] {
+			add(index, Kind::COMBINED_IMAGE_SAMPLER);
+		}
 		// ---- A5 ----
 		for index in [TAA_HISTORY, TAA_DEPTH] {
 			add(index, Kind::COMBINED_IMAGE_SAMPLER);
@@ -197,8 +208,8 @@ impl GlobalDescriptors {
 			let count = SET_VARIANTS as u32;
 			let pool_sizes = [
 				vk::DescriptorPoolSize::default().ty(Kind::UNIFORM_BUFFER_DYNAMIC).descriptor_count(count),
-				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 20),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 28),
+				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 32),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 36),
 				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 4),
 			];
 			let pool_info = vk::DescriptorPoolCreateInfo::default()
@@ -368,8 +379,12 @@ impl GlobalDescriptors {
 		list.push(storage(POST_A_STORE, sources.post_a));
 		list.push(storage(POST_B_STORE, sources.post_b));
 		// ---- A4 ----
-		list.push(storage(LIGHT_CACHE_STORE, sources.light_cache));
-		list.push(sampled(LIGHT_CACHE, sources.light_cache, samplers.linear_clamp));
+		list.push(storage(GI_RADIANCE_STORE, sources.gi_radiance));
+		list.push(sampled(GI_RADIANCE, sources.gi_radiance, samplers.linear_clamp));
+		list.push(storage(GI_CACHE_STORE, sources.gi_cache));
+		list.push(sampled(GI_CACHE, sources.gi_cache, samplers.linear_clamp));
+		list.push(sampled(SCENE_AMBIENT, sources.scene_ambient, samplers.nearest_clamp));
+		list.push(storage(SCENE_HDR_STORE, sources.scene_hdr));
 		// ---- A5 ----
 		list.push(sampled(TAA_HISTORY, sources.taa_history, samplers.linear_clamp));
 		list.push(storage(TAA_HISTORY_NEXT_STORE, sources.taa_history_next));
