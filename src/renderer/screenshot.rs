@@ -122,6 +122,7 @@ impl Renderer {
 		self.simulation.reset_sand();
 		self.taa.invalidate_history();
 		self.global_illumination.invalidate_history();
+		self.rocks.invalidate();
 		for slot in &mut self.readbacks { slot.valid = false; }
 	}
 }

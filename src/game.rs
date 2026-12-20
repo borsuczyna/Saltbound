@@ -12,6 +12,7 @@ use crate::renderer::{Feedback, FrameInput};
 use crate::sim::tools::{deposit_profile_integral, Inventory, ToolCommand, ToolMode};
 use crate::world::heightfield::HeightField;
 use crate::world::island::Island;
+use crate::world::rocks::RockField;
 
 const MIN_RADIUS: f32 = 0.25;
 const MAX_RADIUS: f32 = 3.0;
@@ -36,6 +37,7 @@ pub struct Game {
 	pub glossy_rays: bool,
 	pub rock: bool,
 	pub rock_position: Vec3,
+	pub rocks: RockField,
 	pub show_stats: bool,
 	pub time: f32,
 	pub script_tool: Option<String>,
@@ -97,12 +99,21 @@ impl Game {
 			glossy_rays: args.glossy_rays,
 			rock: args.rock,
 			rock_position: Self::shore_rock(island),
+			rocks: RockField { instances: Vec::new() },
 			show_stats: true,
 			time: 0.0,
 			script_tool,
 			frame: 0,
 			domain_size: 160.0,
 		}
+	}
+
+	/// Takes over the island's rock field; the reference position becomes the rock nearest to the player.
+	pub fn attach_rocks(&mut self, rocks: RockField) {
+		if let Some(nearest) = rocks.nearest(self.player.feet) {
+			self.rock_position = nearest.center;
+		}
+		self.rocks = rocks;
 	}
 
 	/// Place the optional lighting reference at the first waterline beyond spawn.

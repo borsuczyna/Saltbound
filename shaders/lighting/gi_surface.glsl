@@ -1,5 +1,5 @@
 // Heightfield global illumination: the surface the clipmap describes. Sand height from the
-// simulation, raised to the top of the optional rock, with a diffuse albedo per material.
+// simulation, raised to the top of the rock field (rock_field.glsl), with a diffuse albedo per material.
 #ifndef GI_SURFACE_GLSL
 #define GI_SURFACE_GLSL
 
@@ -9,7 +9,7 @@
 
 // Mean albedo of the procedural sand (sand_material.glsl) and of the rock (ptStoneColor).
 const vec3 GI_SAND_ALBEDO = vec3(0.63, 0.52, 0.42);
-const vec3 GI_ROCK_ALBEDO = vec3(0.25, 0.20, 0.16);
+const vec3 GI_ROCK_ALBEDO = vec3(0.225, 0.198, 0.165);
 const float GI_WET_DARKENING = 0.6;
 
 struct GiSurface {

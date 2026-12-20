@@ -112,4 +112,14 @@ layout(set=0, binding=101) uniform sampler2DArray uClumpSurface;
 // Storage buffers 97 (particles), 98 (particle control) and 99 (clumps) are declared in
 // sand_particles.glsl and sand_clump.glsl.
 
+// ---- Rocks (120-129): baked signed distance atlas, sim-grid rock heights, surface wetness ----
+// See shaders/common/rock_field.glsl (the query API) and docs/sand_architecture.md ("Rocks").
+// Storage buffers 120 (archetypes + instances) and 121 (acceleration grids) are declared there.
+layout(set=0, binding=122) uniform sampler3D uRockSdf;                 // r16f atlas, 4 x 2 tiles of 128^3, local units
+layout(set=0, binding=123, r16f) uniform image3D iRockSdf;             // written once by rock_bake.comp
+layout(set=0, binding=124) uniform sampler2D uRockHeight;              // sim grid: r top, g bottom, b water bed, a coverage
+layout(set=0, binding=125, rgba16f) uniform image2D iRockHeight;
+layout(set=0, binding=126) uniform sampler2D uRockWetness;             // 8 x 8 tiles of 64^2 octahedral wetness [0,1]
+layout(set=0, binding=127, r32f) uniform image2D iRockWetness;
+
 #endif

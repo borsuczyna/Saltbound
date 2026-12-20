@@ -3,6 +3,7 @@
 use super::atmosphere::AtmosphereResources;
 use super::globals::GLOBALS_STRIDE;
 use super::global_illumination::GlobalIllumination;
+use super::rocks::RockResources;
 use super::ocean::OceanResources;
 use super::targets::RenderTargets;
 use crate::sim::SimResources;
@@ -16,6 +17,7 @@ pub fn sources<'a>(
 	ocean: &'a OceanResources,
 	sim: &'a SimResources,
 	targets: &'a RenderTargets,
+	rocks: &'a RockResources,
 ) -> BindingSources<'a> {
 	BindingSources {
 		globals,
@@ -53,5 +55,6 @@ pub fn sources<'a>(
 		taa_output: &targets.taa_output,
 		// ---- /A5 ----
 		sand: &sim.sand,
+		rocks,
 	}
 }

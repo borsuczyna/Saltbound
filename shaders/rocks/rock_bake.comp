@@ -1,0 +1,28 @@
+#version 450
+// Bakes the signed distance of every rock archetype into its 128^3 tile of the atlas iRockSdf.
+// Voxel v of a tile samples the local position v / 127 * 2 - 1 (see rockLocalDistance).
+//
+// Push constants: p0.x = archetype count.
+// Dispatch: (128 / 4, 128 / 4, 128 / 4 * archetype count), run once after the archetypes are uploaded.
+
+#include "rock_shape.glsl"
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+void main() {
+	ivec3 invocation = ivec3(gl_GlobalInvocationID);
+	int archetypeIndex = invocation.z / ROCK_SDF_RESOLUTION;
+	if (archetypeIndex >= int(pc.p0.x + 0.5) || archetypeIndex >= ROCK_MAX_ARCHETYPES) {
+		return;
+	}
+
+	ivec3 voxel = ivec3(invocation.xy, invocation.z % ROCK_SDF_RESOLUTION);
+	vec3 local = vec3(voxel) / float(ROCK_SDF_RESOLUTION - 1) * 2.0 - 1.0;
+	float distanceToSurface = rockShapeDistance(rockArchetypes[archetypeIndex], local);
+
+	ivec3 tileOrigin = ivec3(
+		archetypeIndex % ROCK_ATLAS_TILES.x,
+		archetypeIndex / ROCK_ATLAS_TILES.x,
+		0) * ROCK_SDF_RESOLUTION;
+	imageStore(iRockSdf, tileOrigin + voxel, vec4(clamp(distanceToSurface, -4.0, 4.0)));
+}

@@ -6,7 +6,7 @@ use ash::vk;
 use super::frame_sync::FRAMES_IN_FLIGHT;
 use crate::vulkan::VulkanContext;
 
-const MAX_MARKS: u32 = 24;
+const MAX_MARKS: u32 = 32;
 const REPORT_INTERVAL: u32 = 120;
 
 pub struct GpuProfiler {

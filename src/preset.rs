@@ -28,6 +28,11 @@ pub const PRESETS: &[Preset] = &[
 	Preset { name: "wave_out", forward: 1.0, eye_height: 0.6, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -8.0, sun_degrees: 4.0, tool: None, frames: 455 },
 	Preset { name: "dry_pit", forward: -14.0, eye_height: 1.4, absolute_y: None, yaw_degrees: 20.0, pitch_degrees: -38.0, sun_degrees: 28.0, tool: Some("dig"), frames: 420 },
 	Preset { name: "underwater", forward: 14.0, eye_height: 0.0, absolute_y: Some(-0.6), yaw_degrees: 0.0, pitch_degrees: -10.0, sun_degrees: 8.0, tool: None, frames: 240 },
+	// Rocks (film 1 s, 104 s, 33 s; see B:/Saltbound_work/film/rocks/REPORT.md).
+	Preset { name: "rocks_sunset_shore", forward: 3.0, eye_height: 1.6, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -9.0, sun_degrees: 3.5, tool: None, frames: 300 },
+	Preset { name: "rock_closeup", forward: 9.9, eye_height: 0.95, absolute_y: None, yaw_degrees: 180.0, pitch_degrees: -30.0, sun_degrees: 7.0, tool: None, frames: 300 },
+	Preset { name: "rocks_swash", forward: 6.6, eye_height: 1.3, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -32.0, sun_degrees: 6.0, tool: None, frames: 420 },
+	Preset { name: "wet_rock", forward: 9.9, eye_height: 0.95, absolute_y: None, yaw_degrees: 180.0, pitch_degrees: -30.0, sun_degrees: 7.0, tool: None, frames: 600 },
 ];
 
 pub fn find(name: &str) -> Option<&'static Preset> {

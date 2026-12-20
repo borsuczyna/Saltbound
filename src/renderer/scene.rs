@@ -19,6 +19,8 @@ pub struct ScenePipelines {
 	terrain: vk::Pipeline,
 	handful: vk::Pipeline,
 	rock: vk::Pipeline,
+	/// Rock proxies the camera is inside of (no conservative depth).
+	rock_inside: vk::Pipeline,
 	water: vk::Pipeline,
 }
 
@@ -51,13 +53,18 @@ impl ScenePipelines {
 		let rock = create_graphics_pipeline(
 			context,
 			layout,
-			&GraphicsDesc::new("rock.vert", "rock.frag", &opaque_colors).with_depth(DEPTH_FORMAT, true, true),
+			&GraphicsDesc::new("rock_field.vert", "rock_field.frag", &opaque_colors).with_depth(DEPTH_FORMAT, true, true),
 		);
-		Self { sky, terrain, handful, rock, water }
+		let rock_inside = create_graphics_pipeline(
+			context,
+			layout,
+			&GraphicsDesc::new("rock_field.vert", "rock_field_inside.frag", &opaque_colors).with_depth(DEPTH_FORMAT, true, true),
+		);
+		Self { sky, terrain, handful, rock, rock_inside, water }
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {
-		for pipeline in [self.sky, self.terrain, self.handful, self.rock, self.water] {
+		for pipeline in [self.sky, self.terrain, self.handful, self.rock, self.rock_inside, self.water] {
 			unsafe { context.device.destroy_pipeline(pipeline, None) };
 		}
 	}
@@ -139,8 +146,13 @@ impl ScenePipelines {
 		dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.terrain, variant, &clipmap);
 		record_clipmap_draw(context, command_buffer);
 		if show_rock {
-			dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.rock, variant, &none);
-			unsafe { context.device.cmd_draw(command_buffer, 3, 1, 0, 0) };
+			// Rock field: one proxy box per instance, ray-marched in the fragment shader; boxes the
+			// camera is outside of first (early depth), then the ones around the camera.
+			let instances = super::rocks::MAX_INSTANCES as u32;
+			for (pipeline, pass) in [(self.rock, 0.0), (self.rock_inside, 1.0)] {
+				dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, pipeline, variant, &push([pass, 0.0, 0.0, 0.0], [0.0; 4]));
+				unsafe { context.device.cmd_draw(command_buffer, super::rocks::PROXY_VERTICES, instances, 0, 0) };
+			}
 		}
 		// Render before the scene copy so submerged parcels refract with the bed.
 		dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.handful, variant, &none);

@@ -96,7 +96,7 @@ impl Panel {
 					ui.checkbox("Global illumination",&mut game.global_illumination);
 					ui.checkbox("Contact shadows (screen AO)",&mut game.screen_ao);
 					if game.global_illumination { ui.checkbox("Glossy rays (expensive)",&mut game.glossy_rays); }
-					ui.checkbox("Shoreline rock",&mut game.rock);
+					ui.checkbox("Rocks",&mut game.rock);
 					ui.separator();
 					ui.checkbox("Manual exposure",&mut game.fixed_exposure);
 					if game.fixed_exposure { ui.slider("Exposure",0.01,6.0,&mut game.exposure); }

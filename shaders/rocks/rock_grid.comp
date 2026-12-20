@@ -1,0 +1,59 @@
+#version 450
+// Rebuilds the two acceleration grids of the rock field (rock_field.glsl):
+//   z = 0: world XZ grid over the simulation domain, for point queries,
+//   z = 1: grid in the plane perpendicular to the sun, for sun-shadow queries.
+// Every cell stores a 64-bit mask of the instances whose bounding sphere (plus a margin)
+// overlaps it. Runs every frame because the sun moves.
+//
+// Push constants: none.
+// Dispatch: (64 / 8, 64 / 8, 2).
+
+#define ROCK_GRID_WRITER
+#include "rock_field.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const float ROCK_GRID_MARGIN = 0.05;
+
+// Squared distance from a point to an axis-aligned square cell.
+float squaredDistanceToCell(vec2 point, vec2 cellMin, vec2 cellMax) {
+	vec2 nearest = clamp(point, cellMin, cellMax);
+	vec2 offset = point - nearest;
+	return dot(offset, offset);
+}
+
+void main() {
+	ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(cell, ivec2(ROCK_GRID_SIZE)))) {
+		return;
+	}
+
+	bool sunGrid = gl_GlobalInvocationID.z == 1u;
+	float cellSize = sunGrid ? rockSunCellSize() : rockWorldCellSize();
+	float extent = sunGrid ? ROCK_SUN_GRID_EXTENT : G.sim.x;
+	vec2 cellMin = vec2(cell) * cellSize - 0.5 * extent;
+	vec2 cellMax = cellMin + cellSize;
+	mat2x3 sunBasis = rockSunBasis();
+
+	uvec2 mask = uvec2(0u);
+	int count = rockCount();
+	for (int index = 0; index < count; index++) {
+		vec3 center = rockCenter(index);
+		vec2 projected = sunGrid ? vec2(dot(center, sunBasis[0]), dot(center, sunBasis[1])) : center.xz;
+		float radius = rockRadius(index) + ROCK_GRID_MARGIN;
+		if (squaredDistanceToCell(projected, cellMin, cellMax) <= radius * radius) {
+			if (index < 32) {
+				mask.x |= 1u << uint(index);
+			} else {
+				mask.y |= 1u << uint(index - 32);
+			}
+		}
+	}
+
+	int slot = cell.y * ROCK_GRID_SIZE + cell.x;
+	if (sunGrid) {
+		rockSunCells[slot] = mask;
+	} else {
+		rockWorldCells[slot] = mask;
+	}
+}

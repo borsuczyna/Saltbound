@@ -171,12 +171,16 @@ impl Renderer {
 		self.profiler.mark(context, command_buffer, slot, "ocean");
 		self.atmosphere.record_frame(&dispatcher, neutral_variant);
 		self.profiler.mark(context, command_buffer, slot, "atmosphere");
+		self.rocks.record_prepare(&dispatcher, neutral_variant, input.rock.is_some());
+		self.profiler.mark(context, command_buffer, slot, "rocks_prepare");
 		let profiler = &mut self.profiler;
 		let sand_scene = SandScene { player_feet: input.player_feet, rock: input.rock };
 		self.simulation.record(&dispatcher, dt, &input.tool, &sand_scene, &mut |label| {
 			profiler.mark(context, command_buffer, slot, label)
 		});
 		let variant = self.simulation.parity.variant();
+		self.rocks.record_wetness(&dispatcher, variant, dt);
+		self.profiler.mark(context, command_buffer, slot, "rocks_wetness");
 		if input.global_illumination {
 			self.global_illumination.record(&dispatcher, variant);
 			self.profiler.mark(context, command_buffer, slot, "gi");
