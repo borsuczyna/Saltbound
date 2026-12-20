@@ -1,5 +1,5 @@
-//! Held sand: cutting a round piece out of the detail window, holding it as a ball of grains
-//! attracted towards the hold point, and releasing it. The grains are particles of the shared
+//! Held sand: cutting a round piece out of the beach (main grid and fine relief), holding it as a
+//! ball of grains attracted towards the hold point, and releasing it. The grains are particles of the shared
 //! particle system from the cut on (state HELD, tagged with the clump), so a release is only a
 //! state flip and the released sand keeps the look of the ball while the particle system moves it.
 //!

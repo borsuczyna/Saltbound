@@ -292,11 +292,11 @@ impl Game {
 	}
 
 	fn build_tool(&mut self, input: &Input, dt: f32, mouse_captured: bool) -> ToolCommand {
-		// ---- Sand detail: scripted close-up tool demo ----
+		// ---- Sand: scripted close-up tool demo ----
 		if let Some(command) = crate::sand_script::scripted_tool_demo(self, dt) {
 			return command;
 		}
-		// ---- /Sand detail ----
+		// ---- /Sand ----
 		// ---- Audio scenarios ----
 		if let Some(script) = self.excavation.as_mut() {
 			return script.next(&self.field, self.frame, dt);

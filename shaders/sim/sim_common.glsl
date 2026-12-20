@@ -63,7 +63,7 @@ vec4 loadT(ivec2 cell) {
 	return vec4(height, state.x, clamp(state.w, 0.0, 1.0), simSandFloor(cellToUv(c)));
 }
 
-// Sets the height of a cell of the main grid from outside its passes (the detail window, particles):
+// Sets the height of a cell of the main grid from outside its passes (grains and held sand):
 // into both halves of the height pair, so that a sleeping tile stays the same in both, and wakes the
 // tile, so that the sand settles around what was changed.
 void storeSandHeight(ivec2 cell, float height) {
