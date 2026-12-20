@@ -31,6 +31,25 @@ float floorLitterAt(vec2 p, float canopy) {
 	return floorLitterAmount(groundLitterAt(p), canopy, wash);
 }
 
+// Height of the visible ground at p: the main grid and the fine relief, as the terrain is drawn.
+float floorSurfaceHeight(SandField field, vec2 p, float fine) {
+	return field.baseHeight + sandRelief(p, fine).x;
+}
+
+// Share of the litter of the ground map that still lies on the surface at p: the litter lay on the
+// undisturbed ground (uRestHeight), so where sand was dug out from under it, it went with the sand,
+// and where sand was heaped over it, it is buried (as the litter pieces, litter_place.glsl).
+const float FLOOR_LITTER_DUG_START = 0.02;
+const float FLOOR_LITTER_DUG_END = 0.05;
+const float FLOOR_LITTER_BURIED_START = 0.008;
+const float FLOOR_LITTER_BURIED_END = 0.03;
+
+float floorLitterLeft(vec2 p, float surfaceHeight) {
+	float change = surfaceHeight - textureLod(uRestHeight, groundUv(p), 0.0).r;
+	return (1.0 - smoothstep(FLOOR_LITTER_DUG_START, FLOOR_LITTER_DUG_END, -change))
+		* (1.0 - smoothstep(FLOOR_LITTER_BURIED_START, FLOOR_LITTER_BURIED_END, change));
+}
+
 FloorShares floorShares(SandField field, float soilCover, float humusPatch, float litter) {
 	FloorShares shares;
 	shares.soil = soilCover;
@@ -59,8 +78,8 @@ vec3 floorNormal(vec2 groundSlope, vec2 detail) {
 }
 
 // Lays the floor over the sand surface. grad: d(xz)/d(screen), fine: metres per pixel; parallax only
-// where the screen gradients are those of the terrain.
-void applyForestFloor(inout SandSurface surface, SandField field, vec2 p, mat2 grad, float fine, float damp, float saturated, float film, FloorShares shares, bool parallax) {
+// where the screen gradients are those of the terrain. surfaceHeight: floorSurfaceHeight.
+void applyForestFloor(inout SandSurface surface, SandField field, vec2 p, mat2 grad, float fine, float surfaceHeight, float damp, float saturated, float film, FloorShares shares, bool parallax) {
 	if (shares.soil <= 0.0 && shares.litter <= 0.01) {
 		return;
 	}
@@ -71,7 +90,7 @@ void applyForestFloor(inout SandSurface surface, SandField field, vec2 p, mat2 g
 	place.p = p;
 	place.grad = grad;
 	place.slope = field.baseSlope;
-	place.height = field.baseHeight;
+	place.height = surfaceHeight;
 	place.far = smoothstep(FLOOR_FAR_START, FLOOR_FAR_END, distanceToEye);
 	place.footprint = fine;
 

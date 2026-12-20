@@ -121,11 +121,19 @@ scan is a dry base (0.92, 0.82, 0.9) plus the deviation of the photographed roug
 - Repetition: every fetch is two fetches of the same scan (the second turned by 2.2 rad, 1.27 times
   larger, shifted), joined by height along a noise mask about two repeats across; outside the
   narrow seams of the mask only one of them is fetched.
-- Steep ground (rise over run 0.65-1.1, the walls of pits dug into the soil): the scan is fetched
-  along the fall line (u along the contour, v up the wall in metres of surface) instead of from above.
+- Steep ground (the walls of pits): triplanar mapping (`floor_tiling.glsl`). Besides from above, the
+  scan is fetched from the side along x and along z, u along the world axis, v the height of the
+  visible surface (main grid plus fine relief, `floorSurfaceHeight`), weighted by the fourth power
+  of the normal's components less 0.02 (side projections from a slope of 0.41, the one from above
+  gone beyond 70 degrees). The axes are fixed, so nothing turns or smears where the walls curve.
+- Dug and buried litter (`floorLitterLeft`): the litter lay on the undisturbed ground
+  (`uRestHeight`), so it fades out where the visible surface lies 2-5 cm below it (it went with the
+  sand) or 0.8-3 cm above it (buried). A pit in the litter shows the sand, or the soil the tracer says
+  it was dug into; the soil tracer follows the hands' cuts too (see `docs/sand_architecture.md`).
 - Parallax occlusion within 3.5-7 m (`floor_parallax.glsl`): 4-9 steps into the height of the
   dominant layer (the litter where it is dense, otherwise the soil) and a linear refinement; every
-  scan is fetched where the ray meets it. Off on Low and on steep ground.
+  scan is fetched where the ray meets it. Off on Low; it fades out on slopes of 0.2-0.4, before the
+  side projections join.
 - Wet: soil darkens to 0.52, soaked it turns to mud (0.8 darker, roughness 0.38) and water stands
   in the hollows of its height map (roughness 0.1, a flat mirror through the film weight of the
   sand); wet leaves darken to 0.58 and turn glossier. The swash film keeps its own roughness.
@@ -221,6 +229,8 @@ past 75 m. BC compression keeps the cache footprint at 3 bytes per texel. Expect
   come only from the litter meshes. The repeat of Ground023 is not published (2 m assumed).
 - The parallax shifts the fetch, not the depth: leaves do not occlude meshes or cast shadows into the
   scan, and the sand detail (footprints, grains) is not displaced with it.
-- Fetching along the fall line on steep walls distorts where the slope direction turns quickly (pit
-  bottoms are gentle and fetched from above).
+- The side projections are blended linearly, not by height; on a 45 degree wall both are visible at
+  half strength. The sand material itself (grains, speckles) is still projected from above only.
+- Litter of the ground map that the swash moved a few cm up or down (with the sand) fades as if dug or
+  buried; in the grove the sand only moves where the player works it.
 - The cost above is an estimate; it has not been profiled on the RTX 5050 Laptop.

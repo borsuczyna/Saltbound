@@ -1,5 +1,7 @@
-// Where a forest floor scan is fetched: from above on gentle ground, along the fall line on steep
-// walls (pits dug into the soil), and with its repeats hidden. Every fetch on the ground is two
+// Where a forest floor scan is fetched: from above on gentle ground, and on steep ground (the walls of
+// pits dug into the soil) by triplanar mapping, also from the side along x and along z in metres of
+// height, blended by the normal, so a wall never stretches the scan. The projections keep fixed axes:
+// no frame turns with the slope, so the scan stays put however the walls curve. Every fetch is two
 // fetches of the same scan, the second turned, shifted and a little larger, joined by their heights
 // along a noise mask, so neither the grid of the repeats nor a repeated leaf is visible. Far away
 // the fetches fade into the mean of the scan.
@@ -15,15 +17,20 @@ const float FLOOR_TURN_SCALE = 1.27;
 // Beyond these distances (m) the far ground fades into the scan means; no fetches past the end.
 const float FLOOR_FAR_START = 55.0;
 const float FLOOR_FAR_END = 75.0;
-// Slopes (rise over run) between which the fetch turns from above to along the fall line.
-const float FLOOR_STEEP_START = 0.65;
-const float FLOOR_STEEP_END = 1.1;
+// Slopes (rise over run) over which the parallax fades out: it marches the scan from above only, and
+// the side projections join from a slope of 0.41 on.
+const float FLOOR_STEEP_START = 0.2;
+const float FLOOR_STEEP_END = 0.4;
+// Sharpness of the projection weights (power of the normal's components) and the share below which
+// a projection is not fetched.
+const float FLOOR_PROJECTION_SHARPNESS = 4.0;
+const float FLOOR_PROJECTION_FLOOR = 0.02;
 
 struct FloorPlace {
 	vec2 p;          // world xz, after the parallax shift
 	mat2 grad;       // d(xz)/d(screen x), d(xz)/d(screen y)
 	vec2 slope;      // slope of the ground (heightfield and relief)
-	float height;    // world y of the ground
+	float height;    // world y of the visible ground (main grid and fine relief)
 	float far;       // 0 near .. 1 only the mean
 	float footprint; // metres per pixel
 };
@@ -79,39 +86,59 @@ float floorSoftness(float footprint, float tile) {
 	return clamp(0.06 + 40.0 * footprint / tile, 0.06, 0.6);
 }
 
-// Fetch along the fall line: u along the contour, v up the wall in metres of surface.
-FloorTexel floorAlongWall(int layer, FloorPlace place, float tile, float soft) {
-	float rise = max(length(place.slope), 1e-3);
-	vec2 uphill = place.slope / rise;
-	vec2 along = vec2(-uphill.y, uphill.x);
-	float stretch = inversesqrt(1.0 + rise * rise);
-	vec2 q = vec2(dot(place.p, along), (dot(place.p, uphill) + rise * place.height) * stretch);
+// Shares of the projections from above (y), along x and along z for a surface of this slope: the
+// components of its normal to the fourth power, less a floor, so faint projections are not fetched.
+vec3 floorProjectionWeights(vec2 slope) {
+	vec3 normal = normalize(vec3(-slope.x, 1.0, -slope.y));
+	vec3 w = max(pow(abs(normal), vec3(FLOOR_PROJECTION_SHARPNESS)) - FLOOR_PROJECTION_FLOOR, vec3(0.0));
+	return w / max(w.x + w.y + w.z, 1e-5);
+}
+
+// Fetch from the side: `across` is the world axis along the wall (x or z), v the height in metres.
+// The relief of the scan turns into a slope of the ground: along the wall, and up it towards the side
+// the ground rises to.
+FloorTexel floorFromSide(int layer, FloorPlace place, bool alongX, float facing, float tile, float soft) {
+	float across = alongX ? place.p.x : place.p.y;
+	vec2 q = vec2(across, place.height);
 	mat2 grad;
 	for (int k = 0; k < 2; k++) {
 		vec2 d = place.grad[k];
-		float dh = dot(place.slope, d);
-		grad[k] = vec2(dot(d, along), (dot(d, uphill) + rise * dh) * stretch);
+		grad[k] = vec2(alongX ? d.x : d.y, dot(place.slope, d));
 	}
 	FloorTexel t = floorDetiled(layer, q, grad, tile, floorDetileShare(layer, q, tile), soft);
-	t.slope = along * t.slope.x + uphill * t.slope.y;
+	float up = -sign(facing) * t.slope.y;
+	t.slope = alongX ? vec2(t.slope.x, up) : vec2(up, t.slope.x);
 	return t;
 }
 
-// The scan of `layer` at a place: from above, along the wall where it is steep, the mean far away.
+// Weighted sum of two texels whose weights are wa and wb.
+FloorTexel floorAdd(FloorTexel a, float wa, FloorTexel b, float wb) {
+	return floorMix(a, b, wb / max(wa + wb, 1e-5));
+}
+
+// The scan of `layer` at a place: from above, from the sides where it is steep, the mean far away.
 FloorTexel floorSample(int layer, FloorPlace place) {
 	if (place.far >= 1.0) {
 		return floorMeanTexel(layer);
 	}
 	float tile = floorTile(layer);
 	float soft = floorSoftness(place.footprint, tile);
-	float steep = floorSteepness(place.slope);
+	vec3 w = floorProjectionWeights(place.slope);
 	FloorTexel t;
-	if (steep < 1.0) {
+	float sum = 0.0;
+	if (w.y > 0.0) {
 		t = floorDetiled(layer, place.p, place.grad, tile, floorDetileShare(layer, place.p, tile), soft);
+		sum = w.y;
 	}
-	if (steep > 0.0) {
-		FloorTexel wall = floorAlongWall(layer, place, tile, soft);
-		t = steep >= 1.0 ? wall : floorMix(t, wall, steep);
+	if (w.z > 0.0) {
+		// Facing along z: the wall runs along x.
+		FloorTexel side = floorFromSide(layer, place, true, -place.slope.y, tile, soft);
+		t = sum > 0.0 ? floorAdd(t, sum, side, w.z) : side;
+		sum += w.z;
+	}
+	if (w.x > 0.0) {
+		FloorTexel side = floorFromSide(layer, place, false, -place.slope.x, tile, soft);
+		t = sum > 0.0 ? floorAdd(t, sum, side, w.x) : side;
 	}
 	if (place.far > 0.0) {
 		t = floorMix(t, floorMeanTexel(layer), place.far);

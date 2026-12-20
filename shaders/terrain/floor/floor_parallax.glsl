@@ -13,9 +13,11 @@ const float FLOOR_PARALLAX_END = 7.0;
 // The place where the view ray meets the scan `layer`, `amount` 0..1 of its relief (the opacity of
 // the layer). view: unit vector from the ground to the eye.
 FloorPlace floorParallax(FloorPlace place, int layer, vec3 view, float distanceToEye, float amount) {
-	float fade = 1.0 - smoothstep(FLOOR_PARALLAX_START, FLOOR_PARALLAX_END, distanceToEye);
+	// It marches the scan from above: on steeper ground, where the sides are fetched too, it fades
+	// out (continuously, so the scan does not jump where it ends).
+	float fade = (1.0 - smoothstep(FLOOR_PARALLAX_START, FLOOR_PARALLAX_END, distanceToEye)) * (1.0 - floorSteepness(place.slope));
 	float depth = groundFloorMeanSurface(layer).w * groundFloorTiling() * fade * amount;
-	if (!groundFloorParallax() || depth < 0.002 || view.y <= 0.0 || floorSteepness(place.slope) > 0.0) {
+	if (!groundFloorParallax() || depth < 0.002 || view.y <= 0.0) {
 		return place;
 	}
 	// Ground shift of the ray per metre of depth, bounded at grazing angles.
