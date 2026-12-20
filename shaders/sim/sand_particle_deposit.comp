@@ -2,7 +2,9 @@
 // Adds the height changes of this frame (sand_deposit.glsl) to the main sand grid and clears them,
 // within the dirty box of cells. Where the fine relief takes the changes of a cell over, the
 // change also goes into RG32_HIDDEN and the tile is handed over: the fine relief takes the blurred
-// share out again and puts the exact shape in (relief_refine.comp, same frame).
+// share out again and puts the exact shape in (relief_refine.comp, same frame). The soil tracer
+// follows as on the main grid (sand_evolve.comp): a cut lays open the layer below, soil down to the
+// depth of the ground map and sand below it, and landed grains cover the soil as sand.
 //
 // Push constants: none.
 // Dispatch: indirect, words[SAND_WORD_COARSE_DEPOSIT_ARGS] (8 x 8 invocations per group over the
@@ -11,8 +13,27 @@
 #define SAND_PARTICLES_WRITABLE
 #include "sand_deposit.glsl"
 #include "sim_common.glsl"
+#include "sim_params.glsl"
+#include "sand_law.glsl"
+#include "ground_soil.glsl"
+#include "soil_law.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
+
+// The soil share of a cell whose surface changed by `change` metres to `height`, in both halves of the
+// tracer (as the height): what was cut lays open the layer below, what landed is sand.
+void storeSoilAfter(ivec2 cell, float change, float height) {
+	float soil = soilTracer(cell);
+	if (change < 0.0) {
+		vec2 uv = (vec2(cell) + 0.5) / float(gridSize());
+		float origin = textureLod(uSimRg32[RG32_ORIGIN], uv, 0.0).x;
+		soil = mix(soil, soilBelow(uv, origin - height), min(-change / SOIL_LAYER, 1.0));
+	} else {
+		soil = soilMix(soil, vec4(change, 0.0, 0.0, 0.0), vec4(0.0));
+	}
+	imageStore(iSoil[0], cell, vec4(soil));
+	imageStore(iSoil[1], cell, vec4(soil));
+}
 
 void main() {
 	uvec2 low = uvec2(sandParticleControl.words[SAND_WORD_APPLY_BOX], sandParticleControl.words[SAND_WORD_APPLY_BOX + 1u]);
@@ -33,7 +54,9 @@ void main() {
 
 	float texel = sandChangeTexel();
 	float change = float(steps) * SAND_CHANGE_STEP * (texel * texel) / (cellSize() * cellSize());
-	storeSandHeight(cell, loadT(cell).r + change);
+	float height = loadT(cell).r + change;
+	storeSandHeight(cell, height);
+	storeSoilAfter(cell, change, height);
 	if (sandFineCell(cell)) {
 		vec4 hidden = imageLoad(iSimRg32[RG32_HIDDEN_STORE], cell);
 		imageStore(iSimRg32[RG32_HIDDEN_STORE], cell, vec4(hidden.x + change, hidden.yzw));

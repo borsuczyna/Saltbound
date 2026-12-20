@@ -9,6 +9,7 @@
 use glam::{Vec2, Vec3};
 
 use super::pour::SandPour;
+use crate::sim::sand_grid::roots::RootMap;
 use crate::sim::sand_grid::tools::SandMound;
 
 /// Sand thrown out of a crater, as the physics reports it.
@@ -62,6 +63,16 @@ pub fn throw_out(c: &SandCrater, ground: f32) -> ([SandMound; RING], SandPour) {
 		random_speed: c.velocity.length() * if c.moisture < 0.08 { 0.45 } else { 0.25 },
 	};
 	(hollows, launch)
+}
+
+/// The crater as the roots of the trees leave it: its volume shrinks with the strongest hold over
+/// the ring its hollows are taken from, and nothing is thrown out where they hold it all.
+pub fn held_by_roots(c: &SandCrater, roots: &RootMap) -> Option<SandCrater> {
+	let ring = 1.15 * c.radius;
+	let around = (0..RING).map(|k| c.at + Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_3) * ring);
+	let hold = around.fold(roots.hold_at(c.at), |most, point| most.max(roots.hold_at(point)));
+	let volume = c.volume * (1.0 - hold);
+	(volume > 1e-6).then_some(SandCrater { volume, ..*c })
 }
 
 #[cfg(test)]

@@ -4,9 +4,10 @@
 // releases them.
 //
 // Modes (p0.x):
-//   0 EMIT:    on the cut frame, fills the cut volume (round footprint x captured ground surface)
-//              with the clump's grains at rest in the particle slots reserved by the cut. Grain i
-//              takes R3 sample i: (radius^2, azimuth, height fraction) in the cut. Its volume is
+//   0 EMIT:    on the cut frame, fills the cut volume (round footprint x captured ground surface,
+//              down to the cut's bowl or flat bottom) with the clump's grains at rest in the particle
+//              slots reserved by the cut. Grain i takes R3 sample i: (radius^2, azimuth, height
+//              fraction) in the cut. Its volume is
 //              the cut volume / count, its moisture and material anchor those of the spot it came
 //              from. Dispatch: SAND_CLUMP_MAX_GRAINS / 256 groups (surplus invocations exit).
 //   1 HOLD:    every held grain is pulled towards its home in the ball by a damped spring (sand
@@ -80,7 +81,9 @@ void emitGrain(SandClump clump, int slot, uint grainIndex) {
 	vec2 worldXZ = sandClumpCutToWorld(local, clump.extra);
 	vec2 planeSlope = clump.material.zw;
 	float bottom = clump.ground.x - clump.shape.z + dot(planeSlope, worldXZ - clump.extra.xy);
-	float height = bottom + unitSample.z * max(surface.r, 0.0);
+	// Between the ground and the cut below it, which rises to the ground along its wall.
+	float depth = sandClumpCutDepthShare(-sandClumpShapeDistance(local, clump.shape), clump.shape.x, clump.cloud.y);
+	float height = bottom + max(surface.r, 0.0) * (1.0 - depth * (1.0 - unitSample.z));
 
 	float volume = clump.velocity.w / float(clump.emission.y);
 	sandParticleEmitHeld(clump.emission.x + grainIndex, vec3(worldXZ.x, height, worldXZ.y), volume, surface.g, worldXZ,

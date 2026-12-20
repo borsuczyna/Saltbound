@@ -90,6 +90,12 @@ void applySoil(inout SandSurface surface, SandField field, vec2 p, mat2 grad, fl
 	if (cover <= 0.0 && litter <= 0.01) {
 		return;
 	}
+	// Dug out or buried, the litter is gone: a pit shows the sand (or soil) it was dug into.
+	float surfaceHeight = floorSurfaceHeight(field, p, fine);
+	litter *= floorLitterLeft(p, surfaceHeight);
+	if (cover <= 0.0 && litter <= 0.01) {
+		return;
+	}
 	float humus = soilHumusPatch(p, canopy);
 	SandSurface procedural = surface;
 	if (strength < 1.0 && cover > 0.0) {
@@ -100,7 +106,7 @@ void applySoil(inout SandSurface surface, SandField field, vec2 p, mat2 grad, fl
 		return;
 	}
 	SandSurface scanned = surface;
-	applyForestFloor(scanned, field, p, grad, fine, damp, saturated, film, floorShares(field, cover, humus, litter), parallax);
+	applyForestFloor(scanned, field, p, grad, fine, surfaceHeight, damp, saturated, film, floorShares(field, cover, humus, litter), parallax);
 	surface = strength >= 1.0 ? scanned : mixSandSurface(procedural, scanned, strength);
 }
 

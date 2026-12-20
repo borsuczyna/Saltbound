@@ -21,6 +21,8 @@ pub const ORIGIN_CELLS: u32 = 1024;
 pub const WINDOW_CELLS: u32 = 96;
 /// Most texels per side of the body map (swash BodyMaps `wide`).
 pub const BODY_CELLS: u32 = 2048;
+/// Texels per side of the root hold map (16 cm), drawn on the CPU from the planting.
+pub const ROOT_CELLS: u32 = 1024;
 
 /// Slots of the four arrays, mirroring `sim_images.glsl` (some are only used by shaders).
 #[allow(dead_code)]
@@ -36,7 +38,8 @@ pub mod slot {
 	pub const R32_DAMP: usize = 2;
 	pub const R32_SAND: usize = 4;
 	pub const R32_SEEPAGE: usize = 6;
-	pub const R32_COUNT: usize = 7;
+	pub const R32_ROOTS: usize = 7;
+	pub const R32_COUNT: usize = 8;
 
 	pub const RG32_FREE: usize = 0;
 	pub const RG32_BASE: usize = 1;
@@ -164,6 +167,7 @@ impl SimImages {
 				make(sand, r32, 1),
 				make(sand, r32, 1),
 				make(water / 2, r32, 1),
+				make(ROOT_CELLS, r32, 1),
 			],
 			rg32: vec![
 				make(water, rg32, 1),

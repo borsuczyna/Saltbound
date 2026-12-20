@@ -115,16 +115,23 @@ Design requested by the user: the held sand is neither a rigid block nor loose b
 released it is still that ball, but it behaves 100% like particles. Clump and particles are ONE
 lifecycle:
 
-- Cut: always round (disc in dry sand, taller cylinder in wet sand), one frame, exact removed
-  volume through the change images, walls that run out smoothly. It holds no more than hands do
-  (swash `law.ts`): a dry handful of 0.3 l, or damp sand (moisture from 0.08) for a ball of 12 cm. The cut volume is emitted at once as N particles in
+- Cut: always round, one frame, exact removed volume through the change images, walls that run out
+  smoothly (`sandClumpCutDepthShare`): over the whole radius in dry sand, a bowl that stands at the
+  dry angle of repose (34 degrees at its steepest), over a third of it where the sand holds together
+  (a flat-bottomed disc, a taller cylinder in wet sand). It holds no more than hands do (swash
+  `law.ts`, the volume counted with the wall): a scoop of two hands of dry sand, 2.5 l at most (2.3 l
+  at the default brush, a hole as wide as a damp one; swash's one hand closes on 0.3 l), or damp sand
+  (moisture from 0.08) for a ball of 12 cm. Nothing is cut where the roots of a tree hold the sand
+  (see "Root plates"). The cut also updates the soil tracer (`sand_particle_deposit.comp`): the layer
+  below is laid open, landed grains cover the soil as sand. The cut volume is emitted at once as N particles in
   state HELD (volume = cut volume / N, moisture and material anchor of the spot each came from),
   tagged with the clump (`SandParticle.tag`: slot + 1, grain index, anchor flag, cut serial).
 - Held: the particle system keeps HELD particles alive (compaction, sun-space shadow map) but gives
   them no physics; `sand_clump_grains.comp` springs them into a lumpy ball at the hold point. The
   ball is the cut rolled up: its top surface becomes the skin (equal-area disc -> sphere mapping),
   deeper sand goes deeper (equal-volume shells), so the material stays coherent.
-- A dry handful runs out between the fingers while held, at Beverloo's 77 g/s (16 mm gap).
+- A dry scoop runs out between the fingers while held, at Beverloo's 77 g/s (16 mm gap): a full
+  scoop pours for about 45 s.
 - Release: HELD -> FLYING; the handful fans out as it leaves the hand (swash `SandFlight.launch`:
   dry +-0.5 rad and 45 % speed spread, damp +-0.25 rad and 25 %, a push all around when let fall).
   Nothing is copied or re-emitted; fall, impact, spreading, rock sliding, residue and the exact
@@ -166,6 +173,18 @@ may be touched by every owner, but only with small, additive edits in clearly se
   than 4 cm or on a stone.
 - Craters: a heavy impact (`physics::events::Crater`) takes its volume out in six hollows around
   the print (more in front) and throws the same volume as grains (`sim::sand::craters`).
+- Root plates (`src/sim/sand_grid/roots.rs`, `shaders/common/sand_roots.glsl`): no digging under
+  the trees. Every palm, young palm and shrub holds the sand around its foot: fully within its foot
+  radius plus 0.35 m (palms; young palms 0.2 m; shrubs have no trunk: hibiscus 0.25 m, naupaka
+  0.13 m, the stems scaled with the plant), running out smoothly over another 0.5 / 0.35 / 0.35 / 0.25 m. The plates are
+  drawn on the CPU at every planting into a 1024^2 hold map (`R32_ROOTS`, 16 cm texels, uploaded by
+  `Renderer::set_root_map`). The spade takes nothing there (`sandOpDelta`), the push fades with
+  the strongest hold under its dent (`sand_touch.comp`, the whole dent so it stays volume-neutral),
+  the hands cut nothing (`carveTexel`), craters throw out less (`craters::held_by_roots`, on the CPU
+  copy), and the sand law makes held sand stand rigid from half the hold on, slide slower below it,
+  and wash away at 5 % (`sandRootStrength`, `rootErodibility` in sand_evolve and relief_refine).
+  Sand heaped more than 2-10 cm above the undisturbed surface (RG32_ORIGIN) is not held: it can be
+  dug and slides as loose sand. What is taken is booked as stored, so the volume stays exact.
 - Running water wipes the relief (swash `sandsim_wipe`, curvature diffusion and decay; banked
   tiles lose what the ground's wipe counter gained while they were away) and levels the main
   grid with its bed load; both follow the Levelling slider.

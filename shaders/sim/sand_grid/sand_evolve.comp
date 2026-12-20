@@ -6,7 +6,8 @@
 // (Culmann strength of damp, packed or loose sand; sand squeezed out from below bodies), sand in
 // transit around bodies near the visitor, the beach recovering its profile under running water, and
 // the state: moisture from the water, the ground water and drying, the water film, ripples and
-// packing. Soil travels with the sand and holds it (soil_evolve.glsl, soil_law.glsl).
+// packing. Soil travels with the sand and holds it (soil_evolve.glsl, soil_law.glsl), and so do the
+// roots of the trees (root_evolve.glsl).
 //
 // Writes what the tools did to each cell into RG32_HIDDEN (r; g: what slid), which the fine relief
 // shows at its exact shape or cancels (shaders/sim/sand_relief/relief_refine.comp).
@@ -86,6 +87,9 @@ void main() {
 			force.crit = sandFirm(force.crit) * (1.0 - loosened);
 			force.rate = mix(force.rate, min(even * 4.0, 0.2), loosened);
 		}
+		// The roots of a tree hold the sand around its trunk (root_evolve.glsl).
+		wRoots[k] = sandRootHold(uv, h);
+		force = sandRootStrength(force, wRoots[k]);
 		float roof = SAND_OPEN;
 		if (frozen) {
 			roof = SAND_FROZEN;

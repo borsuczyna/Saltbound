@@ -47,6 +47,10 @@ fn plant_flora(renderer: &mut Renderer, game: &mut Game, island: &Island, librar
 	println!("flora: {} plants and tussocks, {} trunk colliders", planting.plants.len(), planting.trunks.len());
 	renderer.set_flora(library, &planting, &game.flora);
 	game.attach_flora(&planting);
+	// ---- Root plates ---- no digging under the trees
+	let roots = crate::sim::sand_grid::roots::RootMap::plant(library, &planting.plants, crate::sim::images::ROOT_CELLS as usize, DOMAIN_SIZE);
+	renderer.set_root_map(&roots);
+	game.roots = roots;
 }
 
 /// Compile-time parse of the build timestamp (seconds) used to identify the running binary.

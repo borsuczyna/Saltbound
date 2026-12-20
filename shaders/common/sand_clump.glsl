@@ -82,7 +82,7 @@ const float SAND_CLUMP_PACKING = 0.7;
 
 struct SandClump {
 	vec4 position;  // xyz world centre of the ball (held) or of the grains (tracking), w = state
-	vec4 cloud;     // x = ball radius (m), y = reserved, z = lump seed, w = grain count
+	vec4 cloud;     // x = ball radius (m), y = share of the radius over which the cut wall runs out, z = lump seed, w = grain count
 	vec4 shape;     // cut footprint: x = half extent x (radius), y = half extent z, z = thickness, w = kind
 	vec4 velocity;  // xyz centre velocity (m/s), w = sand volume removed by the cut (m^3)
 	vec4 extra;     // xy = world xz of the cut centre, z = cut yaw (rad), w = surface half extent (m)
@@ -306,6 +306,20 @@ float sandClumpShapeDistance(vec2 local, vec4 shape) {
 	return (radius - 1.0) * min(shape.x, shape.y);
 }
 
+// Share of the full depth of a cut at a point `inside` metres within its outline: the wall runs
+// out smoothly (no slope at the rim nor at the foot) over `bevel` of the radius, the bottom is flat.
+float sandClumpCutDepthShare(float inside, float radius, float bevel) {
+	float t = clamp(inside / max(bevel * radius, 1e-5), 0.0, 1.0);
+
+	return t * t * (3.0 - 2.0 * t);
+}
+
+// Volume of such a cut over that of the cylinder pi r^2 h: 1 - b + 0.3 b^2 for a wall share b (a
+// bowl, b = 1, holds 0.3 of the cylinder).
+float sandClumpCutVolumeShare(float bevel) {
+	return 1.0 - bevel + 0.3 * bevel * bevel;
+}
+
 // Uniform point in the footprint from two uniform numbers: polar mapping scaled by the outline
 // radius per direction (exact for the disc).
 vec2 sandClumpFootprintPoint(vec2 unitSample, vec4 shape) {
@@ -335,9 +349,12 @@ vec3 sandClumpProxyRadii(SandClump clump) {
 
 // Damp sand from this moisture on holds together as a ball; drier sand is a handful that runs.
 const float SAND_BALL_MOISTURE = 0.08;
-// The largest ball a pair of hands makes, m of radius, and the most a hand holds of dry sand, m3.
+// The largest ball a pair of hands makes, m of radius.
 const float SAND_BALL_LARGEST = 0.12;
-const float SAND_HANDFUL = 0.3e-3;
+// The most two cupped hands scoop of dry sand, m3. Swash lets one hand close on 0.3 l; the player
+// scoops with both hands and a full scoop leaves a hole as wide as a damp one (sand_clump_plan.glsl),
+// which then runs out between the fingers (SAND_HAND_OUTFLOW).
+const float SAND_DRY_SCOOP = 2.5e-3;
 // Dry sand running out of a closed hand, m3/s: Beverloo's law for the 16 mm gap between the fingers
 // (Mankoc et al. 2007), C rho_b sqrt(g) (D - k d)^2.5 with C 0.58, k 2.9 and grains of 0.3 mm,
 // 77 g/s at a bulk density of 1500 kg/m3.

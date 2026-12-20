@@ -129,6 +129,9 @@ volume as grains. `RockSandFrame` and `src/world/rocks/sand_contact.rs` are gone
   Anything that edits the main sand grid from outside must write both halves of the height pair and
   wake the tile (`storeSandHeight`); inside the window it also hands the change to the relief
   (`sandHandOverTile`, `RG32_HIDDEN`).
+- `R32_ROOTS` (r32f slot 7, 1024^2, 16 cm): hold of the roots of the trees on the sand, 0..1, drawn on
+  the CPU at every planting (`sand_grid::roots`, `shaders/common/sand_roots.glsl`): no tool digs
+  there and the sand stands (see "Tools, prints and wash" in `docs/sand_architecture.md`).
 - `RG32_HIDDEN` (rg32f, sampled slot 4, storage slot 9): what the tools (r) and the slide (g) did to
   each awake cell in this step, which the relief replaces by the exact shape.
 - `RGBA16_BODIES_FINE` (slot 14): r undersides of all bodies, g the tops of fixed ones below the
@@ -173,8 +176,9 @@ a half cells.
 ## Known gaps
 
 - Rills (swash `Rills.ts`) need the pail's pour of water (`Bucket.ts`), which Saltbound lacks.
-- Sand in hand keeps our GPU clump of particle grains: the hand laws (dry handful, Beverloo
-  trickle, damp ball limit, fan-out on release) are ported, but a damp ball does not grow while
+- Sand in hand keeps our GPU clump of particle grains: the hand laws (Beverloo trickle, damp ball
+  limit, fan-out on release) are ported, the dry handful is a two-hand scoop of up to 2.5 l (swash
+  0.3 l, which left a tiny hole), but a damp ball does not grow while
   pressed (swash: 2.5 to 12 cm at 2.4 cm/s in 12 classes, it takes its size at once), is not set
   down as a packed lump (`Tools.ts` `lump`), and the grab is not a Rapier body.
 - The soft dig and pour brushes are normalised by the closed integral of the brush, exact to the

@@ -13,6 +13,17 @@
 
 layout(local_size_x = 16) in;
 
+// What the roots let a dent of `radius` around p take: the least over its middle and its outline.
+float dentRootGive(vec2 p, float radius) {
+	float give = sandRootGive(p, sampleHeight(p / pDomain() + 0.5));
+	for (int i = 0; i < 8; i++) {
+		float angle = 0.78539816 * float(i);
+		vec2 q = p + radius * vec2(cos(angle), sin(angle));
+		give = min(give, sandRootGive(q, sampleHeight(q / pDomain() + 0.5)));
+	}
+	return give;
+}
+
 void main() {
 	uint k = gl_GlobalInvocationID.x;
 	if (k >= sandOpCount()) {
@@ -40,6 +51,9 @@ void main() {
 	}
 	if (kind == SAND_PRESS || kind == SAND_GROOVE) {
 		gain = (1.0 - 0.3 * soaked + 0.25 * max(dry, loose)) * firm;
+		// No furrow where the roots of a tree hold the sand: the whole dent fades with the strongest
+		// hold under it, so it still moves as much sand to its banks as it takes.
+		gain *= dentRootGive(p, sandOpB(k).x);
 	}
 	if (kind == SAND_FOOT) {
 		// Dry sand gives way and buries the toes, saturated sand only dents.

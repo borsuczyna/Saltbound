@@ -8,7 +8,8 @@
 //                   so the clump renders as exactly the ground it came from.
 //                   Dispatch: (SAND_CLUMP_SURFACE_SIZE / 16)^2 groups.
 //   mode 1 CARVE:   a single workgroup lowers the surface on every texel of the fine relief inside
-//                   the footprint to the clump bottom (respecting bedrock) through the change
+//                   the footprint to the clump bottom (respecting bedrock and the roots of the
+//                   trees, sand_roots.glsl) through the change
 //                   images (sand_deposit.glsl): the main grid takes the change over in this frame
 //                   and the fine relief shows the exact cut. It sums the removed volume exactly
 //                   in the same integer steps and writes the clump record (ball radius and grain
@@ -26,6 +27,7 @@
 #define SAND_PARTICLES_WRITABLE
 #include "sand_deposit.glsl"
 #include "sand_clump_plan.glsl"
+#include "sand_roots.glsl"
 
 layout(local_size_x = 16, local_size_y = 16) in;
 
@@ -66,17 +68,14 @@ void capture(ClumpCutPlan plan) {
 	imageStore(iClumpSurface, ivec3(texel, surfaceLayer()), vec4(topHeight, field.moisture, field.disturbance, field.rippleAmplitude));
 }
 
-// Share of the outer footprint over which the hands' cut rises back to the ground: the walls of a
-// scooped handful run out smoothly (zero slope at the rim) instead of standing as a cut cylinder.
-const float CUT_BEVEL = 0.35;
-
 // Lowers one texel inside the footprint, `inside` metres from its outline; returns the removed height
-// in change steps.
+// in change steps. The walls of the scoop run out smoothly (zero slope at the rim) over the wall share
+// of the plan, and the hands take nothing where the roots of a tree hold the sand.
 uint carveTexel(ClumpCutPlan plan, ivec2 texel, vec2 worldXZ, float inside) {
 	float height = sandSurfaceHeight(worldXZ);
 	float bedrock = simSandFloor(worldToUv(worldXZ));
-	float t = clamp(inside / (CUT_BEVEL * plan.shape.x), 0.0, 1.0);
-	float cut = mix(height, clumpCutBottomHeight(plan, worldXZ), t * t * (3.0 - 2.0 * t));
+	float share = sandClumpCutDepthShare(inside, plan.shape.x, plan.bevel) * sandRootGive(worldXZ, height);
+	float cut = mix(height, clumpCutBottomHeight(plan, worldXZ), share);
 	float floorHeight = max(cut, bedrock);
 	uint steps = uint(max(height - floorHeight, 0.0) / SAND_CHANGE_STEP);
 	sandChangeAt(texel, -int(steps));
@@ -93,7 +92,7 @@ void writeClumpRecord(ClumpCutPlan plan, float volume) {
 
 	SandClump clump;
 	clump.position = vec4(plan.centre.x, plan.groundHeight - 0.5 * plan.shape.z, plan.centre.y, SAND_CLUMP_STATE_HELD);
-	clump.cloud = vec4(ballRadius, 0.0, float(serial % 977u) * 0.61803, float(grainCount));
+	clump.cloud = vec4(ballRadius, plan.bevel, float(serial % 977u) * 0.61803, float(grainCount));
 	clump.shape = plan.shape;
 	clump.velocity = vec4(0.0, 0.0, 0.0, volume);
 	clump.extra = clumpCutFrame(plan);
