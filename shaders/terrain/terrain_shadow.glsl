@@ -43,7 +43,7 @@ float terrainSunShadowFrom(vec3 worldPos, vec3 normal, float startTravel) {
 			break;
 		}
 
-		float clearance = samplePos.y - texture(uT, uv).x;
+		float clearance = samplePos.y - simSandHeight(uv);
 		// Distance from the surface to the ray, perpendicular to the sun direction.
 		float perpendicular = clearance * elevationCos;
 		float penumbra = max(travel * SHADOW_PENUMBRA_ANGLE, SHADOW_MIN_PENUMBRA);

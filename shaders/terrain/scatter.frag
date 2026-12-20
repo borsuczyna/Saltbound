@@ -42,7 +42,7 @@ void main() {
 	float grain = sandGradientNoise(3.0*q.xz+seed);
 	n = normalize(basis*(n+0.18*vec3(grain,0,-grain)));
 	vec2 bedUV = ptUV(p);
-	vec2 bed = textureLod(uT,bedUV,0.0).rg;
+	vec2 bed = vec2(simSandHeight(bedUV), simSandState(bedUV).x);
 	float wet = smoothstep(0.15,0.9,bed.g);
 	float depth = max(0.0,bed.x+simWaterDepth(bedUV)-p.y);
 	albedo *= (1.0+0.23*grain)*(1.0-0.32*wet);

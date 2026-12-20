@@ -33,7 +33,6 @@ pub fn sources<'a>(
 		ocean_spectrum: &ocean.spectrum,
 		ocean_displacement: &ocean.displacement,
 		ocean_normal: &ocean.normal,
-		terrain: [&sim.terrain[0], &sim.terrain[1]],
 		counters: &sim.counters,
 		scene_color: &targets.scene_color,
 		scene_depth: &targets.scene_depth,
@@ -54,6 +53,7 @@ pub fn sources<'a>(
 		sand: &sim.sand,
 		// ---- Simulation core ----
 		sim_params: &sim.params,
+		sand_tiles: &sim.sand_tiles,
 		sim_images: &sim.images,
 		// ---- Audio ----
 		acoustic_bins,

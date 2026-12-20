@@ -121,7 +121,11 @@ impl Panel {
 					ui.slider("Wet sheen",0.0,1.5,&mut e.beach[3]);
 					ui.separator();
 					ui.slider("Brush (m)",0.25,3.0,&mut game.brush_radius);
-					ui.slider("Avalanche rate",0.01,0.20,&mut sim.avalanche_rate);
+					ui.slider("Transport by water",0.0,3.0,&mut sim.sand_transport);
+					ui.slider("Scour around solids",0.0,3.0,&mut sim.sand_scour);
+					ui.slider("Levelling",0.0,1.0,&mut sim.sand_levelling);
+					ui.slider("Recovery (s)",60.0,3600.0,&mut sim.sand_recovery);
+					ui.slider("Water film (s)",1.0,20.0,&mut sim.sand_film_time);
 					ui.separator();
 					if ui.button("Reset sand and wave settings") {
 						e.beach=[1.0;4];

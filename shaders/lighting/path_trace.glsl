@@ -114,7 +114,7 @@ vec3 ptRadiance(vec3 o, vec3 d, bool includeWater, float dimension) {
 		vec2 uv = ptUV(p);
 		vec3 albedo = vec3(0.48,0.38,0.28);
 		if (h.kind == PT_BED) {
-			albedo = vec3(0.62,0.50,0.40)*mix(1.0,0.58,textureLod(uT,uv,0.0).g);
+			albedo = vec3(0.62,0.50,0.40)*mix(1.0,0.58,simSandState(uv).x);
 		}
 		if (h.kind == PT_ROCK) albedo = ptStoneColor(p);
 		float cosine = max(dot(n,sun),0.0);

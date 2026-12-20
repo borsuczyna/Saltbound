@@ -18,7 +18,7 @@ bool uvInDomain(vec2 uv) {
 
 // Bilinear sand height at a world XZ position.
 float sampleSandHeight(vec2 worldXZ) {
-	return texture(uT, worldToUv(worldXZ)).x;
+	return simSandHeight(worldToUv(worldXZ));
 }
 
 // Normal from central differences of the bilinear height, +-1 cell.

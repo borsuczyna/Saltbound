@@ -50,7 +50,7 @@ PairTexel loadPairTexel(ivec2 globalTexel) {
 	state.texel = globalTexel;
 	state.height = loadDetailHeight(globalTexel);
 	state.aux = loadDetailAux(globalTexel);
-	state.cell = imageLoad(iTsrc, detailTexelCell(globalTexel));
+	state.cell = loadT(detailTexelCell(globalTexel));
 
 	return state;
 }

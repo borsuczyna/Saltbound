@@ -8,6 +8,7 @@
 // One swell stage per solver substep, and one for the moment that is drawn.
 #define SWELL_DRAWN MAX_WATER_STEPS
 #define SAND_MAX_OPS 16
+#define SAND_MAX_MOVERS 64
 
 // The water solver's parameters of one substep (swash Water.ts, WaterParams).
 struct WaterStep {
@@ -27,21 +28,20 @@ struct SwellStage {
 
 // Sand (swash SandNext.ts, SandParams).
 struct SandStep {
-	vec4 a; // domain, cells, dx, dt
-	vec4 b; // sea level, film time, transport, levelling
-	vec4 c; // scour, recovery, pace, reach
-	vec4 d; // wake, frame (bits), wake all (bits), settle (bits)
-	vec4 e; // detail map centre x, z, half extent, bodies (bits)
-	vec4 f; // mover count (bits), transit side (bits), unused, unused
+	vec4 a; // domain (m), cells per side, dx (m), dt (s)
+	vec4 b; // sea level, film time (s), transport, levelling
+	vec4 c; // scour, recovery (s), pace, reach (m)
+	vec4 d; // wake (m), frame, wake all tiles (0/1), settle (0/1)
+	vec4 e; // bodies (0/1), movers, ops, unused
 };
 
 layout(std430, set=0, binding=150) readonly buffer SimParams {
 	WaterStep water[MAX_WATER_STEPS];
 	SwellStage swell[MAX_WATER_STEPS + 1];
 	SandStep sand;
-	vec4 toolCount;               // x = ops (bits)
-	vec4 tools[SAND_MAX_OPS * 3]; // see shaders/sim/sand/sand_tools.glsl
-	vec4 detail[4];               // see shaders/sim/sand/detail_common.glsl
+	vec4 tools[SAND_MAX_OPS * 3];   // operations of the sand tools, see sand_shapes.glsl
+	vec4 movers[SAND_MAX_MOVERS];   // bodies the sand settles around: centre xyz, reach (m)
+	vec4 motions[SAND_MAX_MOVERS];  // their velocity over the ground: xz (m/s), unused, unused
 } uSimParams;
 
 #endif

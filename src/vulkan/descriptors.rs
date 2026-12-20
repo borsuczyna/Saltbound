@@ -1,8 +1,8 @@
 //! The single global descriptor set layout shared by every pipeline.
 //!
-//! Binding numbers mirror `shaders/bindings.glsl`. The old sand terrain is ping-ponged through two
-//! descriptor set variants (terrain parity); the simulation core (bindings 150-158) keeps its
-//! ping-pong pairs in descriptor arrays and selects the slot with a parity mask instead.
+//! Binding numbers mirror `shaders/bindings.glsl`. The simulation core (bindings 150-159) keeps its
+//! ping-pong pairs in descriptor arrays and selects the slot with a parity mask, so one set serves
+//! every pass; passes still name the set variant they bind.
 
 use ash::vk;
 
@@ -10,7 +10,7 @@ use super::buffer::Buffer;
 use super::context::VulkanContext;
 use super::image::Image;
 
-pub const SET_VARIANTS: usize = 2;
+pub const SET_VARIANTS: usize = 1;
 
 /// Binding indices (must match bindings.glsl).
 pub mod binding {
@@ -30,9 +30,6 @@ pub mod binding {
 	pub const OCEAN_NORMAL_STORE: u32 = 13;
 	pub const OCEAN_DISPLACEMENT: u32 = 14;
 	pub const OCEAN_NORMAL: u32 = 15;
-	pub const TERRAIN_SRC: u32 = 20;
-	pub const TERRAIN_DST: u32 = 21;
-	pub const TERRAIN_SAMPLED: u32 = 22;
 	pub const COUNTERS: u32 = 32;
 	pub const SCENE_COLOR: u32 = 33;
 	pub const SCENE_DEPTH: u32 = 34;
@@ -103,6 +100,7 @@ pub mod binding {
 	pub const SIM_RG32_STORE: u32 = 156;
 	pub const SIM_RGBA16: u32 = 157;
 	pub const SIM_RGBA16_STORE: u32 = 158;
+	pub const SAND_TILES: u32 = 159;
 }
 
 /// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
@@ -119,7 +117,6 @@ pub struct BindingSources<'a> {
 	pub ocean_spectrum: &'a Image,
 	pub ocean_displacement: &'a Image,
 	pub ocean_normal: &'a Image,
-	pub terrain: [&'a Image; 2],
 	pub counters: &'a Buffer,
 	pub scene_color: &'a Image,
 	pub scene_depth: &'a Image,
@@ -140,6 +137,7 @@ pub struct BindingSources<'a> {
 	pub sand: &'a crate::sim::sand::SandResources,
 	// ---- Simulation core ----
 	pub sim_params: &'a Buffer,
+	pub sand_tiles: &'a Buffer,
 	pub sim_images: &'a crate::sim::images::SimImages,
 	// ---- Audio ----
 	pub acoustic_bins: &'a Buffer,
@@ -197,6 +195,7 @@ impl GlobalDescriptors {
 			add_array(SIM_RGBA16, Kind::COMBINED_IMAGE_SAMPLER, slot::RGBA16_COUNT as u32);
 			add_array(SIM_RGBA16_STORE, Kind::STORAGE_IMAGE, slot::RGBA16_COUNT as u32);
 			add_array(SIM_PARAMS, Kind::STORAGE_BUFFER, 1);
+			add_array(SAND_TILES, Kind::STORAGE_BUFFER, 1);
 		}
 		let mut add = |index: u32, kind: Kind| add_array(index, kind, 1);
 		add(GLOBALS, Kind::UNIFORM_BUFFER_DYNAMIC);
@@ -214,10 +213,6 @@ impl GlobalDescriptors {
 		for index in [OCEAN_DISPLACEMENT, OCEAN_NORMAL] {
 			add(index, Kind::COMBINED_IMAGE_SAMPLER);
 		}
-		for index in [TERRAIN_SRC, TERRAIN_DST] {
-			add(index, Kind::STORAGE_IMAGE);
-		}
-		add(TERRAIN_SAMPLED, Kind::COMBINED_IMAGE_SAMPLER);
 		add(COUNTERS, Kind::STORAGE_BUFFER);
 		for index in [SCENE_COLOR, SCENE_DEPTH, CAUSTICS, POST_A_SAMPLED, POST_B_SAMPLED] {
 			add(index, Kind::COMBINED_IMAGE_SAMPLER);
@@ -361,15 +356,15 @@ impl GlobalDescriptors {
 		unsafe { context.device.create_sampler(&info, None).unwrap() }
 	}
 
-	/// Index of the descriptor set variant for the terrain parity.
-	pub fn variant(terrain: usize) -> usize {
-		terrain
+	/// Index of the descriptor set every pass binds.
+	pub fn variant() -> usize {
+		0
 	}
 
 	/// Rewrites every set variant. Call at startup and after render targets are recreated.
 	pub fn write(&self, context: &VulkanContext, sources: &BindingSources) {
 		for variant in 0..SET_VARIANTS {
-			let resources = self.collect(sources, variant);
+			let resources = self.collect(sources);
 			let writes: Vec<_> = resources
 				.iter()
 				.map(|resource| match resource {
@@ -394,11 +389,7 @@ impl GlobalDescriptors {
 		}
 	}
 
-	fn collect(
-		&self,
-		sources: &BindingSources,
-		terrain_parity: usize,
-	) -> Vec<Resource> {
+	fn collect(&self, sources: &BindingSources) -> Vec<Resource> {
 		use binding::*;
 		use vk::DescriptorType as Kind;
 		let samplers = &self.samplers;
@@ -453,11 +444,6 @@ impl GlobalDescriptors {
 		list.push(sampled(OCEAN_DISPLACEMENT, sources.ocean_displacement, samplers.ocean));
 		list.push(sampled(OCEAN_NORMAL, sources.ocean_normal, samplers.ocean));
 
-		let terrain_src = sources.terrain[terrain_parity];
-		let terrain_dst = sources.terrain[1 - terrain_parity];
-		list.push(storage(TERRAIN_SRC, terrain_src));
-		list.push(storage(TERRAIN_DST, terrain_dst));
-		list.push(sampled(TERRAIN_SAMPLED, terrain_src, samplers.linear_clamp));
 		list.push(buffer(COUNTERS, Kind::STORAGE_BUFFER, sources.counters, vk::WHOLE_SIZE));
 		list.push(sampled(SCENE_COLOR, sources.scene_color, samplers.linear_clamp));
 		list.push(sampled(SCENE_DEPTH, sources.scene_depth, samplers.nearest_clamp));
@@ -516,6 +502,7 @@ impl GlobalDescriptors {
 		list.push(storage(ROCK_WETNESS_STORE, &rocks.wetness));
 		// ---- Simulation core ----
 		list.push(buffer(SIM_PARAMS, Kind::STORAGE_BUFFER, sources.sim_params, vk::WHOLE_SIZE));
+		list.push(buffer(SAND_TILES, Kind::STORAGE_BUFFER, sources.sand_tiles, vk::WHOLE_SIZE));
 		let sampled_views = sources.sim_images.sampled_views();
 		let storage_views = sources.sim_images.storage_views();
 		let sampled_bindings = [SIM_RGBA32, SIM_R32, SIM_RG32, SIM_RGBA16];

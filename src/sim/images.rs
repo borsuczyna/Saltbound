@@ -19,8 +19,11 @@ pub const GROUND_CELLS: u32 = 1024;
 pub const ORIGIN_CELLS: u32 = 1024;
 /// Texels per side of the readback window around the player.
 pub const WINDOW_CELLS: u32 = 96;
+/// Most texels per side of the body map (swash BodyMaps `wide`).
+pub const BODY_CELLS: u32 = 2048;
 
-/// Slots of the four arrays, mirroring `sim_images.glsl`.
+/// Slots of the four arrays, mirroring `sim_images.glsl` (some are only used by shaders).
+#[allow(dead_code)]
 pub mod slot {
 	pub const RGBA32_WATER: usize = 0;
 	pub const RGBA32_DRIFT: usize = 2;
@@ -37,11 +40,10 @@ pub mod slot {
 
 	pub const RG32_FREE: usize = 0;
 	pub const RG32_BASE: usize = 1;
-	pub const RG32_HIDDEN: usize = 2;
-	pub const RG32_ORIGIN: usize = 3;
-	pub const RG32_SURFACE: usize = 4;
-	pub const RG32_SAMPLED: usize = 5;
-	pub const RG32_STORAGE: usize = 10;
+	pub const RG32_ORIGIN: usize = 2;
+	pub const RG32_SURFACE: usize = 3;
+	pub const RG32_SAMPLED: usize = 4;
+	pub const RG32_STORAGE: usize = 9;
 
 	pub const RGBA16_FOAM: usize = 0;
 	pub const RGBA16_ZONE: usize = 2;
@@ -52,12 +54,12 @@ pub mod slot {
 	pub const RGBA16_FRONTS: usize = 10;
 	pub const RGBA16_RAFT: usize = 11;
 	pub const RGBA16_SOLIDS: usize = 12;
-	pub const RGBA16_BODY_FINE: usize = 13;
-	pub const RGBA16_BODY_WIDE: usize = 14;
-	pub const RGBA16_COUNT: usize = 15;
+	pub const RGBA16_BODIES: usize = 13;
+	pub const RGBA16_COUNT: usize = 14;
 }
 
 /// Bits of the parity mask, one per ping-pong pair (`PAIR_*` in `sim_images.glsl`).
+#[allow(dead_code)]
 pub mod pair {
 	pub const WATER: u32 = 1 << 0;
 	pub const DRIFT: u32 = 1 << 1;
@@ -82,8 +84,6 @@ pub struct GridSizes {
 	pub front_block: u32,
 	/// Water cells per foam raft block (swash RAFT_BLOCK): blocks of about 37 cm.
 	pub raft_block: u32,
-	/// Texels per side of the body map around the player.
-	pub body_fine: u32,
 }
 
 impl GridSizes {
@@ -94,7 +94,6 @@ impl GridSizes {
 			sand,
 			front_block: if dx < 0.12 { 4 } else { 2 },
 			raft_block: ((0.375 / dx).round() as u32).max(2),
-			body_fine: 2048,
 		}
 	}
 
@@ -115,7 +114,6 @@ struct Entry {
 }
 
 pub struct SimImages {
-	pub sizes: GridSizes,
 	rgba32: Vec<Entry>,
 	r32: Vec<Entry>,
 	rg32: Vec<Entry>,
@@ -145,7 +143,6 @@ impl SimImages {
 		let rg32 = vk::Format::R32G32_SFLOAT;
 		let rgba16 = vk::Format::R16G16B16A16_SFLOAT;
 		let images = Self {
-			sizes,
 			rgba32: vec![
 				make(water, rgba32, 1),
 				make(water, rgba32, 1),
@@ -168,7 +165,6 @@ impl SimImages {
 			rg32: vec![
 				make(water, rg32, 1),
 				make(water, rg32, 1),
-				make(sand, rg32, 1),
 				make(ORIGIN_CELLS, rg32, 1),
 				make(water, rg32, SURFACE_MIPS),
 			],
@@ -186,8 +182,7 @@ impl SimImages {
 				make(blocks, rgba16, 1),
 				make(sizes.raft_blocks(), rgba16, 1),
 				make(water, rgba16, 1),
-				make(sizes.body_fine, rgba16, 1),
-				make(sand.min(2048), rgba16, 1),
+				make(sand.min(BODY_CELLS), rgba16, 1),
 			],
 		};
 		debug_assert_eq!(images.rgba32.len(), slot::RGBA32_COUNT);
@@ -223,6 +218,9 @@ impl SimImages {
 			// An empty solid map has inverted bounds (swash SolidMap clear value).
 			let empty = vk::ClearColorValue { float32: [-1000.0, -1000.0, -1000.0, 1000.0] };
 			let solids = &self.rgba16[slot::RGBA16_SOLIDS].image;
+			// An empty body map: no underside and no fixed top anywhere (swash BodyMaps clear value).
+			let no_bodies = vk::ClearColorValue { float32: [1000.0, 1000.0, 1000.0, 0.0] };
+			let bodies = &self.rgba16[slot::RGBA16_BODIES].image;
 			unsafe {
 				context.device.cmd_clear_color_image(
 					command_buffer,
@@ -230,6 +228,13 @@ impl SimImages {
 					vk::ImageLayout::GENERAL,
 					&empty,
 					&[solids.subresource_range()],
+				);
+				context.device.cmd_clear_color_image(
+					command_buffer,
+					bodies.image,
+					vk::ImageLayout::GENERAL,
+					&no_bodies,
+					&[bodies.subresource_range()],
 				);
 			}
 		});
@@ -245,10 +250,6 @@ impl SimImages {
 
 	pub fn rg32(&self, index: usize) -> &Image {
 		&self.rg32[index].image
-	}
-
-	pub fn rgba16(&self, index: usize) -> &Image {
-		&self.rgba16[index].image
 	}
 
 	/// Sampled views of the four arrays (full mip chains), in slot order.

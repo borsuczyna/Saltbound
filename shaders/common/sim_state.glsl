@@ -54,7 +54,7 @@ float simDamp(vec2 uv) {
 
 // Water film left on the sand after the swash drained, 0..1.
 float simSandFilm(vec2 uv) {
-	return 0.0;
+	return simSandState(uv).y;
 }
 
 // Column of suspended sand (m) equivalent to the stirred-up sand of the surf, for the light

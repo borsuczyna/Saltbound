@@ -22,7 +22,7 @@ impl Renderer {
 			self.context.device.wait_for_fences(&[self.frames[slot].in_flight], true, u64::MAX).unwrap();
 		}
 		let mut feedback = self.collect_feedback(slot);
-		self.simulation.plan(simulation_dt(input), &input.environment);
+		self.simulation.plan(simulation_dt(input), &input.environment, &input.tool);
 		feedback.acoustics = self.acoustics.collect(slot); // ---- Audio ----
 
 		let acquired = unsafe {
@@ -187,7 +187,8 @@ impl Renderer {
 			pour: input.sand_pour,
 		};
 		let params = &self.sim_resources.params;
-		self.simulation.record(&dispatcher, dt, &input.tool, &sand_scene, params, &mut |label| {
+		let tiles = &self.sim_resources.sand_tiles;
+		self.simulation.record(&dispatcher, dt, &input.tool, &sand_scene, params, tiles, &mut |label| {
 			profiler.mark(context, command_buffer, slot, label)
 		});
 		let variant = self.simulation.parity.variant();
@@ -247,7 +248,7 @@ impl Renderer {
 			command_buffer,
 			&mut self.readbacks[slot],
 			&sim.counters,
-			&sim.terrain[self.simulation.parity.terrain],
+			sim.images.rgba32(crate::sim::images::slot::RGBA32_WINDOW_SAND),
 			sim.images.rgba32(crate::sim::images::slot::RGBA32_WINDOW_WATER),
 			origin,
 		);

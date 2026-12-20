@@ -62,15 +62,14 @@ fn window_region(offset: (usize, usize)) -> vk::BufferImageCopy {
 		.image_extent(vk::Extent3D { width: WINDOW_SIZE as u32, height: WINDOW_SIZE as u32, depth: 1 })
 }
 
-/// Records copies of the counter buffer and the player window into `slot`: the terrain from
-/// `origin` of the sand grid, the water from the window the simulation packed on that grid
-/// (`Simulation::record_window`).
+/// Records copies of the counter buffer and the player window into `slot`: the sand and the water
+/// of the windows the simulation packed around `origin` of the sand grid (`Simulation::record_window`).
 pub fn record_copies(
 	context: &VulkanContext,
 	command_buffer: vk::CommandBuffer,
 	slot: &mut ReadbackSlot,
 	counters: &Buffer,
-	terrain: &crate::vulkan::Image,
+	sand_window: &crate::vulkan::Image,
 	water_window: &crate::vulkan::Image,
 	origin: (usize, usize),
 ) {
@@ -79,10 +78,10 @@ pub fn record_copies(
 		context.device.cmd_copy_buffer(command_buffer, counters.buffer, slot.counters.buffer, &[counter_region]);
 		context.device.cmd_copy_image_to_buffer(
 			command_buffer,
-			terrain.image,
+			sand_window.image,
 			vk::ImageLayout::GENERAL,
 			slot.terrain_window.buffer,
-			&[window_region(origin)],
+			&[window_region((0, 0))],
 		);
 		context.device.cmd_copy_image_to_buffer(
 			command_buffer,

@@ -1,7 +1,7 @@
 #version 450
 // Keeps the sand detail window and the sim heightfield T consistent. One invocation per sim cell
 // of the window; each owns its 8 x 8 detail texel block and its slot in iSandDetailSync, so the
-// passes never race. Bedrock, moisture and disturbance stay in T.
+// passes never race. Moisture, film, ripples and packing stay in the main grid.
 //
 // Push constants:
 //   p0 = (window origin cell x, z, previous origin cell x, z)
@@ -10,7 +10,7 @@
 //     mode 1 APPLY:   initialise entered blocks from the bicubic sim height; push coarse changes
 //                     (bilinear between cell centres) into the other blocks. Afterwards every block
 //                     mean equals its sim cell height exactly.
-//     mode 2 RESOLVE: average each block back into T (in place, iTsrc) and remember the value.
+//     mode 2 RESOLVE: average each block back into the main sand grid and remember the value.
 //                     Run after every detail edit of the frame. Lowered sand under standing water
 //                     keeps the water surface level (the void refills with water).
 // Dispatch: ceil(N_c / 8) x ceil(N_c / 8) x 1, N_c = detail texels per side / 8.
@@ -62,7 +62,7 @@ float blockMean(ivec2 cell) {
 }
 
 void measure(ivec2 cell, bool reset) {
-	float coarse = imageLoad(iTsrc, cell).r;
+	float coarse = loadT(cell).r;
 	ivec2 slot = detailCellSlot(cell);
 
 	if (reset || !wasInPreviousWindow(cell)) {
@@ -156,12 +156,11 @@ void apply(ivec2 cell) {
 
 void resolve(ivec2 cell) {
 	ivec2 slot = detailCellSlot(cell);
-	vec4 sand = imageLoad(iTsrc, cell);
 	float mean = blockMean(cell);
-	float change = mean - sand.r;
+	float change = mean - loadT(cell).r;
 
 	if (abs(change) > CHANGE_EPSILON) {
-		imageStore(iTsrc, cell, vec4(mean, sand.gba));
+		storeSandHeight(cell, mean);
 	}
 
 	imageStore(iSandDetailSync, slot, vec4(mean, 0.0, 0.0, 0.0));

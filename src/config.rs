@@ -10,13 +10,14 @@ pub enum Quality {
 }
 
 impl Quality {
-	/// Sand grid resolution (cells per side of the 160 m domain).
+	/// Cells per side of the main sand grid over the 160 m domain (swash grid.wgsl): 7.8 cm cells
+	/// on High and Ultra. A multiple of the 16-cell tile and at most 2048 (the tile list encoding).
 	pub fn sim_resolution(self) -> u32 {
 		match self {
-			Quality::Low => 512,
-			Quality::Medium => 1024,
-			Quality::High => 1024,
-			Quality::Ultra => 1536,
+			Quality::Low => 1024,
+			Quality::Medium => 1536,
+			Quality::High => 2048,
+			Quality::Ultra => 2048,
 		}
 	}
 
@@ -120,10 +121,16 @@ pub struct ScreenAoSettings {
 /// Physical parameters of the sand and water solvers.
 #[derive(Clone, Copy)]
 pub struct SimSettings {
-	pub avalanche_iterations: u32,
-	pub avalanche_rate: f32,
-	pub moisture_diffusion: f32,
-	pub disturbance_gain: f32,
+	/// Sand moved by running water, 1 = swash (Meyer-Peter & Mueller bed load).
+	pub sand_transport: f32,
+	/// Strength of the vortex that digs around solids standing in running water.
+	pub sand_scour: f32,
+	/// How strongly moving grains level the bed, relative to the bed load: wears prints away.
+	pub sand_levelling: f32,
+	/// Seconds of running water after which single marks have returned to the original profile.
+	pub sand_recovery: f32,
+	/// Seconds the shine of a water film lasts on the sand after the water has gone.
+	pub sand_film_time: f32,
 	/// Manning roughness of the bed (s / m^(1/3)).
 	pub manning_roughness: f32,
 	/// Viscosity against short, jittering waves (m^2/s), on converging flow only (swash `calm`).
@@ -148,10 +155,11 @@ pub struct SimSettings {
 impl Default for SimSettings {
 	fn default() -> Self {
 		Self {
-			avalanche_iterations: 4,
-			avalanche_rate: 0.12,
-			moisture_diffusion: 0.01,
-			disturbance_gain: 40.0,
+			sand_transport: 1.0,
+			sand_scour: 1.0,
+			sand_levelling: 0.3,
+			sand_recovery: 900.0,
+			sand_film_time: 6.0,
 			manning_roughness: 0.021,
 			short_wave_damping: 0.01,
 			boundary_strength: 1.0,

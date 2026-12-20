@@ -11,6 +11,7 @@
 
 #include "bindings.glsl"
 #include "sim_state.glsl"
+#include "sand_tiles.glsl"
 
 const float GRAV = 9.81;
 
@@ -51,9 +52,24 @@ vec2 cellToUv(ivec2 cell) {
 
 // ---- State loads (clamp-to-edge) -------------------------------------------
 
-// T: r = sand height, g = moisture, b = disturbance, a = bedrock height.
+// The main sand grid (shaders/sim/sand_grid) at a cell, as the detail passes read it:
+// r = sand height, g = moisture, b = looseness (0 grown or packed .. 1 poured), a = floor that is
+// not dug through. Only valid after the sand step of the frame (the parity of G.simGrid).
 vec4 loadT(ivec2 cell) {
-	return imageLoad(iTsrc, clampCell(cell));
+	ivec2 c = clampCell(cell);
+	float height = imageLoad(iSimR32[simSandSlot()], c).x;
+	vec4 state = imageLoad(iSimRgba16[simRead(RGBA16_SAND_STATE, PAIR_SAND_STATE)], c);
+
+	return vec4(height, state.x, clamp(state.w, 0.0, 1.0), simSandFloor(cellToUv(c)));
+}
+
+// Sets the height of a cell of the main grid from outside its passes (the detail window, particles):
+// into both halves of the height pair, so that a sleeping tile stays the same in both, and wakes the
+// tile, so that the sand settles around what was changed.
+void storeSandHeight(ivec2 cell, float height) {
+	imageStore(iSimR32[R32_SAND], cell, vec4(height));
+	imageStore(iSimR32[R32_SAND + 1], cell, vec4(height));
+	sandWakeTile(cell, gridSize());
 }
 
 // Water at the centre of a sand cell: r = depth, g = velocity x, b = velocity z.

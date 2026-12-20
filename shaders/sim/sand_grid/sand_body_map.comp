@@ -1,0 +1,82 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/sand/BodyMaps.ts (the `wide` and `fixedWide` maps)
+//
+// Where solid bodies touch the sand, over the whole domain on the sand grid (at most 2048 texels):
+// r = underside of the bodies at rest, g = underside of the bodies in motion, both in metres above
+// the undisturbed beach (small numbers keep the precision of 16 bits), b = the undisturbed beach
+// minus the top of the fixed boulders (the lowest value is the highest top); 1000 where there is
+// none. The water solver's solid map is too coarse for a print and has no separate underside for
+// resting bodies. swash rasterises the meshes with min blending; here every texel traces the rock
+// instances its world grid cell lists, vertically, through the signed distance atlas.
+//
+// A rock counts as moving while it has speed and until AFTERMATH seconds after it stopped
+// (RockInstance.linearVelocity: velocity, w = seconds since it last moved, written by the physics;
+// 0 on rocks that never moved). Fixed boulders (angularVelocity.w = 1) never move and print nothing.
+// Same rule as rock_is_moving in src/sim/sand_grid/movers.rs.
+//
+// Dispatch: ceil(M / 8) squared, M = texels per side of RGBA16_BODIES.
+
+#define SIM_PASS
+#include "rock_field.glsl"
+#include "sim_images.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const float AFTERMATH = 0.8;
+const int VERTICAL_STEPS = 40;
+const float NONE = 1000.0;
+const float STILL_SPEED = 0.02;
+
+// Height where a vertical ray from `startHeight` in `direction` (+1 up, -1 down) first meets the
+// instance; `startHeight + direction * span` when it misses.
+float verticalHit(int index, vec2 worldXZ, float startHeight, float direction, float span) {
+	vec3 origin = vec3(worldXZ.x, startHeight, worldXZ.y);
+	float hitDistance;
+	bool hit = rockMarchInstance(index, origin, vec3(0.0, direction, 0.0), 0.0, span, 0.0, VERTICAL_STEPS, hitDistance);
+	return hit ? startHeight + direction * hitDistance : startHeight + direction * span;
+}
+
+void main() {
+	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 size = imageSize(iSimRgba16[RGBA16_BODIES]);
+	if (any(greaterThanEqual(texel, size))) {
+		return;
+	}
+	vec2 uv = (vec2(texel) + 0.5) / vec2(size);
+	vec2 worldXZ = (uv - 0.5) * G.sim.x;
+	vec3 bodies = vec3(NONE);
+
+	uvec2 mask = rockEnabled() ? rockWorldMask(worldXZ) : uvec2(0u);
+	if (any(notEqual(mask, uvec2(0u)))) {
+		float beach = textureLod(uSimRg32[RG32_ORIGIN], uv, 0.0).x;
+		while (any(notEqual(mask, uvec2(0u)))) {
+			int index = rockPopMask(mask);
+			vec3 center = rockCenter(index);
+			float radius = rockRadius(index);
+			vec2 offset = worldXZ - center.xz;
+			if (dot(offset, offset) > radius * radius) {
+				continue;
+			}
+			float span = 2.0 * radius;
+			float bottom = verticalHit(index, worldXZ, center.y - radius, 1.0, span);
+			if (bottom >= center.y + radius - 1.0e-3) {
+				continue;
+			}
+			RockInstance rock = rockInstances[index];
+			bool fixedBoulder = rock.angularVelocity.w > 0.5;
+			float still = rock.linearVelocity.w;
+			bool moving = !fixedBoulder && (length(rock.linearVelocity.xyz) > STILL_SPEED || (still > 0.0 && still < AFTERMATH));
+			if (moving) {
+				bodies.y = min(bodies.y, bottom - beach);
+			} else {
+				bodies.x = min(bodies.x, bottom - beach);
+			}
+			if (fixedBoulder) {
+				float top = verticalHit(index, worldXZ, center.y + radius, -1.0, span);
+				bodies.z = min(bodies.z, beach - top);
+			}
+		}
+	}
+	imageStore(iSimRgba16[RGBA16_BODIES], texel, vec4(bodies, 0.0));
+}

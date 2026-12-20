@@ -161,7 +161,7 @@ impl Renderer {
 		let screen_ao = ScreenAo::new(&context, descriptors.pipeline_layout, gi_settings.screen_ao);
 		let ocean = OceanResources::new(&context, pool, &descriptors, OceanSettings::default(), seed);
 		let sizes = GridSizes::new(water_resolution, resolution, domain_size);
-		let sim_resources = SimResources::new(&context, pool, sizes, terrain);
+		let sim_resources = SimResources::new(&context, pool, sizes, domain_size, terrain);
 		let simulation = Simulation::new(&context, &descriptors, SimSettings::default(), sizes, domain_size);
 		let rocks = rocks::RockRenderer::new(&context, pool, &descriptors, water_resolution);
 		let scene = ScenePipelines::new(&context, &descriptors);
@@ -300,11 +300,13 @@ impl Renderer {
 	/// Replaces the rock field (uploaded with the next frame).
 	pub fn set_rocks(&mut self, instances: &[crate::world::rocks::RockInstance]) {
 		self.rocks.set_instances(instances);
+		self.simulation.observe_rocks(instances);
 	}
 
 	/// New poses of moved rocks (held, thrown, settled), uploaded with the next frame.
 	pub fn update_rocks(&mut self, upload: &crate::world::rocks::interaction::RockUpload) {
 		self.rocks.update_instances(&upload.instances, upload.refresh_static);
+		self.simulation.observe_rocks(&upload.instances);
 	}
 
 	pub fn device_name(&self) -> String {

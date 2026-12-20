@@ -1,0 +1,87 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/sand/ground.wgsl (soak)
+//
+// One step of the ground water: it spreads through the sand, relaxes to its resting table over a
+// minute or two, rises where water stands or runs on the surface and wells out where it stands above
+// it. Also the foot of the slopes around every point (for the strength of banks), the wiping by
+// running water and how far the beach lies below its original profile.
+//
+// Push constants: p3.w = parity mask. Reads the current ground, writes the other.
+// Dispatch: GROUND_CELLS / 8 squared.
+
+#include "sand_ground.glsl"
+
+void main() {
+	ivec2 c = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 n = imageSize(iSimRgba32[RGBA32_GROUND]);
+	if (any(greaterThanEqual(c, n))) {
+		return;
+	}
+	int source = groundIn();
+	vec2 uv = (vec2(c) + 0.5) / vec2(n);
+	float cell = 1.0 / float(n.x);
+	vec4 old = imageLoad(iSimRgba32[source], c);
+	vec4 l = imageLoad(iSimRgba32[source], max(c - ivec2(1, 0), ivec2(0)));
+	vec4 r = imageLoad(iSimRgba32[source], min(c + ivec2(1, 0), n - 1));
+	vec4 u = imageLoad(iSimRgba32[source], max(c - ivec2(0, 1), ivec2(0)));
+	vec4 d = imageLoad(iSimRgba32[source], min(c + ivec2(0, 1), n - 1));
+	vec2 o = sampleOrigin(uv);
+	float sea = pSeaLevel();
+	float dt = pDt();
+
+	float sand = 0.0;
+	float wide = 0.0;
+	for (int k = 0; k < 4; k++) {
+		vec2 e = vec2(float(k & 1), float(k >> 1)) - 0.5;
+		sand += 0.25 * sampleHeight(uv + e * 0.5 * cell);
+		wide += 0.25 * sampleHeight(uv + e * 2.8 * cell);
+	}
+	// The foot of the slopes around: the lowest sand in eight directions out to a metre. A wide foot
+	// overrates the height of a bank beside a deep hole, which only makes it lean back a little more.
+	float foot = sand;
+	const float reach[4] = float[4](0.1, 0.25, 0.5, 1.0);
+	for (int k = 0; k < 32; k++) {
+		float a = float(k & 7) * 0.785398;
+		foot = min(foot, sampleHeight(uv + vec2(cos(a), sin(a)) * (reach[k >> 3] / pDomain())));
+	}
+	// The hollow below a stone says nothing about the beach around it.
+	vec2 solids = vec2(textureSize(uSimRgba16[RGBA16_SOLIDS], 0));
+	vec2 q = uv * solids - 0.5;
+	vec4 bottoms = textureGather(uSimRgba16[RGBA16_SOLIDS], (floor(q) + 1.0) / solids, 3);
+	vec2 under = sandUndersideOf(bottoms, fract(q));
+	bool hidden = under.x > 0.1 && under.y < sand + 0.05;
+	if (hidden) {
+		sand = old.y;
+		wide = old.y;
+		foot = old.y;
+	}
+	float depth = sampleDepth(uv);
+	float speed = length(sampleFlow(uv));
+	float damp = sampleState(uv).x;
+
+	float table = old.x;
+	float dx = pDomain() * cell;
+	table += min(0.011 * dt / (dx * dx), 0.22) * (l.x + r.x + u.x + d.x - 4.0 * table);
+	table += (sandRestingTable(sea, o.y) - table) * (1.0 - exp(-dt / 80.0));
+	float level = sand + depth;
+	// Damp sand has little room left, a few millimetres of water lift the table by decimetres. Where
+	// the beach lies high above its ground water, the sand down to the table is dry: water that stands
+	// or runs there lifts the table only by what soaks in (a third of the sand is pore space). What
+	// soaks in is the water that is there, never more.
+	float high = smoothstep(0.25, 0.45, o.x - sandRestingTable(sea, o.y));
+	float covered = smoothstep(0.0008, 0.004, depth);
+	float soaks = min(max(-sandExchange(table, sand, depth, damp), 0.0), depth / max(dt, 1e-4));
+	float gain = (covered * (0.022 + 0.2 * smoothstep(0.02, 0.2, depth)) * (1.0 - high) + soaks / 0.3 * high) * dt;
+	if (table < level) {
+		table = min(table + gain, level);
+	}
+	table -= max(sandExchange(table, sand, depth, damp), 0.0) * dt / 0.4;
+	// Ground water cannot stand above the beach. Inside a hole the old surface counts: there the
+	// pressure of the surroundings pushes water up.
+	table = min(table, max(max(o.x, wide), sea) + 0.004 + depth);
+
+	// Recursive blur, about 1.5 m wide.
+	float loss = mix(0.25 * (l.w + r.w + u.w + d.w), o.x - sand, hidden ? 0.0 : 0.02);
+	imageStore(iSimRgba32[groundOut()], c, vec4(table, foot, old.z + dt * sandWipe(speed, depth), loss));
+}

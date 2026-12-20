@@ -25,9 +25,7 @@ vec2 groundSandGradient(vec2 worldXZ) {
 
 // x moisture 0..1, y film 0..1, z ripple amplitude 0..1, w packing -1 (stamped) .. 1 (poured).
 vec4 groundSandState(vec2 worldXZ) {
-	vec4 terrain = textureLod(uT, groundUv(worldXZ), 0.0);
-
-	return vec4(terrain.g, 0.0, 0.0, terrain.b * 2.0 - 1.0);
+	return simSandState(groundUv(worldXZ));
 }
 
 // x depth m, y velocity x m/s, z velocity z m/s, w water surface height m: the drawn surface

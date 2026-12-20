@@ -16,6 +16,8 @@ pub const SWELL_COUNT: usize = 12;
 pub const SWELL_DRAWN: usize = MAX_WATER_STEPS;
 /// Most sand tool operations per frame (swash Tools.ts MAX_OPS).
 pub const SAND_MAX_OPS: usize = 16;
+/// Most moving bodies the sand settles around in one frame.
+pub const SAND_MAX_MOVERS: usize = 64;
 
 /// The water solver's parameters of one substep.
 #[repr(C)]
@@ -49,12 +51,16 @@ pub struct SwellStage {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Default)]
 pub struct SandStep {
+	/// Domain (m), cells per side, dx (m), dt (s).
 	pub a: [f32; 4],
+	/// Sea level, film time (s), transport, levelling.
 	pub b: [f32; 4],
+	/// Scour, recovery (s), pace, reach (m).
 	pub c: [f32; 4],
+	/// Wake (m), frame, wake all tiles, settle.
 	pub d: [f32; 4],
+	/// Bodies, movers, tool operations, unused.
 	pub e: [f32; 4],
-	pub f: [f32; 4],
 }
 
 #[repr(C)]
@@ -63,9 +69,9 @@ pub struct SimParams {
 	pub water: [WaterStep; MAX_WATER_STEPS],
 	pub swell: [SwellStage; MAX_WATER_STEPS + 1],
 	pub sand: SandStep,
-	pub tool_count: [f32; 4],
 	pub tools: [[f32; 4]; SAND_MAX_OPS * 3],
-	pub detail: [[f32; 4]; 4],
+	pub movers: [[f32; 4]; SAND_MAX_MOVERS],
+	pub motions: [[f32; 4]; SAND_MAX_MOVERS],
 }
 
 // vkCmdUpdateBuffer takes at most 65536 bytes.

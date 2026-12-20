@@ -25,17 +25,16 @@
 #define R32_SEEPAGE 6         // m/s of ground water welling up (+) or soaking in (-)
 
 // ---- rg32f ---- (sampled and storage slots differ: the surface has one storage slot per mip)
-#define SIM_RG32_SAMPLED 5
-#define SIM_RG32_STORAGE 10
+#define SIM_RG32_SAMPLED 4
+#define SIM_RG32_STORAGE 9
 #define RG32_FREE 0           // level and depth of the free water around solids
 #define RG32_BASE 1           // drawn surface before the fronts get their faces
-#define RG32_HIDDEN 2         // sand hidden under solids
-#define RG32_ORIGIN 3         // undisturbed height, distance to the mean shoreline
-#define RG32_SURFACE 4        // drawn surface (level, depth), SURFACE_MIPS levels
-#define RG32_SURFACE_MIP(m) (4 + (m))
+#define RG32_ORIGIN 2         // undisturbed height, distance to the mean shoreline (positive inland)
+#define RG32_SURFACE 3        // drawn surface (level, depth), SURFACE_MIPS levels
+#define RG32_SURFACE_MIP(m) (3 + (m))
 
 // ---- rgba16f ----
-#define SIM_RGBA16_COUNT 15
+#define SIM_RGBA16_COUNT 14
 #define RGBA16_FOAM 0         // pair: foam, entrained air, turbidity, wet line on solids
 #define RGBA16_ZONE 2         // pair: per front block, where faces go (premultiplied)
 #define RGBA16_ROLLER 4       // pair: per front block, roller velocity, strength, coverage
@@ -45,8 +44,8 @@
 #define RGBA16_FRONTS 10      // per front block: high, low, steepest slope, facing angle
 #define RGBA16_RAFT 11        // per raft block: velocity * wet, wet
 #define RGBA16_SOLIDS 12      // top, resting top, negated moving bottom, bottom
-#define RGBA16_BODY_FINE 13   // body maps around the player: r underside, g fixed top
-#define RGBA16_BODY_WIDE 14   // body maps over the domain: r resting, g moving, b fixed top
+#define RGBA16_BODIES 13      // body map (sand grid, at most 2048): undersides of resting (r) and moving (g)
+                              // bodies above the origin, b origin minus the top of fixed bodies; 1000 = none
 
 // Pair bits of the parity mask.
 #define PAIR_WATER 0
@@ -86,8 +85,26 @@ float waterDx() { return G.simGrid.y; }
 // World XZ <-> uv of the simulated square.
 vec2 simUv(vec2 xz) { return xz / G.sim.x + 0.5; }
 
+// ---- The sand of the main grid (shaders/sim/sand_grid) ----
+
+// Sand under the undisturbed beach that can be dug (m): the island's sand depth.
+#define SAND_DEPTH 3.0
+
+int simSandSlot() { return simRead(R32_SAND, PAIR_SAND); }
+
 // Sand surface height of the main grid at uv, bilinear.
-float simSandHeight(vec2 uv) { return textureLod(uT, uv, 0.0).r; }
+float simSandHeight(vec2 uv) { return textureLod(uSimR32[simSandSlot()], uv, 0.0).r; }
+
+// x moisture 0..1, y water film 0..1, z ripple amplitude 0..1, w packing -1 (stamped) .. 1 (poured).
+vec4 simSandState(vec2 uv) {
+	return textureLod(uSimRgba16[simRead(RGBA16_SAND_STATE, PAIR_SAND_STATE)], uv, 0.0);
+}
+
+// x undisturbed height, y distance to the mean shoreline (positive inland).
+vec2 simSandOrigin(vec2 uv) { return textureLod(uSimRg32[RG32_ORIGIN], uv, 0.0).xy; }
+
+// Nothing is dug below this height (SAND_DEPTH under the undisturbed beach).
+float simSandFloor(vec2 uv) { return simSandOrigin(uv).x - SAND_DEPTH; }
 
 // The solver and the surface must agree on which gaps are closed to water: a solid whose
 // underside is this close to the bed seals the column.

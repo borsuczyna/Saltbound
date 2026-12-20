@@ -49,13 +49,8 @@ layout(set=0, binding=13, rgba16f) uniform image2DArray iOceanNorm;      // xy =
 layout(set=0, binding=14) uniform sampler2DArray uOceanDisp;
 layout(set=0, binding=15) uniform sampler2DArray uOceanNorm;
 
-// ---- Terrain / sand state (ping-pong) ----
-// T: r = sand surface height (m), g = moisture [0,1], b = disturbance/compaction [0,1], a = bedrock height (m, undiggable)
-layout(set=0, binding=20, rgba32f) uniform image2D iTsrc;
-layout(set=0, binding=21, rgba32f) uniform image2D iTdst;
-layout(set=0, binding=22) uniform sampler2D uT;          // sampled view of Tsrc
-// The water, its surf and the swash sand core live in bindings 150-169: see sim_images.glsl,
-// sim_params.glsl and sim_state.glsl.
+// The water, its surf and the sand (swash core) live in bindings 150-169: see sim_images.glsl,
+// sim_params.glsl, sim_state.glsl and sand_tiles.glsl (159).
 layout(set=0, binding=32, std430) buffer Counters { uint c[16]; } uCnt;  // [0]=removed sand (fixed point 1e-6 m^3), [1]=deposited, [4]/[5]=deepest water / fastest deep flow (float bits), [8]=luminance
 layout(set=0, binding=33) uniform sampler2D uSceneColor;  // copy of HDR scene before water
 layout(set=0, binding=34) uniform sampler2D uSceneDepth;  // copy of depth (device depth 0..1, reversed-Z NOT used: standard)

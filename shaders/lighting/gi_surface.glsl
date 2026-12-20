@@ -37,7 +37,7 @@ GiSurface giSurface(vec2 worldXZ, float texelSize) {
 	vec3 normal = normalize(vec3(left - right, 2.0 * spacing, back - front));
 
 	bool rock = rockHeight > sandHeight;
-	float moisture = texture(uT, worldToUv(worldXZ)).g;
+	float moisture = simSandState(worldToUv(worldXZ)).x;
 	vec3 sandAlbedo = GI_SAND_ALBEDO * mix(1.0, GI_WET_DARKENING, smoothstep(0.08, 0.5, moisture));
 	vec3 albedo = rock ? GI_ROCK_ALBEDO : sandAlbedo;
 

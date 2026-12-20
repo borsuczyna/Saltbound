@@ -32,7 +32,7 @@ use crate::vulkan::VulkanContext;
 
 const GRAVITY: f32 = 9.81;
 /// Still water level of the sea (m).
-const SEA_LEVEL: f32 = 0.0;
+pub const SEA_LEVEL: f32 = 0.0;
 /// Depth of the open sea beyond the shelf (m), where the swell outside the square comes from.
 const FAR_DEPTH: f32 = 15.0;
 /// Width of the relaxation zone along the rim (m): the rim follows the open sea there and swallows

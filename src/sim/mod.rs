@@ -7,6 +7,7 @@ pub mod images;
 pub mod params;
 pub mod resources;
 pub mod sand;
+pub mod sand_grid;
 pub mod solver;
 pub mod tools;
 pub mod water;
