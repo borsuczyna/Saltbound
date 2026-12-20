@@ -8,4 +8,5 @@ pub mod noise;
 pub mod coast;
 pub mod dunes;
 pub mod seabed;
+pub mod vegetation;
 mod dump;

@@ -10,6 +10,7 @@ use super::coast::Coast;
 use super::dunes::DuneField;
 use super::noise::Noise;
 use super::seabed::Seabed;
+use super::vegetation::VegetationZones;
 
 /// Parameters of the generated island, all in meters.
 #[derive(Clone, Copy)]
@@ -30,6 +31,7 @@ impl Default for IslandParams {
 pub struct Island {
 	pub params: IslandParams,
 	coast: Coast,
+	vegetation: VegetationZones,
 	dunes: DuneField,
 	seabed: Seabed,
 	undulation_noise: Noise,
@@ -51,12 +53,23 @@ impl Island {
 		let dunes = DuneField::new(seed, &coast, params.radius, params.max_height);
 		Self {
 			params,
+			vegetation: VegetationZones::new(seed),
 			coast,
 			dunes,
 			seabed: Seabed::new(seed),
 			undulation_noise: Noise::new(seed ^ 0x9999),
 			grain_noise: Noise::new(seed ^ 0xaaaa),
 		}
+	}
+
+	/// Signed distance (m) to the waterline, positive on land.
+	pub fn shore_distance(&self, point: Vec2) -> f32 {
+		self.coast.shore_distance(point)
+	}
+
+	/// Density of the palm grove, 0 (open beach) .. 1 (closed canopy); shared by plants and ground cover.
+	pub fn grove_density(&self, point: Vec2) -> f32 {
+		self.vegetation.grove_density(&self.coast, point)
 	}
 
 	/// Sand surface height in metres at a world position.
