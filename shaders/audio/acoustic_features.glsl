@@ -70,8 +70,9 @@ vec2 faceGradient(float minusX, float plusX, float minusZ, float plusZ) {
 }
 
 // Distance (m) to the first bank along `direction`, or a negative value if none is found.
-// A bank is a dry cell or sand that rises above the local water surface.
-float bankDistance(ivec2 cell, vec2 direction, float surface, int steps) {
+// A bank is a dry cell or sand rising above `bankHeight` (half the flow depth above the bed, so a
+// brim-full trench whose water spills onto wet sand still counts as confined).
+float bankDistance(ivec2 cell, vec2 direction, float bankHeight, int steps) {
 	vec2 start = vec2(cell) + 0.5;
 	for (int step = 1; step <= steps; ++step) {
 		ivec2 probe = ivec2(floor(start + direction * float(step)));
@@ -81,7 +82,7 @@ float bankDistance(ivec2 cell, vec2 direction, float surface, int steps) {
 
 		float probeDepth = imageLoad(iW, probe).r;
 		float probeBed = imageLoad(iTsrc, probe).r;
-		if (probeDepth < WET_DEPTH || probeBed > surface) {
+		if (probeDepth < WET_DEPTH || probeBed > bankHeight) {
 			return float(step) * cellSize();
 		}
 	}
@@ -90,11 +91,12 @@ float bankDistance(ivec2 cell, vec2 direction, float surface, int steps) {
 }
 
 // Width (m) of the wet channel across the flow, or a negative value if it is not confined.
-float channelWidth(ivec2 cell, vec2 flowDirection, float surface) {
+float channelWidth(ivec2 cell, vec2 flowDirection, float bed, float depth) {
+	float bankHeight = bed + max(0.5 * depth, 0.02);
 	int steps = min(MAX_CHANNEL_STEPS, int(ceil(MAX_CHANNEL_SEARCH / cellSize())));
 	vec2 across = vec2(-flowDirection.y, flowDirection.x);
-	float left = bankDistance(cell, across, surface, steps);
-	float right = bankDistance(cell, -across, surface, steps);
+	float left = bankDistance(cell, across, bankHeight, steps);
+	float right = bankDistance(cell, -across, bankHeight, steps);
 	if (left < 0.0 || right < 0.0) {
 		return -1.0;
 	}
@@ -177,7 +179,7 @@ AcousticFeatures evaluateAcousticFeatures(ivec2 cell, vec4 rock) {
 
 	// Channel: fast, shallow flow with banks close on both sides (a dug trench or a rivulet).
 	if (speed > 0.12 && depth < 0.35) {
-		float width = channelWidth(cell, flowDirection, surface);
+		float width = channelWidth(cell, flowDirection, bed, depth);
 		if (width > 0.0) {
 			float confinement = 1.0 - smoothstep(0.5, 1.6, width);
 			float channel = confinement * depth * speed * speed;

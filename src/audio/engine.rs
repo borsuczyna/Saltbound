@@ -204,3 +204,55 @@ mod layer_cost {
 		}
 	}
 }
+
+#[cfg(test)]
+mod big_wave {
+	use super::*;
+	use crate::audio::scene::Layer;
+
+	fn surf_scene(scale: f32) -> SoundScene {
+		let mut scene = SoundScene::default();
+		for (layer, level) in [(Layer::SurfRoar, 0.06), (Layer::Breaking, 0.05), (Layer::Bore, 0.03), (Layer::SwashHiss, 0.02)] {
+			let control = &mut scene.layers[layer as usize];
+			control.intensity = 1.0;
+			control.level = level * scale;
+			control.distance = 8.0;
+		}
+		scene
+	}
+
+	/// A "Send big wave" breaker (+24 dB on the surf layers for 4 s) must neither clip nor pump:
+	/// peaks stay under full scale and the gain reduction changes slowly.
+	#[test]
+	fn big_wave_stays_clean() {
+		let sample_rate = PREFERRED_SAMPLE_RATE as f32;
+		let mut synth = WaterSynth::new(sample_rate);
+		let controls = SharedControls::new(1.0);
+		let chunk = 480;
+		let mut buffer = vec![0.0f32; chunk * 2];
+		let mut peak = 0.0f32;
+		let mut loud_power = 0.0f64;
+		let mut quiet_power = 0.0f64;
+		let mut gains = Vec::new();
+		for index in 0..2000 {
+			let seconds = index as f32 * chunk as f32 / sample_rate;
+			// Normal surf, a huge breaker from 6 to 10 s, then normal surf again.
+			let swell = if (6.0..10.0).contains(&seconds) { 16.0 } else { 1.0 };
+			synth.set_scene(&surf_scene(swell));
+			synth.render(&mut buffer, 2, &controls);
+			let power = buffer.iter().map(|value| (*value as f64).powi(2)).sum::<f64>();
+			peak = buffer.iter().fold(peak, |peak, value| peak.max(value.abs()));
+			if (7.0..10.0).contains(&seconds) {
+				loud_power += power;
+			} else if (2.0..6.0).contains(&seconds) {
+				quiet_power += power;
+			}
+			gains.push(controls.limiter_gain.load());
+		}
+		let rise = 10.0 * (loud_power / 3.0 / (quiet_power / 4.0)).log10();
+		let worst_reduction = gains.iter().fold(1.0f32, |low, gain| low.min(*gain));
+		println!("big wave: peak {:.3}, loudness rise {:.1} dB (input +24 dB), deepest reduction {:.1} dB", peak, rise, 20.0 * worst_reduction.log10());
+		assert!(peak < 1.0, "clipped: {peak}");
+		assert!(rise > 6.0 && rise < 20.0, "rise {rise}");
+	}
+}

@@ -55,9 +55,9 @@ impl Layout {
 }
 
 const TRENCH: Layout = Layout {
-	pit_inland: 3.0,
+	pit_inland: 2.0,
 	pit_radius: 0.7,
-	pit_floor: 0.04,
+	pit_floor: 0.02,
 	channel_radius: 0.22,
 	channel_floor_at_pit: 0.03,
 	channel_floor_at_sea: -0.06,
@@ -65,7 +65,7 @@ const TRENCH: Layout = Layout {
 };
 
 const POUR: Layout = Layout {
-	pit_inland: 1.6,
+	pit_inland: 0.5,
 	pit_radius: 0.75,
 	pit_floor: -0.4,
 	channel_radius: 0.0,

@@ -16,6 +16,7 @@ mod engine;
 mod events;
 mod flow;
 mod handoff;
+mod leveler;
 mod mixer;
 mod noise_bed;
 mod output;

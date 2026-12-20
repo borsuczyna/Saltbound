@@ -1,4 +1,5 @@
-//! Master bus: ambience, underwater muffling, volume and a look-ahead peak limiter.
+//! Master bus: loudness leveler (leveler.rs), ambience, underwater muffling, volume and a
+//! look-ahead peak limiter.
 //!
 //! Ambience: an open beach has almost no reverberation, only the ground reflection and faint
 //! scattering from dunes and vegetation. A small 4-line feedback delay network (Hadamard mixing,
@@ -12,6 +13,7 @@
 //! -1 dBFS, followed by a soft clipper that only ever touches samples above the ceiling.
 
 use super::dsp::{OnePole, Svf, SvfCoefficients};
+use super::leveler::Leveler;
 
 const LINE_SECONDS: [f32; 4] = [0.0311, 0.0373, 0.0437, 0.0529];
 const DECAY_SECONDS: f32 = 0.6;
@@ -125,6 +127,7 @@ fn soft_clip(value: f32) -> f32 {
 
 pub struct MasterBus {
 	sample_rate: f32,
+	leveler: Leveler,
 	ambience: Ambience,
 	limiter: Limiter,
 	dc_left: Svf,
@@ -140,6 +143,7 @@ impl MasterBus {
 	pub fn new(sample_rate: f32) -> Self {
 		Self {
 			sample_rate,
+			leveler: Leveler::new(),
 			ambience: Ambience::new(sample_rate),
 			limiter: Limiter::new(sample_rate),
 			dc_left: Svf::default(),
@@ -154,6 +158,7 @@ impl MasterBus {
 
 	/// Processes the summed layers in place. `volume` is the target master gain (0 when muted).
 	pub fn process(&mut self, left: &mut [f32], right: &mut [f32], volume: f32, underwater: f32) {
+		self.leveler.process(left, right, self.sample_rate);
 		let count = left.len();
 		let block_rate = self.sample_rate / count as f32;
 		let muffle = self.underwater.step(underwater, OnePole::coefficient(0.08, block_rate));
@@ -182,8 +187,9 @@ impl MasterBus {
 		}
 	}
 
-	/// Smallest limiter gain since the previous call (1 = no limiting).
+	/// Strongest total gain reduction of leveler and limiter since the previous call (1 = none).
 	pub fn take_limiter_gain(&mut self) -> f32 {
-		std::mem::replace(&mut self.limiter.minimum_gain, 1.0)
+		let leveler = std::mem::replace(&mut self.leveler.minimum_gain, 1.0);
+		leveler * std::mem::replace(&mut self.limiter.minimum_gain, 1.0)
 	}
 }

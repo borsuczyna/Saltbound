@@ -207,3 +207,29 @@ saltbound --preset trench_flow --no-gi --audio-capture B:/Saltbound_work/audio/t
 ffmpeg -i trench_flow.wav -lavfi showspectrumpic=s=1600x800:scale=log:legend=1 trench_flow.png
 ffmpeg -i trench_flow.wav -af ebur128 -f null -
 ```
+
+## 7. Film calibration
+
+Reference: clean water segments from the reference film (31–47 s swash, 150–171 s surf,
+242–256 s close rock); tonal/underwater parts (208–231 s, ~257 s) are excluded.
+`tools/audio_compare.py profile <wav>[@start-end]` reports RMS, 50 ms envelope modulation,
+wave-cycle autocorrelation, transient rate and 1/3-octave levels relative to the total.
+
+| 1/3-oct (dB rel.) | 125 | 250 | 500 | 1k | 2k | 4k | 8k | 16k |
+|---|---|---|---|---|---|---|---|---|
+| film swash 31–47 s | -13.4 | -10.3 | -11.1 | -13.3 | -15.6 | -19.3 | -22.0 | -31.5 |
+| wave_in before | -15.6 | -14.8 | -11.0 | -11.9 | -12.6 | -15.1 | -18.2 | -31.2 |
+| wave_in after | -14.2 | -13.8 | -11.0 | -11.6 | -14.4 | -19.0 | -26.0 | -39.5 |
+
+Changes: more low rumble in roar/breaking/bore, crash and bore bands lowered, swash hiss
+band moved down (high-pass 900-300a, low-pass cap 6000+4000a), swash/backwash/fizz/pops gains
+reduced, lapping halved, trickle x3.3 and pour x4.8.
+
+Master bus now starts with a slow RMS leveler (`src/audio/leveler.rs`: -20 dBFS threshold,
+ratio 3, 80 ms attack, 1.5 s release) ahead of the peak limiter, so Storm/Huge and
+"Send big wave" do not pump the limiter. Test `big_wave_stays_clean` (+24 dB surf for 4 s):
+peak 0.81, audible rise 9 dB, deepest gain reduction -15.8 dB.
+
+Flow channels: a bank is any bed higher than `bed + max(0.5 depth, 2 cm)`, so shallow
+runnels in flat sand count as channels. The trench and pour scenarios sit near the
+waterline (pit 0.5–2 m inland) so the wave run-up actually feeds them.

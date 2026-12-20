@@ -66,10 +66,10 @@ impl LayerSynth for SwashHiss {
 		let modulation = &mut self.modulation[..block.block_samples];
 		self.shimmer.fill(30.0, 0.25, block_rate, modulation);
 		let hiss = BedShape {
-			high_pass: 1800.0 - 600.0 * activity,
+			high_pass: 900.0 - 300.0 * activity,
 			band_centre: 0.0,
 			band_q: 0.7,
-			low_pass: block.air_cutoff.min(9000.0 + 5000.0 * activity),
+			low_pass: block.air_cutoff.min(6000.0 + 4000.0 * activity),
 		};
 		let (start, end) = block.gains(0.9);
 		self.hiss.render(&hiss, &start, &end, Some(modulation), left, right);
