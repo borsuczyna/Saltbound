@@ -81,8 +81,11 @@ float farSwellHeight(vec2 xz, float distanceToCamera) {
 		height += train.share * swellIncoming(xz, train.direction) * swellProfile(angle);
 	}
 
+	BigWaveSample bigWave = bigWaveSample(xz, uClimate.bigWave, uClimate.swell.z);
+	float bigWaveHeight = swellIncoming(xz, bigWave.direction) * bigWave.elevation;
+
 	float fade = 1.0 - smoothstep(FAR_SWELL_FADE_START, FAR_SWELL_FADE_END, distanceToCamera);
-	return uClimate.swell.x * height * fade;
+	return (uClimate.swell.x * height + bigWaveHeight) * fade;
 }
 
 // Surface slope (dh/dx, dh/dz) for shading. pixelStepX / pixelStepY are the world-space footprint
@@ -109,6 +112,10 @@ vec2 farSwellSlope(vec2 xz, vec2 pixelStepX, vec2 pixelStepY, float weight, inou
 		// d(angle)/dx = -wavenumber * direction.
 		slope += resolved * slopeAmplitude * -swellProfileDerivative(angle) * train.direction;
 	}
+
+	// The big wave is hundreds of metres long: always resolved.
+	BigWaveSample bigWave = bigWaveSample(xz, uClimate.bigWave, uClimate.swell.z);
+	slope += weight * swellIncoming(xz, bigWave.direction) * bigWave.slopeAlong * bigWave.direction;
 	return slope;
 }
 

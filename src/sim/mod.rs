@@ -1,5 +1,6 @@
 //! GPU sand and shallow-water simulation.
 
+pub mod big_wave;
 pub mod climate;
 pub mod dispatch;
 pub mod resources;

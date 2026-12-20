@@ -119,6 +119,7 @@ layout(set=0, binding=102, r32ui) uniform uimage2D iSandDetailActivity; // per 1
 // (vkCmdUpdateBuffer) after the simulation passes, so the swell clock matches the simulated surface.
 layout(set=0, binding=110, std430) readonly buffer WaterClimate {
     vec4 swell;     // x = amplitude (m), y = period (s), z = swell clock (s, solver time), w = unused
+    vec4 bigWave;   // x = arrival clock (s), y = height (m, 0 = none), z = period (s), w = unused
 } uClimate;
 // Particle system buffers: 106 (compaction scratch), 107 (sun-space opacity map) and 109
 // (per-particle lighting) are declared in sand_particles.glsl, 108 (surface layer grid) in

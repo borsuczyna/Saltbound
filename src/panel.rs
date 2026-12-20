@@ -76,17 +76,22 @@ impl Panel {
 					ui.text_disabled("Scrubbing the clock pauses the cycle.");
 				}
 				if let Some(_tab) = ui.tab_item("Waves") {
-					for (i,(label,a,p,c)) in [("Calm",0.1,6.5,0.0),("Swell",0.24,6.2,0.0),("Rough",0.42,5.2,0.6)].iter().enumerate() {
+					for (i,(label,a,p,c)) in [("Calm",0.1,6.5,0.0),("Swell",0.24,6.2,0.0),("Rough",0.42,5.2,0.6),("Storm",0.8,8.0,0.4),("Huge",1.3,10.0,0.3)].iter().enumerate() {
 						if i>0 { ui.same_line(); }
 						if ui.button(*label) { sim.swell_amplitude=*a; sim.swell_period=*p; e.cross_sea=*c; }
 					}
-					ui.slider("Amplitude (m)",0.0,0.65,&mut sim.swell_amplitude);
-					ui.slider("Period (s)",2.5,10.0,&mut sim.swell_period);
+					ui.slider("Amplitude (m)",0.0,2.0,&mut sim.swell_amplitude);
+					ui.slider("Period (s)",2.5,14.0,&mut sim.swell_period);
 					ui.slider("Direction offset",-180.0,180.0,&mut e.swell_angle);
 					ui.slider("Cross sea",0.0,2.0,&mut e.cross_sea);
 					ui.slider("Boundary drive",0.1,5.0,&mut sim.boundary_strength);
 					ui.slider("Water drag",0.0,0.15,&mut sim.water_drag);
 					ui.slider("Bed friction",0.005,0.08,&mut sim.manning_roughness);
+					ui.separator();
+					ui.slider("Big wave height (m)",0.3,4.0,&mut sim.big_wave_height);
+					ui.slider("Big wave duration (s)",4.0,16.0,&mut sim.big_wave_period);
+					if ui.button("Send big wave") { game.big_wave_requested = true; }
+					if game.big_wave_in_flight { ui.same_line(); ui.text_disabled("wave on its way..."); }
 					ui.separator();
 					ui.slider("Foam production",0.0,3.5,&mut sim.foam_gain);
 					ui.slider("Foam decay",0.05,2.5,&mut sim.foam_decay);

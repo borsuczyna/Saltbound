@@ -8,6 +8,7 @@
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
 
+use super::big_wave::BigWave;
 use super::dispatch::Dispatcher;
 use crate::vulkan::commands::memory_barrier;
 use crate::vulkan::{Buffer, VulkanContext};
@@ -18,11 +19,13 @@ use crate::vulkan::{Buffer, VulkanContext};
 pub struct WaterClimate {
 	/// Amplitude (m), period (s), swell clock (s of solver time), unused.
 	pub swell: [f32; 4],
+	/// Big solitary wave: arrival clock (s), height (m), period (s), unused (height 0 = none).
+	pub big_wave: [f32; 4],
 }
 
 impl WaterClimate {
-	pub fn new(swell_amplitude: f32, swell_period: f32, swell_clock: f32) -> Self {
-		Self { swell: [swell_amplitude, swell_period, swell_clock, 0.0] }
+	pub fn new(swell_amplitude: f32, swell_period: f32, swell_clock: f32, big_wave: BigWave) -> Self {
+		Self { swell: [swell_amplitude, swell_period, swell_clock, 0.0], big_wave: big_wave.gpu_parameters() }
 	}
 }
 

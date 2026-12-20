@@ -79,12 +79,17 @@ float erodibleDepth(ivec2 globalTexel, float height) {
 
 // ---- Per-kind effects ----------------------------------------------------------------------
 
-StampEffect digEffect(vec2 position, float height, ivec2 globalTexel) {
-	float radius = pc.p0.z;
-	float weight = cutterWeight(length(position - stampCenter()), radius);
+// Lowers the texel by the frame's cut depth scaled by the brush weight (never below bedrock).
+StampEffect cutEffect(float weight, float height, ivec2 globalTexel) {
 	float removal = min(pc.p1.x * weight, erodibleDepth(globalTexel, height));
 
 	return StampEffect(removal, 0.0, weight);
+}
+
+StampEffect digEffect(vec2 position, float height, ivec2 globalTexel) {
+	float weight = digBrushWeight(length(position - stampCenter()), pc.p0.z);
+
+	return cutEffect(weight, height, globalTexel);
 }
 
 StampEffect depositEffect(vec2 position) {
@@ -94,7 +99,9 @@ StampEffect depositEffect(vec2 position) {
 }
 
 StampEffect pushEffect(vec2 position, float height, ivec2 globalTexel) {
-	StampEffect effect = digEffect(position, height, globalTexel);
+	// The push blade keeps a hard edge: the trench walls stay crisp in front of the berm.
+	float bladeWeight = cutterWeight(length(position - stampCenter()), pc.p0.z);
+	StampEffect effect = cutEffect(bladeWeight, height, globalTexel);
 	effect.depositWeight = bermWeight(position - stampCenter(), pc.p0.z, pc.p1.yz);
 
 	return effect;

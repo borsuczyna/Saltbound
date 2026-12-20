@@ -155,6 +155,11 @@ impl App {
 			running.game.field = HeightField::new(running.renderer.resolution as usize, DOMAIN_SIZE, terrain);
 		}
 
+		if std::mem::take(&mut running.game.big_wave_requested) {
+			running.renderer.simulation.send_big_wave();
+		}
+		running.game.big_wave_in_flight = running.renderer.simulation.big_wave_in_flight();
+
 		running.game.environment.advance(elapsed);
 		running.game.update(&self.input, dt, running.mouse_captured);
 		let aspect = size.width as f32 / size.height as f32;
@@ -170,11 +175,11 @@ impl App {
 			let fps = running.stats_frames as f32 / running.stats_timer;
 			if running.game.show_stats {
 				running.window.set_title(&format!(
-					"Saltbound b{} | {:.0} fps ({:.2} ms) | sand {:.0}% | sun {:.0} deg | exposure {:.2} | view {} | GI {} | rock {}",
+					"Saltbound b{} | {:.0} fps ({:.2} ms) | sand {:.2} m3 | sun {:.0} deg | exposure {:.2} | view {} | GI {} | rock {}",
 					BUILD_STAMP % 100000,
 					fps,
 					1000.0 / fps,
-					running.game.inventory.fill_fraction() * 100.0,
+					running.game.inventory.carried_volume,
 					running.game.environment.sun().y.asin().to_degrees(),
 					running.game.exposure,
 					running.game.debug_mode,

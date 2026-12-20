@@ -18,7 +18,8 @@
 // Spilling breakers (water_breaking.glsl): cells flagged in W.a by water_update add an eddy viscosity that
 // diffuses the face velocities across the breaking front.
 //
-// Push constants: p0 = (dt, manningN, viscosity, dragRate), p1 = (roughnessDamping, advectionStrength, 0, 0)
+// Push constants: p0 = (dt, manningN, viscosity, dragRate), p1 = (roughnessDamping, advectionStrength, 0, 0),
+//                 p2 = (boundary strength, swell amplitude, swell period, sim time), p3 = big wave (water_swell.glsl)
 // Dispatch: ceil(N/8) x ceil(N/8) x 1.
 
 #include "sim_common.glsl"
@@ -121,7 +122,7 @@ void main() {
 	vec2 xz = cellToWorld(cell);
 	float blend = clamp(pc.p2.x * boundaryWeight(xz) * dt, 0.0, 1.0);
 	if (blend > 0.0) {
-		vec2 q = swellState(xz, pc.p2.y, pc.p2.z, pc.p2.w).yz;
+		vec2 q = swellState(xz, pc.p2.y, pc.p2.z, pc.p2.w).yz + bigWaveState(xz, pc.p3, pc.p2.w).yz;
 		vec4 target = max(vec4(-q.x, q.x, -q.y, q.y), vec4(0.0));
 		for (int face = 0; face < 4; ++face) {
 			if (!cellInBounds(cell + EDGE_OFFSETS[face])) target[face] = 0.0;

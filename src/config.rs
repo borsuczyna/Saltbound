@@ -136,6 +136,9 @@ pub struct SimSettings {
 	pub advection_strength: f32,
 	pub swell_amplitude: f32,
 	pub swell_period: f32,
+	/// Crest height (m) and duration (s) of the wave sent by the panel's "Send big wave".
+	pub big_wave_height: f32,
+	pub big_wave_period: f32,
 	pub seep_rate: f32,
 	pub water_table_level: f32,
 	pub moisture_drain_down: f32,
@@ -170,6 +173,8 @@ impl Default for SimSettings {
 			advection_strength: 1.0,
 			swell_amplitude: 0.24,
 			swell_period: 6.2,
+			big_wave_height: 1.4,
+			big_wave_period: 9.0,
 			seep_rate: 0.08,
 			water_table_level: 0.0,
 			moisture_drain_down: 0.12,

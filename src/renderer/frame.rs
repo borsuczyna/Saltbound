@@ -210,7 +210,6 @@ impl Renderer {
 			bloom_intensity: input.environment.bloom,
 			tonemapper: 0.0,
 			vignette: input.environment.vignette,
-			sand_fill: input.sand_fill,
 			hud_dim: input.hud_dim,
 			show_hud: input.show_hud,
 		};

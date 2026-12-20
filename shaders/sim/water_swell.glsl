@@ -89,4 +89,47 @@ vec3 swellState(vec2 xz, float amplitude, float period, float time) {
 	return amplitude * waves;
 }
 
+// ---- Big solitary wave (panel "Send big wave", src/sim/big_wave.rs) -----------------------------
+// One sech^2 hump travelling with the main train. bigWave = (arrival clock (s): crest at the upstream
+// domain edge, height (m), period (s): time the hump takes to pass a point, unused). Outside the
+// domain the same profile places the crest further out, so the wave runs in from the horizon.
+
+// Hump half-width in units of the period (sech^2(u) is ~0.07 at |u| = 2).
+const float BIG_WAVE_WIDTH = 0.22;
+
+struct BigWaveSample {
+	float elevation;   // m
+	float slopeAlong;  // d(elevation)/d(distance along the travel direction)
+	vec2 direction;    // unit travel direction
+	float speed;       // m/s
+};
+
+BigWaveSample bigWaveSample(vec2 xz, vec4 bigWave, float time) {
+	BigWaveSample result = BigWaveSample(0.0, 0.0, vec2(1.0, 0.0), SHELF_C);
+	if (bigWave.y <= 0.0) {
+		return result;
+	}
+
+	vec2 direction = swellRotate(SWELL_MAIN_DIRECTION);
+	float upstreamEdge = -0.5 * G.sim.x * (abs(direction.x) + abs(direction.y));
+	float halfWidth = max(BIG_WAVE_WIDTH * bigWave.z, 0.2);
+	float delay = time - bigWave.x - (dot(xz, direction) - upstreamEdge) / SHELF_C;
+	float u = clamp(delay / halfWidth, -12.0, 12.0);
+	float secant = 1.0 / cosh(u);
+	float elevation = bigWave.y * secant * secant;
+
+	result.elevation = elevation;
+	// d/dx sech^2(u) = -2 sech^2(u) tanh(u) du/dx with du/dx = -1 / (c halfWidth).
+	result.slopeAlong = 2.0 * elevation * tanh(u) / (SHELF_C * halfWidth);
+	result.direction = direction;
+	return result;
+}
+
+// (eta, qx, qz) of the big wave inside the simulation domain (long-wave discharge q = c eta).
+vec3 bigWaveState(vec2 xz, vec4 bigWave, float time) {
+	BigWaveSample wave = bigWaveSample(xz, bigWave, time);
+	float eta = swellIncoming(xz, wave.direction) * wave.elevation;
+	return eta * vec3(1.0, wave.speed * wave.direction);
+}
+
 #endif

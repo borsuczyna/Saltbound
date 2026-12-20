@@ -8,7 +8,8 @@
 //
 // W.a receives the breaking intensity (water_breaking.glsl) from the surface rise rate of this substep.
 //
-// Push constants: p0 = (dt, boundaryStrength, swellAmplitude, swellPeriod), p1 = (simTime, 0, 0, 0)
+// Push constants: p0 = (dt, boundaryStrength, swellAmplitude, swellPeriod), p1 = (simTime, 0, 0, 0),
+//                 p2 = big wave (water_swell.glsl)
 // Dispatch: ceil(N/8) x ceil(N/8) x 1. Run after water_flux.
 // Flux order per cell: (-x, +x, -z, +z).
 
@@ -73,7 +74,8 @@ void main() {
 	float relaxation = clamp(boundaryStrength * boundaryWeight(worldXZ) * dt, 0.0, 1.0);
 	if (relaxation > 0.0) {
 		float bedHeight = imageLoad(iTsrc, cell).r;
-		float targetSurface = swellState(worldXZ, swellAmplitude, swellPeriod, simTime).x;
+		float targetSurface = swellState(worldXZ, swellAmplitude, swellPeriod, simTime).x
+				+ bigWaveState(worldXZ, pc.p2, simTime).x;
 		float targetDepth = max(targetSurface - bedHeight, 0.0);
 
 		depth += (targetDepth - depth) * relaxation;

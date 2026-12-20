@@ -11,6 +11,14 @@ float cutterWeight(float distanceToCenter, float radius) {
 	return distanceToCenter <= radius ? 1.0 : 0.0;
 }
 
+// Soft dig brush: full strength inside the core, then a smooth (C1) falloff to zero at the brush
+// radius, so digging over many frames opens a bowl with rounded rims instead of a sharp-edged shaft.
+const float DIG_HARD_CORE = 0.35;
+
+float digBrushWeight(float distanceToCenter, float radius) {
+	return 1.0 - smoothstep(radius * DIG_HARD_CORE, radius, distanceToCenter);
+}
+
 // Smooth dome used for deposits: (1 - (r/R)^2)^2 over a footprint DEPOSIT_SPREAD times the brush
 // radius (released sand lands as a dome wider than the brush), normalised by the measured sum.
 const float DEPOSIT_SPREAD = 1.35;

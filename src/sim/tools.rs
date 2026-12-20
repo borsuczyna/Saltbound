@@ -32,25 +32,17 @@ impl ToolCommand {
 	};
 }
 
-/// Sand carried by the player, in cubic metres.
+/// Sand carried by the player, in cubic metres. There is no carrying limit: everything dug is
+/// kept and can be deposited again, so the sand volume of the beach is conserved.
+#[derive(Default)]
 pub struct Inventory {
 	pub carried_volume: f32,
-	pub capacity: f32,
 }
 
 impl Inventory {
-	pub fn new(capacity: f32) -> Self {
-		Self { carried_volume: 0.0, capacity }
-	}
-
-	pub fn fill_fraction(&self) -> f32 {
-		(self.carried_volume / self.capacity).clamp(0.0, 1.0)
-	}
-
-	/// Adds sand removed by digging; returns the volume actually accepted. Overflow is
-	/// intentionally discarded (spilled sand is tracked as an external sink).
+	/// Adds sand removed by digging.
 	pub fn add(&mut self, volume: f32) {
-		self.carried_volume = (self.carried_volume + volume).min(self.capacity);
+		self.carried_volume += volume;
 	}
 
 	pub fn take(&mut self, volume: f32) -> f32 {

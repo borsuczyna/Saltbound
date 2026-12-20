@@ -12,7 +12,6 @@ pub struct PostSettings {
 	pub bloom_intensity: f32,
 	pub tonemapper: f32,
 	pub vignette: f32,
-	pub sand_fill: f32,
 	pub hud_dim: bool,
 	pub show_hud: bool,
 }
@@ -71,12 +70,7 @@ impl PostPipelines {
 
 		let composite = push(
 			[settings.bloom_intensity, settings.tonemapper, settings.vignette, 0.0],
-			[
-				settings.sand_fill,
-				settings.hud_dim as u32 as f32,
-				settings.show_hud as u32 as f32,
-				0.0,
-			],
+			[settings.hud_dim as u32 as f32, settings.show_hud as u32 as f32, 0.0, 0.0],
 		);
 		dispatcher.compute_default(self.composite, variant, &composite, groups((width, height)));
 	}

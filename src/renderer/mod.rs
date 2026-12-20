@@ -64,7 +64,6 @@ pub struct FrameInput {
 	pub screen_ao: bool,
 	pub rock: Option<Vec3>,
 	pub tool: ToolCommand,
-	pub sand_fill: f32,
 	pub hud_dim: bool,
 	pub show_hud: bool,
 	/// World XZ position the CPU terrain mirror window should be centred on.

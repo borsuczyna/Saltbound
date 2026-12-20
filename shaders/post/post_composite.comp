@@ -50,9 +50,9 @@ void main()
 	vec3 displayColor = linearToSrgb(tonemap(linearColor));
 	displayColor = clamp(displayColor + triangularDither(pixelCenter), 0.0, 1.0);
 
-	if (pc.p1.z > 0.5)
+	if (pc.p1.y > 0.5)
 	{
-		displayColor = applyHud(displayColor, pixelCenter, pc.p1.x, pc.p1.y);
+		displayColor = applyHud(displayColor, pixelCenter, pc.p1.x);
 	}
 
 	imageStore(iPostA, texelId, vec4(displayColor, 1.0));

@@ -17,7 +17,6 @@ use crate::world::island::Island;
 const MIN_RADIUS: f32 = 0.25;
 const MAX_RADIUS: f32 = 3.0;
 const REACH: f32 = 14.0;
-const CARRY_CAPACITY: f32 = 3.0;
 /// Sand volume handed over per second while depositing (m^3/s).
 const DEPOSIT_VOLUME_RATE: f32 = 0.06;
 
@@ -38,6 +37,10 @@ pub struct Game {
 	pub rock: bool,
 	pub rock_position: Vec3,
 	pub show_stats: bool,
+	/// Set by the panel's "Send big wave" button; consumed by the app, which starts the wave.
+	pub big_wave_requested: bool,
+	/// A big wave is still travelling through the simulation (shown in the panel).
+	pub big_wave_in_flight: bool,
 	pub time: f32,
 	pub script_tool: Option<String>,
 	pub frame: u32,
@@ -102,7 +105,7 @@ impl Game {
 			camera,
 			player,
 			field,
-			inventory: Inventory::new(CARRY_CAPACITY),
+			inventory: Inventory::default(),
 			brush_radius: 0.7,
 			left_action: None,
 			environment: crate::environment::Environment::new(sun_degrees, sun_direction),
@@ -115,6 +118,8 @@ impl Game {
 			rock,
 			rock_position,
 			show_stats: true,
+			big_wave_requested: false,
+			big_wave_in_flight: false,
 			time: 0.0,
 			script_tool,
 			frame: 0,
@@ -248,7 +253,7 @@ impl Game {
 		let center = Vec2::new(hit.x, hit.z);
 		let radius = self.brush_radius;
 
-		if dig && self.inventory.fill_fraction() < 1.0 {
+		if dig {
 			return ToolCommand {
 				mode: ToolMode::Dig,
 				center,
@@ -299,7 +304,6 @@ impl Game {
 			glossy_rays: self.glossy_rays,
 			rock: self.rock.then_some(self.rock_position),
 			tool,
-			sand_fill: self.inventory.fill_fraction(),
 			hud_dim: !mouse_captured,
 			show_hud: self.environment.hud,
 			window_center: Vec2::new(self.player.feet.x, self.player.feet.z),

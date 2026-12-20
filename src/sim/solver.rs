@@ -2,8 +2,9 @@
 
 use ash::vk;
 
+use super::big_wave::BigWave;
 use super::climate::WaterClimate;
-use super::dispatch::{push, push_wide, Dispatcher};
+use super::dispatch::{push, push_full, push_wide, Dispatcher};
 use super::sand::{SandFrame, SandSystem};
 use super::tools::{ToolCommand, ToolMode};
 use crate::config::SimSettings;
@@ -67,6 +68,8 @@ pub struct Simulation {
 	sim_time: f32,
 	frames_recorded: u32,
 	frames_since_tool: u32,
+	/// Solitary wave sent from the panel, if one is in flight.
+	big_wave: BigWave,
 }
 
 impl Simulation {
@@ -99,6 +102,7 @@ impl Simulation {
 			sim_time: -SPIN_UP_SECONDS,
 			frames_recorded: 0,
 			frames_since_tool: ACTIVE_SAND_FRAMES,
+			big_wave: BigWave::default(),
 		}
 	}
 
@@ -166,21 +170,25 @@ impl Simulation {
 		let substep_dt = (frame_dt / substeps as f32).min(settings.max_substep);
 		let spin_up = if self.frames_recorded < SPIN_UP_FRAMES { SPIN_UP_EXTRA_SUBSTEPS } else { 0 };
 		self.frames_recorded += 1;
+		self.big_wave.expire(self.sim_time);
+		let big_wave = self.big_wave.gpu_parameters();
 		let foam = push([substep_dt, settings.foam_gain, settings.foam_decay, settings.veil_decay], [0.0; 4]);
 		for _ in 0..substeps + spin_up {
-			let flux = push_wide(
+			let flux = push_full(
 				[substep_dt, settings.manning_roughness, settings.water_viscosity, settings.water_drag],
 				[settings.water_roughness_damping, settings.advection_strength, 0.0, 0.0],
 				[settings.boundary_strength, settings.swell_amplitude, settings.swell_period, self.sim_time],
+				big_wave,
 			);
 			dispatcher.compute_default(pipelines.flux, self.parity.variant(), &flux, groups);
 			// Transport both bubble populations with this substep's limited
 			// face fluxes, before water_update overwrites the donor depths.
 			dispatcher.compute_default(pipelines.foam, self.parity.variant(), &foam, groups);
 			self.parity.foam ^= 1;
-			let update = push(
+			let update = push_wide(
 				[substep_dt, settings.boundary_strength, settings.swell_amplitude, settings.swell_period],
 				[self.sim_time, 0.0, 0.0, 0.0],
+				big_wave,
 			);
 			dispatcher.compute_default(pipelines.water_update, self.parity.variant(), &update, groups);
 			self.sim_time += substep_dt;
@@ -236,7 +244,18 @@ impl Simulation {
 
 	/// Swell parameters and the solver clock after this frame's substeps, for the open-ocean surface.
 	pub fn climate(&self) -> WaterClimate {
-		WaterClimate::new(self.settings.swell_amplitude, self.settings.swell_period, self.sim_time)
+		WaterClimate::new(self.settings.swell_amplitude, self.settings.swell_period, self.sim_time, self.big_wave)
+	}
+
+	/// Sends one big solitary wave (height and period from the settings) towards the beach.
+	pub fn send_big_wave(&mut self) {
+		let domain_size = self.cell_size * self.resolution as f32;
+		self.big_wave =
+			BigWave::launch(self.sim_time, self.settings.big_wave_height, self.settings.big_wave_period, domain_size);
+	}
+
+	pub fn big_wave_in_flight(&self) -> bool {
+		self.big_wave.in_flight()
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {
