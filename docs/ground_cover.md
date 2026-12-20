@@ -14,7 +14,9 @@ the actual sand or soil; farther away it becomes colour on the ground. The playe
 | Soil material | `shaders/terrain/soil_material.glsl` (via `buildSandSurface`), `shaders/common/ground_albedo.glsl` (GI clipmap, path tracer) |
 | Forest floor scans | `assets/ground/*` (CC0, `LICENSES.md`), `tools/ground_textures.py`, `src/renderer/litter/floor/*`, `shaders/terrain/floor/*`, `shaders/common/floor_palette.glsl` |
 | Litter on the GPU | `shaders/litter/*`, `src/renderer/litter/*` |
-| Picking up and bodies | `src/world/ground_cover/{mod.rs, pick.rs, litter_bodies.rs, taken.rs}`, `src/physics/engine/litter.rs` |
+| Picking up and bodies | `src/world/ground_cover/{mod.rs, pick.rs, litter_bodies.rs, litter_shapes.rs, taken.rs}`, `src/physics/engine/litter.rs`, `src/physics/capsule_shape.rs` |
+| Branches as bodies | `src/world/ground_cover/branch_field.rs`, `shaders/litter/litter_wake.comp` |
+| Pieces of plants that fell apart | `src/world/ground_cover/{plant_pieces.rs, plant_debris.rs}` (see `docs/flora.md`, Interaction) |
 | Settings | `GroundSettings` in `src/config.rs` (per quality), panel tab "Ground" |
 | Bindings | 190-201, see `docs/swash_port.md` |
 
@@ -164,11 +166,17 @@ every frame (`taken.rs`, `litterTaken`).
 
 ### Meshes
 
-26 seeded procedural meshes (`litter_mesh.rs`): leaflet ribbons (folded, arched, twisted), small
-curled leaves, wood chips, twigs and branches (tapered tubes with forks and broken ends), husk
-pieces (curved shells), coconuts (egg with three ridges) and whole fronds (rachis with sheath and
-30-34 pairs of drooping leaflets, some missing or broken). Under 60k vertices in total (a unit test keeps it so), uploaded once
-(binding 198); collision hulls come from the same meshes.
+26 seeded procedural meshes of the scatter (`litter_mesh.rs`): leaflet ribbons (folded, arched,
+twisted), small curled leaves, wood chips, twigs and branches (tapered tubes with forks and broken
+ends), husk pieces (curved shells), coconuts (egg with three ridges) and whole fronds (rachis with
+sheath and 30-34 pairs of drooping leaflets, some missing or broken), under 60k vertices (a unit test
+keeps it so). After them come the pieces of plants that fell apart, which are never scattered: 59
+sprigs (a stem of a shrub with its leaves, in the shrub's model space, `plant_pieces.rs`) and 4 tufts
+of grass blades; 89 meshes, under 100k vertices in all, uploaded once (binding 198). Bodies take their
+shapes from the same meshes (`litter_shapes.rs`): twigs and branches keep the segments of their wood
+(three along the tube and one along a side shoot, drawn in at the cut ends) and become a compound of
+capsules weighing their dry wood (600 kg/m^3); everything else is the convex hull of its mesh (thin
+blades thickened), built once per mesh and rescaled per body.
 
 ### Passes per frame
 
@@ -181,9 +189,11 @@ pieces (curved shells), coconuts (egg with three ridges) and whole fronds (rachi
    the three grids), not taken, not buried under new sand, in the view, appended to the instance list
    of their mesh (four vec4 each); stiff pieces whose ground was dug away are reported (see "Dug from
    under"); `litter_settle` clamps the indirect counts.
-4. `litter_pick` (one workgroup): the view ray against the boxes of the items around the aimed
+4. `litter_wake` (the large grid within 25 m of the eye): branches not taken yet, with their pose
+   on the ground, up to 24 a frame (see "Branches").
+5. `litter_pick` (one workgroup): the view ray against the boxes of the items around the aimed
    ground point; the nearest within reach is read back two frames later.
-5. `record_draw` (after the opaque pass, LOAD): 26 indirect draws, vertex pulling.
+6. `record_draw` (after the opaque pass, LOAD): 89 indirect draws, vertex pulling.
 
 Every piece lies on the plane of its supports (`litter_support.glsl`): along each of its axes it
 bridges a dip from end to end, and over a hump it lies on the middle and on the side that tilts it
@@ -210,21 +220,47 @@ hole. Leaves (too light to matter) stay on the plane; leaflets and fronds drape.
 
 ### Picking up
 
-E with the reticle on a piece (and no rock nearer) inserts its key into the taken table, builds a
-convex hull of its mesh at its scale, and puts a light body into the rock solver
-(`Engine::put_light`, material `LITTER_WOOD` or `LITTER_NUT`, mass from the kind table, at least
-30 g) where the piece lay, then hands it to the rock grip (`script_take`): carried and thrown like a
-stone, and it floats (its density is far below that of water). At most `max_bodies` bodies live at a
-time; beyond that the one that rested longest is frozen where it lies and drawn as a loose piece
-(256 loose pieces at most, the oldest go first).
+E with the reticle on a piece (and no rock nearer) inserts its key into the taken table and puts a
+light body into the rock solver where the piece lay (`Engine::put_light`, its shape and mass from
+`litter_shapes.rs`, material `LITTER_WOOD` or `LITTER_NUT`, at least 30 g), then hands it to the rock
+grip (`script_take`): carried and thrown like a stone, and it floats (its density is far below that
+of water). At most `max_bodies` bodies live at a time; beyond that the one that rested longest is
+frozen where it lies and drawn as a loose piece (256 loose pieces at most, the oldest go first). A
+branch joins the branches near the player instead.
+
+### Branches
+
+Sticks and branches lying near the player are bodies like the movable rocks
+(`branch_field.rs`). `litter_wake.comp` reports every branch of the scatter within 25 m of the eye
+that is not taken yet, with the pose `litter_cull` draws it at, up to 24 a frame; the CPU takes the
+nearest first (160 branch bodies at most), inserts its key into the taken table and lays a body there
+asleep: a compound of capsules along its wood (`physics::capsule_shape`), whose closed mesh of prisms
+of the same cross-section serves the sand contact, the water forces and the inertia, with the mass
+of its dry wood (0.3-1.8 kg), in the light group: the player's capsule kicks it aside, rocks strike it,
+branches collide with each other, with palm trunks and with rocks. Asleep it costs nothing but a
+probe now and then; it wakes when something touches it, when the sand under it is dug away or washed
+off (a body laid down asleep counts every point that rested on the sand, `check_sleeper`), or when
+the water pulls harder than the sand holds; it then falls, rolls, floats and drifts like any body,
+and the hands take, carry and throw it (rock grab, or E on a branch the GPU has not reported yet).
+Beyond 32 m a branch at rest leaves the solver: one that never moved (3 cm, 2.5 degrees) goes back to
+the scatter (`TakenItems::remove`, backward shift deletion keeps the probe sequences), one that moved
+stays where it lies, drawn as a loose piece, and gets its body back when the player comes within
+25 m again.
 
 ## Budget
 
 RTX 5050 Laptop, 1080p, High (12 m): wash 0.02 ms; cull about 11k cells and some 2-4k instances
-0.05-0.1 ms; pick and settle negligible; litter draws 0.1-0.2 ms (100-150k vertices under the
-grove); terrain contact and patches 0.05-0.1 ms on grove pixels only (early out on bare map);
-soil in the sand step a few percent of the sand evolve. About 0.3-0.4 ms in all; Low and Medium
-shorten the draw distance and thin the litter.
+0.05-0.1 ms; wake (1.2k cells of the large grid) about 0.01 ms; pick and settle negligible; litter
+draws 0.1-0.2 ms (100-150k vertices under the grove); terrain contact and patches 0.05-0.1 ms on
+grove pixels only (early out on bare map); soil in the sand step a few percent of the sand evolve.
+About 0.3-0.4 ms in all; Low and Medium shorten the draw distance and thin the litter.
+
+Bodies (CPU, estimate): 50-150 branches within 25 m under a dense grove, asleep almost all the time
+(Rapier keeps them in sleeping islands; the engine skips them and gives them an eighth of the probe
+attention); a branch that is kicked or undermined costs what a small rock costs while it moves. Up
+to 96 moving pieces of plants after digging out a few shrubs, each a hull of at most 40 vertices;
+they come to rest within a few seconds. `branch_field` and `litter_bodies` (CPU scopes under
+`ground_cover`) stay well below 0.1 ms; the bodies' own cost shows under `physics`.
 
 Forest floor scans (estimate, not measured): on grove pixels 3 fetches (colour, normal, surface) per
 layer, mostly one litter and one soil layer, about 20% more in the seams of the detiling, plus 4-9
@@ -239,8 +275,13 @@ past 75 m. BC compression keeps the cache footprint at 3 bytes per texel. Expect
   litter receives the shadow of the palms (litter.frag already multiplies it in).
 - Washed litter does not travel: the wash map removes it where the swash runs and a global afloat
   count feeds the wrack line. Pieces that were picked up float as real bodies.
-- Frozen loose pieces (beyond `max_bodies`) cannot be picked up again.
-- Litter bodies do not print into the sand (the sand body maps follow rocks only).
+- Frozen loose pieces (beyond `max_bodies`, and pieces of plants beyond 96) cannot be picked up again.
+- Litter bodies, branches included, do not print into the sand (the sand body maps follow rocks
+  only), and do not block the water (only rocks are in the solid map).
+- Twigs, fronds and coconuts stay part of the scatter until they are picked up or undermined: only
+  branches become bodies near the player. A branch over a rock or a palm trunk is laid down where
+  the scatter drew it and is pushed out when it wakes.
+- `GroundParams.dynamicItems` draws the 768 loose pieces nearest to the eye; farther ones wait.
 - Very light pieces (a single leaflet) get a minimum body mass of 30 g.
 - A piece is reported as undermined only when the hole reaches one of its seven sample points;
   pieces farther than 10 m from the camera wait until the camera comes near. Pieces that fell into

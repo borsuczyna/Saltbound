@@ -79,9 +79,12 @@ impl Engine {
 			}
 			return;
 		}
+		// A body laid down asleep (a branch taken over from the scatter) has never pressed on the sand:
+		// every point that rested on it counts alike.
+		let pressed = b.normal_force.iter().any(|&f| f > 0.0);
 		let (mut lost, mut total) = (0.0, 0.0);
 		for i in 0..b.shape.contact.count() {
-			let f = b.normal_force[i];
+			let f = if pressed { b.normal_force[i] } else if b.rest[i] >= 0.0 { 1.0 } else { 0.0 };
 			if f <= 0.0 {
 				continue;
 			}

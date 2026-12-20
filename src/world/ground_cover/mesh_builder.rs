@@ -153,8 +153,8 @@ impl MeshBuilder {
 		self.vertices.extend(other.vertices);
 	}
 
-	/// Moves the mesh so that its outline is centred on the origin in x and z.
-	pub fn centre_xz(&mut self) {
+	/// Moves the mesh so that its outline is centred on the origin in x and z; returns the shift.
+	pub fn centre_xz(&mut self) -> Vec3 {
 		let (mut low, mut high) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
 		for vertex in &self.vertices {
 			let p = Vec2::new(vertex.position.x, vertex.position.z);
@@ -166,6 +166,7 @@ impl MeshBuilder {
 			vertex.position.x -= centre.x;
 			vertex.position.z -= centre.y;
 		}
+		Vec3::new(-centre.x, 0.0, -centre.y)
 	}
 
 	/// Extent of the mesh around its origin: x half the length, y the height, z half the width.
@@ -181,12 +182,13 @@ impl MeshBuilder {
 		self.vertices.iter().map(|v| v.position.y).fold(f32::INFINITY, f32::min)
 	}
 
-	/// Moves the mesh so that its lowest point touches y = `ground`.
-	pub fn rest_on(&mut self, ground: f32) {
+	/// Moves the mesh so that its lowest point touches y = `ground`; returns the shift.
+	pub fn rest_on(&mut self, ground: f32) -> Vec3 {
 		let lift = ground - self.lowest();
 		for vertex in &mut self.vertices {
 			vertex.position.y += lift;
 		}
+		Vec3::Y * lift
 	}
 }
 

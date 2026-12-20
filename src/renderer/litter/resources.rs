@@ -9,7 +9,7 @@ use crate::vulkan::{Buffer, Image, VulkanContext};
 use crate::world::ground_cover::ground_map::GroundMap;
 use crate::world::ground_cover::litter_kinds::MESH_COUNT;
 use crate::world::ground_cover::litter_mesh::LitterMeshes;
-use crate::world::ground_cover::pick::FALL_SLOTS;
+use crate::world::ground_cover::pick::{FALL_SLOTS, WAKE_SLOTS};
 
 use super::floor::FloorTextures;
 
@@ -27,10 +27,13 @@ pub const PICK_BYTES: u64 = 64;
 /// The pieces whose ground was dug away this frame: a count, then three vec4 per piece.
 pub const FALL_OFFSET: u64 = PICK_OFFSET + PICK_BYTES;
 pub const FALL_BYTES: u64 = 16 + FALL_SLOTS as u64 * 48;
-/// What the CPU reads back every frame: the pick answer and the fallen pieces.
+/// The branches near the player that are not bodies yet: a count, then three vec4 per branch.
+pub const WAKE_OFFSET: u64 = FALL_OFFSET + FALL_BYTES;
+pub const WAKE_BYTES: u64 = 16 + WAKE_SLOTS as u64 * 48;
+/// What the CPU reads back every frame: the pick answer, the fallen pieces and the branches to wake.
 pub const READBACK_OFFSET: u64 = PICK_OFFSET;
-pub const READBACK_BYTES: u64 = PICK_BYTES + FALL_BYTES;
-const INSTANCES_OFFSET: u64 = FALL_OFFSET + FALL_BYTES;
+pub const READBACK_BYTES: u64 = PICK_BYTES + FALL_BYTES + WAKE_BYTES;
+const INSTANCES_OFFSET: u64 = WAKE_OFFSET + WAKE_BYTES;
 const DRAW_BYTES: u64 = INSTANCES_OFFSET + MESH_COUNT as u64 * MAX_PER_MESH * INSTANCE_BYTES;
 
 pub struct GroundResources {
@@ -165,12 +168,13 @@ mod tests {
 	/// The offsets of the std430 block LitterDraw in shaders/litter/litter_common.glsl.
 	#[test]
 	fn draw_buffer_matches_the_shader_layout() {
-		assert_eq!(ARGS_BYTES, 416);
-		assert_eq!(DRIFT_OFFSET, 416);
-		assert_eq!(PICK_OFFSET, 432);
-		assert_eq!(FALL_OFFSET, 496);
+		assert_eq!(ARGS_BYTES, 89 * 16);
+		assert_eq!(DRIFT_OFFSET, ARGS_BYTES);
+		assert_eq!(PICK_OFFSET, DRIFT_OFFSET + 16);
+		assert_eq!(FALL_OFFSET, PICK_OFFSET + 64);
+		assert_eq!(WAKE_OFFSET, FALL_OFFSET + 16 + 8 * 48);
 		assert_eq!(INSTANCES_OFFSET % 16, 0);
-		assert_eq!(INSTANCES_OFFSET, 896);
+		assert_eq!(INSTANCES_OFFSET, WAKE_OFFSET + 16 + 24 * 48);
 		assert!(super::super::params::PARAMS_BYTES <= 65536, "GroundParams is written with vkCmdUpdateBuffer");
 	}
 }

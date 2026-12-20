@@ -60,6 +60,43 @@ impl TakenItems {
 		false
 	}
 
+	/// The item of `key` lies in the scatter again (a branch handed back where it lay). The keys after
+	/// it in its run move up (backward shift deletion), so every probe sequence stays unbroken and
+	/// no longer than before. False when the key was not taken.
+	pub fn remove(&mut self, key: u32) -> bool {
+		let mut slot = slot_of(key);
+		let mut found = None;
+		for _ in 0..LONGEST_PROBE {
+			match self.table[slot] {
+				0 => break,
+				stored if stored == key => {
+					found = Some(slot);
+					break;
+				}
+				_ => slot = (slot + 1) % TAKEN_SLOTS,
+			}
+		}
+		let Some(mut hole) = found else { return false };
+		self.table[hole] = 0;
+		self.count -= 1;
+		let mut next = hole;
+		loop {
+			next = (next + 1) % TAKEN_SLOTS;
+			let stored = self.table[next];
+			if stored == 0 {
+				return true;
+			}
+			// An entry whose home lies cyclically in (hole, next] cannot move before its home.
+			let home = slot_of(stored);
+			let stays = if hole <= next { hole < home && home <= next } else { hole < home || home <= next };
+			if !stays {
+				self.table[hole] = stored;
+				self.table[next] = 0;
+				hole = next;
+			}
+		}
+	}
+
 	pub fn clear(&mut self) {
 		self.table.fill(0);
 		self.count = 0;
@@ -96,6 +133,23 @@ mod tests {
 		assert!(taken.insert(key(0, 0, 0)));
 		taken.clear();
 		assert!(!taken.contains(key(0, 0, 0)));
+	}
+
+	#[test]
+	fn forgets_what_lies_in_the_scatter_again() {
+		let mut taken = TakenItems::default();
+		let keys: Vec<u32> = (0..600).map(|i| key(2, i % 37 - 18, i / 37 - 8)).collect();
+		for &k in &keys {
+			assert!(taken.insert(k));
+		}
+		for &k in keys.iter().step_by(3) {
+			assert!(taken.remove(k));
+			assert!(!taken.remove(k));
+		}
+		for (index, &k) in keys.iter().enumerate() {
+			assert_eq!(taken.contains(k), index % 3 != 0, "key {index}");
+		}
+		assert_eq!(taken.count, keys.len() - keys.len().div_ceil(3));
 	}
 
 	#[test]

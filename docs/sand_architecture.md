@@ -174,9 +174,10 @@ may be touched by every owner, but only with small, additive edits in clearly se
 - Craters: a heavy impact (`physics::events::Crater`) takes its volume out in six hollows around
   the print (more in front) and throws the same volume as grains (`sim::sand::craters`).
 - Root plates (`src/sim/sand_grid/roots.rs`, `shaders/common/sand_roots.glsl`): no digging under
-  the trees. Every palm, young palm and shrub holds the sand around its foot: fully within its foot
-  radius plus 0.35 m (palms; young palms 0.2 m; shrubs have no trunk: hibiscus 0.25 m, naupaka
-  0.13 m, the stems scaled with the plant), running out smoothly over another 0.5 / 0.35 / 0.35 / 0.25 m. The plates are
+  the trees. Every palm and young palm holds the sand around its foot: fully within its foot
+  radius plus 0.35 m (palms; young palms 0.2 m), running out smoothly over another 0.5 / 0.35 m.
+  Shrubs and grass have no plate: the tools dig under them, and dug out they fall apart into
+  pieces (`docs/flora.md`, Interaction). The plates are
   drawn on the CPU at every planting into a 1024^2 hold map (`R32_ROOTS`, 16 cm texels, uploaded by
   `Renderer::set_root_map`). The spade takes nothing there (`sandOpDelta`), the push fades with
   the strongest hold under its dent (`sand_touch.comp`, the whole dent so it stays volume-neutral),

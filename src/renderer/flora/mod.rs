@@ -5,7 +5,8 @@
 //!    template with zero instance counts are written into binding 184 (vkCmdUpdateBuffer),
 //! 2. the bend field follows wind, feet, rocks and the swash (`flora_bend.comp`),
 //! 3. low plants settle with the sand, or are uprooted and topple where it was dug away from
-//!    under them (`flora_ground.comp`),
+//!    under them; shrubs and tussocks near the camera fall apart instead and are read back
+//!    (`flora_ground.comp`, `broken`),
 //! 4. every instance is culled for the view and the sun and sorted into the draws of its model
 //!    and level (`flora_cull.comp`),
 //! 5. the plants are drawn into layer 0 of the shadow map, and the rocks into layer 1 when they
@@ -14,6 +15,7 @@
 //! After the opaque pass (`record_draw`) the plants are drawn into the same targets with two
 //! indexed indirect calls (meshes, grass). See docs/flora.md.
 
+mod broken;
 mod canopy;
 mod draws;
 pub mod gpu_layout;
@@ -31,7 +33,9 @@ use crate::sim::dispatch::{push, Dispatcher};
 use crate::vulkan::commands::{memory_barrier, transition_raw};
 use crate::vulkan::upload::fill_image;
 use crate::vulkan::VulkanContext;
+use crate::world::flora::broken::BrokenPlant;
 use crate::world::flora::{FloraLibrary, FloraPlanting};
+use broken::BrokenReadback;
 use draws::{DrawLayout, DrawRange};
 use gpu_layout::{gpu_instance, gpu_model, FrameHeader, BEND_CELLS, BEND_CELL_SIZE, MAX_INSTANCES, MAX_MODELS};
 use pipelines::FloraPipelines;
@@ -56,6 +60,7 @@ const GUST_SPEED: f32 = 4.5;
 pub struct FloraRenderer {
 	pub resources: FloraResources,
 	pipelines: FloraPipelines,
+	broken: BrokenReadback,
 	layout: Option<DrawLayout>,
 	instance_count: u32,
 	geometry_uploaded: bool,
@@ -70,6 +75,7 @@ impl FloraRenderer {
 		Self {
 			resources: FloraResources::new(context, pool, 2048),
 			pipelines: FloraPipelines::new(context, layout),
+			broken: BrokenReadback::new(context),
 			layout: None,
 			instance_count: 0,
 			geometry_uploaded: false,
@@ -157,8 +163,14 @@ impl FloraRenderer {
 		}
 	}
 
+	/// The shrubs and tussocks that fell apart in the frame that last used `slot`. Call after its
+	/// fence signalled.
+	pub fn collect_broken(&mut self, slot: usize) -> Vec<BrokenPlant> {
+		self.broken.collect(slot)
+	}
+
 	/// Frame state, bend field, culling and the shadow map. Run before the simulation and the GI.
-	pub fn record_prepare(&mut self, dispatcher: &Dispatcher, variant: usize, input: &FrameInput, frame_index: u32) {
+	pub fn record_prepare(&mut self, dispatcher: &Dispatcher, variant: usize, input: &FrameInput, frame_index: u32, slot: usize) {
 		let context = dispatcher.context;
 		let command_buffer = dispatcher.command_buffer;
 		let settings = input.flora;
@@ -184,7 +196,11 @@ impl FloraRenderer {
 			let instance_groups = self.instance_count.div_ceil(64);
 			dispatcher.compute_default(self.pipelines.bend, variant, &none, [groups, groups, 1]);
 			dispatcher.gpu_mark("bend");
+			self.broken.record_clear(context, command_buffer, &self.resources.broken);
+			memory_barrier(context, command_buffer);
 			dispatcher.compute_default(self.pipelines.ground, variant, &none, [instance_groups, 1, 1]);
+			self.broken.record_copy(context, command_buffer, &self.resources.broken, slot);
+			memory_barrier(context, command_buffer);
 			dispatcher.gpu_mark("ground");
 			dispatcher.compute_default(self.pipelines.cull, variant, &none, [instance_groups, 1, 1]);
 			dispatcher.gpu_mark("cull");
@@ -307,6 +323,7 @@ impl FloraRenderer {
 
 	pub fn destroy(&self, context: &VulkanContext) {
 		self.pipelines.destroy(context);
+		self.broken.destroy(context);
 		self.resources.destroy(context);
 	}
 }

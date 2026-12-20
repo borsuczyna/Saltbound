@@ -1,5 +1,6 @@
-//! Root plates of the trees: the sand around a trunk is held by its roots. No tool digs, scoops or
-//! pushes there, the sand neither slides nor washes away from under the trunk, and craters throw
+//! Root plates of the trees: the sand around a trunk is held by its roots. Only palms have them,
+//! young palms included (they are trees); shrubs and grass hold nothing, so the hands dig under them
+//! and they fall apart (`shaders/flora/flora_ground.comp`). No tool digs, scoops or pushes there, the sand neither slides nor washes away from under the trunk, and craters throw
 //! nothing out of it. Drawn once per planting into a hold map over the domain (`R32_ROOTS`,
 //! `shaders/common/sand_roots.glsl`), which the GPU tools and the sand law read; the CPU keeps a copy
 //! for the craters of heavy impacts.
@@ -25,13 +26,8 @@ struct PlateSize {
 
 const MATURE_PALM: PlateSize = PlateSize { held: 0.35, fade: 0.5 };
 const YOUNG_PALM: PlateSize = PlateSize { held: 0.2, fade: 0.35 };
-/// Shrubs have no trunk axis: their stems stand in a radius scaled with the plant.
-const HIBISCUS_STEMS: f32 = 0.15;
-const HIBISCUS: PlateSize = PlateSize { held: 0.1, fade: 0.35 };
-const NAUPAKA_STEMS: f32 = 0.08;
-const NAUPAKA: PlateSize = PlateSize { held: 0.05, fade: 0.25 };
 
-/// The root plates of a planting; grass has none.
+/// The root plates of a planting: the trees only; shrubs and grass have none.
 pub fn root_plates(library: &FloraLibrary, plants: &[PlantInstance]) -> Vec<RootPlate> {
 	plants.iter().filter_map(|plant| plate_of(library, plant)).collect()
 }
@@ -43,8 +39,6 @@ fn plate_of(library: &FloraLibrary, plant: &PlantInstance) -> Option<RootPlate> 
 	let (stems, size) = match (model.spec.kind, foot) {
 		(PlantKind::Palm, Some(foot)) => (foot, MATURE_PALM),
 		(PlantKind::YoungPalm, Some(foot)) => (foot, YOUNG_PALM),
-		(PlantKind::Shrub, _) if model.spec.name.starts_with("hibiscus") => (HIBISCUS_STEMS * plant.scale, HIBISCUS),
-		(PlantKind::Shrub, _) => (NAUPAKA_STEMS * plant.scale, NAUPAKA),
 		_ => return None,
 	};
 	let core = stems + size.held;

@@ -1,6 +1,7 @@
-// The roots of the trees hold the sand around their trunks: within the root plate of a palm, a young
-// palm or a shrub no tool digs, scoops or pushes, the sand neither slides nor washes away, and only
-// sand heaped above the old surface there stays loose. The hold (0 open sand .. 1 held) is drawn
+// The roots of the trees hold the sand around their trunks: within the root plate of a palm or a
+// young palm no tool digs, scoops or pushes, the sand neither slides nor washes away, and only sand
+// heaped above the old surface there stays loose. Shrubs and grass have no plate: they are dug out
+// and fall apart (flora_ground.comp). The hold (0 open sand .. 1 held) is drawn
 // on the CPU from the planting (src/sim/sand_grid/roots.rs) into R32_ROOTS: full within a ring around
 // the trunk, running out smoothly to nothing over half a metre or so.
 //

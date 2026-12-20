@@ -7,11 +7,11 @@
 layout(local_size_x = 32) in;
 
 void main() {
-	uint mesh = gl_LocalInvocationID.x;
-	if (mesh < uint(LITTER_MESH_COUNT)) {
+	uint lane = gl_LocalInvocationID.x;
+	for (uint mesh = lane; mesh < uint(LITTER_MESH_COUNT); mesh += 32u) {
 		uLitterDraw.args[mesh].y = min(uLitterDraw.args[mesh].y, LITTER_MAX_PER_MESH);
 	}
-	if (mesh == 0u) {
+	if (lane == 0u) {
 		// What floats about drifts off the beach (half of it in about half a minute); what the wrack
 		// took is spent.
 		uint afloat = uLitterDraw.drift[0];

@@ -34,6 +34,7 @@ impl Renderer {
 		feedback.acoustics = self.acoustics.collect(slot); // ---- Audio ----
 		feedback.probe_answers = self.probes.collect(slot); // ---- Body probes ----
 		feedback.litter_pick = self.litter.collect(slot); // ---- Ground cover ----
+		feedback.broken_plants = self.flora.collect_broken(slot); // ---- Vegetation ----
 		drop(readbacks);
 
 		let acquire_wait = crate::profile_wait!("swapchain_acquire");
@@ -123,6 +124,7 @@ impl Renderer {
 			acoustics: None, // ---- Audio ---- filled by `render`
 			probe_answers: None, // ---- Body probes ---- filled by `render`
 			litter_pick: None, // ---- Ground cover ---- filled by `render`
+			broken_plants: Vec::new(), // ---- Vegetation ---- filled by `render`
 		}
 	}
 
@@ -202,7 +204,7 @@ impl Renderer {
 		dispatcher.gpu_timed("rocks_prepare", || self.rocks.record_prepare(&dispatcher, neutral_variant, input.rock.is_some()));
 		// ---- Vegetation ---- culling, bend field and the sun shadow map, before anything is lit
 		let frame_counter = self.frame_counter;
-		dispatcher.gpu_timed("flora_prepare", || self.flora.record_prepare(&dispatcher, neutral_variant, input, frame_counter));
+		dispatcher.gpu_timed("flora_prepare", || self.flora.record_prepare(&dispatcher, neutral_variant, input, frame_counter, slot));
 		let sand_scene = SandScene {
 			resources: &self.sim_resources.sand,
 			relief: &self.sim_resources.relief,

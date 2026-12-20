@@ -1,6 +1,7 @@
-//! What `shaders/litter/litter_pick.comp` and `litter_cull.comp` found on the GPU (read back a
-//! couple of frames later): the piece of litter under the reticle, and the stiff pieces whose ground
-//! was dug away from under them.
+//! What `shaders/litter/litter_pick.comp`, `litter_cull.comp` and `litter_wake.comp` found on the
+//! GPU (read back a couple of frames later): the piece of litter under the reticle, the stiff pieces
+//! whose ground was dug away from under them, and the branches near the player that are not bodies
+//! yet.
 
 use glam::{Quat, Vec3};
 
@@ -8,16 +9,39 @@ use super::litter_kinds::LitterKind;
 
 /// Pieces that lost their ground reported per frame at most; mirrors LITTER_FALL_SLOTS.
 pub const FALL_SLOTS: usize = 8;
+/// Branches to wake reported per frame at most; mirrors LITTER_WAKE_SLOTS.
+pub const WAKE_SLOTS: usize = 24;
 /// Floats of the pick answer, before the fallen pieces.
 const PICK_FLOATS: usize = 16;
 /// Floats of a fallen piece: (origin, scale), rotation, (kind, variant, key bits, 1).
 const FALLEN_FLOATS: usize = 12;
 
-/// One finished readback: the item under the reticle, if any, and the pieces that lost their ground.
-#[derive(Clone, Copy, Debug, Default)]
+/// One finished readback: the item under the reticle, if any, the pieces that lost their ground and
+/// the branches near the player to make bodies of.
+#[derive(Clone, Copy, Debug)]
 pub struct PickAnswer {
 	pub item: Option<LitterPick>,
 	pub fallen: [Option<LitterPick>; FALL_SLOTS],
+	pub woken: [Option<LitterPick>; WAKE_SLOTS],
+}
+
+impl Default for PickAnswer {
+	fn default() -> Self {
+		Self { item: None, fallen: [None; FALL_SLOTS], woken: [None; WAKE_SLOTS] }
+	}
+}
+
+/// Reads a list of a count (one word of a vec4) and up to `slots.len()` pieces after it; returns
+/// the floats the list took.
+fn read_list(values: &[f32], slots: &mut [Option<LitterPick>]) -> usize {
+	let size = 4 + slots.len() * FALLEN_FLOATS;
+	let Some(list) = values.get(..size) else { return size };
+	let count = (list[0].to_bits() as usize).min(slots.len());
+	for (index, slot) in slots.iter_mut().enumerate().take(count) {
+		let start = 4 + index * FALLEN_FLOATS;
+		*slot = LitterPick::from_gpu(&list[start..start + FALLEN_FLOATS], 0.0);
+	}
+	size
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -53,20 +77,17 @@ impl LitterPick {
 }
 
 impl PickAnswer {
-	/// From `uLitterDraw.pick` (four vec4), `fallen` (a count and three words) and `fallenPieces`.
+	/// From `uLitterDraw.pick` (four vec4), `fallen` (a count and three words), `fallenPieces`,
+	/// `woken` and `wokenPieces`.
 	pub fn from_gpu(values: &[f32]) -> Self {
 		let mut answer = Self::default();
 		if values.len() < PICK_FLOATS + 4 {
 			return answer;
 		}
 		answer.item = LitterPick::from_gpu(&values[..PICK_FLOATS], values[12]);
-		let count = (values[PICK_FLOATS].to_bits() as usize).min(FALL_SLOTS);
-		let pieces = &values[PICK_FLOATS + 4..];
-		for (index, slot) in answer.fallen.iter_mut().enumerate().take(count) {
-			let start = index * FALLEN_FLOATS;
-			if let Some(piece) = pieces.get(start..start + FALLEN_FLOATS) {
-				*slot = LitterPick::from_gpu(piece, 0.0);
-			}
+		let used = read_list(&values[PICK_FLOATS..], &mut answer.fallen);
+		if let Some(rest) = values.get(PICK_FLOATS + used..) {
+			read_list(rest, &mut answer.woken);
 		}
 		answer
 	}
@@ -82,7 +103,8 @@ mod tests {
 
 	#[test]
 	fn reads_the_pick_and_the_fallen_pieces() {
-		let mut values = vec![0.0f32; PICK_FLOATS + 4 + FALL_SLOTS * FALLEN_FLOATS];
+		let wake_start = PICK_FLOATS + 4 + FALL_SLOTS * FALLEN_FLOATS;
+		let mut values = vec![0.0f32; wake_start + 4 + WAKE_SLOTS * FALLEN_FLOATS];
 		values[..12].copy_from_slice(&piece(5.0, 0x8000_0042, 1.0));
 		values[12] = 1.5;
 		// Ten pieces lost their ground, only the slots were written.
@@ -98,6 +120,14 @@ mod tests {
 		assert_eq!(item.distance, 1.5);
 		assert!(answer.fallen.iter().all(|fallen| fallen.is_some_and(|piece| piece.kind == LitterKind::Coconut)));
 		assert_eq!(answer.fallen[3].unwrap().key, 0x8000_0103);
+		assert!(answer.woken.iter().all(Option::is_none));
+
+		values[wake_start] = f32::from_bits(1);
+		values[wake_start + 4..wake_start + 4 + FALLEN_FLOATS].copy_from_slice(&piece(5.0, 0x8000_0200, 1.0));
+		let answer = PickAnswer::from_gpu(&values);
+		assert_eq!(answer.woken[0].unwrap().key, 0x8000_0200);
+		assert_eq!(answer.woken[0].unwrap().kind, LitterKind::Branch);
+		assert!(answer.woken[1].is_none());
 
 		values[PICK_FLOATS] = f32::from_bits(2);
 		let answer = PickAnswer::from_gpu(&values);

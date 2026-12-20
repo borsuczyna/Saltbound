@@ -3,12 +3,12 @@
 //! settings, two per layer), the loose pieces (three vec4 each) and the table of taken items.
 
 use super::floor::{FloorLayerInfo, FLOOR_LAYERS};
-use crate::world::ground_cover::litter_bodies::MAX_LOOSE;
+use crate::world::ground_cover::DYNAMIC_ITEMS;
 use crate::world::ground_cover::taken::TAKEN_SLOTS;
 use crate::world::ground_cover::GroundFrame;
 
 const HEADER_FLOATS: usize = 16 + 4 + FLOOR_LAYERS * 8;
-const LOOSE_FLOATS: usize = MAX_LOOSE * 12;
+const LOOSE_FLOATS: usize = DYNAMIC_ITEMS * 12;
 pub const PARAMS_BYTES: usize = (HEADER_FLOATS + LOOSE_FLOATS + TAKEN_SLOTS) * 4;
 
 /// Frame clock of the litter passes.
@@ -20,7 +20,7 @@ pub struct GroundClock {
 
 pub fn params_bytes(frame: &GroundFrame, clock: &GroundClock, floor: &[FloorLayerInfo; FLOOR_LAYERS]) -> Vec<u8> {
 	let settings = &frame.settings;
-	let loose = frame.loose.len().min(MAX_LOOSE);
+	let loose = frame.loose.len().min(DYNAMIC_ITEMS);
 	let mut words = vec![0u32; PARAMS_BYTES / 4];
 	let header = [
 		[settings.soil as u32 as f32, settings.litter_density, settings.draw_distance, settings.wash as u32 as f32],

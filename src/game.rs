@@ -233,6 +233,7 @@ impl Game {
 		if let Some(answer) = feedback.litter_pick {
 			self.ground.receive(answer); // ---- Ground cover ----
 		}
+		self.ground.receive_broken(&feedback.broken_plants); // ---- Vegetation: plants that fell apart ----
 		if let Some(window) = &feedback.window {
 			let _scope = crate::profile!("terrain_mirror");
 			self.field.update_window(
@@ -297,7 +298,7 @@ impl Game {
 		self.rock_interaction.update(&mut self.rocks, hand, grab, dt);
 		drop(rocks_scope);
 		let ground_scope = crate::profile!("ground_cover");
-		self.ground.update(&mut self.rock_interaction, dt);
+		self.ground.update(&mut self.rock_interaction, eye, dt);
 		drop(ground_scope);
 	}
 

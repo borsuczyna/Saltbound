@@ -5,8 +5,8 @@
 //!    simulation included (soil on or off),
 //! 2. `record_prepare` (after the simulation): the wash of the litter by the swash, the cull of
 //!    the three scatter grids and of the loose pieces into indirect draws (which also reports the
-//!    stiff pieces whose ground was dug away), the pick under the reticle (both read back two
-//!    frames later),
+//!    stiff pieces whose ground was dug away), the branches near the player that should become
+//!    bodies (`litter_wake.comp`), the pick under the reticle (all read back two frames later),
 //! 3. `record_draw` (after the opaque pass): the litter meshes.
 
 mod draw;
@@ -23,11 +23,12 @@ use crate::vulkan::commands::memory_barrier;
 use crate::vulkan::pipeline::create_compute_pipeline;
 use crate::vulkan::{Buffer, VulkanContext};
 use crate::world::ground_cover::ground_map::GroundMap;
+use crate::world::ground_cover::branch_field::WAKE_REACH;
 use crate::world::ground_cover::litter_kinds::LAYER_CELLS;
 use crate::world::ground_cover::pick::PickAnswer;
 use crate::world::ground_cover::GroundFrame;
 pub use params::GroundClock;
-use resources::{GroundResources, FALL_OFFSET, READBACK_BYTES, READBACK_OFFSET, WASH_TEXELS};
+use resources::{GroundResources, FALL_OFFSET, READBACK_BYTES, READBACK_OFFSET, WAKE_OFFSET, WASH_TEXELS};
 
 /// Reach of each scatter grid relative to the draw distance; mirrors litterReach.
 const LAYER_REACH: [f32; 3] = [1.0, 1.3, 2.0];
@@ -43,6 +44,7 @@ pub struct LitterRenderer {
 	cull: vk::Pipeline,
 	settle: vk::Pipeline,
 	pick: vk::Pipeline,
+	wake: vk::Pipeline,
 	draw: vk::Pipeline,
 	slots: Vec<PickSlot>,
 	/// Draw distance of the frame being recorded, for the size of the cull dispatches.
@@ -62,6 +64,7 @@ impl LitterRenderer {
 			cull: create_compute_pipeline(context, layout, "litter_cull.comp"),
 			settle: create_compute_pipeline(context, layout, "litter_settle.comp"),
 			pick: create_compute_pipeline(context, layout, "litter_pick.comp"),
+			wake: create_compute_pipeline(context, layout, "litter_wake.comp"),
 			draw: draw::create_pipeline(context, layout),
 			slots,
 			reach: 0.0,
@@ -96,7 +99,7 @@ impl LitterRenderer {
 		self.enabled = frame.settings.litter_density > 0.0;
 	}
 
-	/// Wash, cull, settle and pick.
+	/// Wash, cull, settle, wake and pick.
 	pub fn record_prepare(&mut self, dispatcher: &Dispatcher, variant: usize, slot: usize) {
 		let context = dispatcher.context;
 		let command_buffer = dispatcher.command_buffer;
@@ -108,6 +111,7 @@ impl LitterRenderer {
 		unsafe {
 			context.device.cmd_update_buffer(command_buffer, self.resources.draw.buffer, 0, &args);
 			context.device.cmd_fill_buffer(command_buffer, self.resources.draw.buffer, FALL_OFFSET, 16, 0);
+			context.device.cmd_fill_buffer(command_buffer, self.resources.draw.buffer, WAKE_OFFSET, 16, 0);
 		}
 		memory_barrier(context, command_buffer);
 		if self.enabled {
@@ -117,10 +121,16 @@ impl LitterRenderer {
 				dispatcher.compute(vk::PipelineBindPoint::COMPUTE, self.cull, variant, &push([layer as f32, side as f32, 0.0, 0.0], [0.0; 4]), [groups, 1, 1]);
 			}
 		}
-		let loose = crate::world::ground_cover::litter_bodies::MAX_LOOSE as u32;
+		let loose = crate::world::ground_cover::DYNAMIC_ITEMS as u32;
 		dispatcher.compute(vk::PipelineBindPoint::COMPUTE, self.cull, variant, &push([3.0, 0.0, 0.0, 0.0], [0.0; 4]), [loose.div_ceil(64), 1, 1]);
 		dispatcher.gpu_mark("cull");
 		dispatcher.compute(vk::PipelineBindPoint::COMPUTE, self.settle, variant, &none, [1, 1, 1]);
+		if self.enabled {
+			let side = (2.0 * WAKE_REACH / LAYER_CELLS[2]).ceil() as u32 + 2;
+			let groups = (side * side).div_ceil(64);
+			dispatcher.compute(vk::PipelineBindPoint::COMPUTE, self.wake, variant, &push([side as f32, 0.0, 0.0, 0.0], [0.0; 4]), [groups, 1, 1]);
+			dispatcher.gpu_mark("wake");
+		}
 		dispatcher.compute(vk::PipelineBindPoint::COMPUTE, self.pick, variant, &none, [1, 1, 1]);
 		let target = &mut self.slots[slot];
 		let region = vk::BufferCopy::default().src_offset(READBACK_OFFSET).size(READBACK_BYTES);
@@ -134,7 +144,7 @@ impl LitterRenderer {
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {
-		for pipeline in [self.wash, self.cull, self.settle, self.pick, self.draw] {
+		for pipeline in [self.wash, self.cull, self.settle, self.pick, self.wake, self.draw] {
 			unsafe { context.device.destroy_pipeline(pipeline, None) };
 		}
 		for slot in &self.slots {

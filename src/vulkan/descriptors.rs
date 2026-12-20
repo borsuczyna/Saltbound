@@ -129,6 +129,8 @@ pub mod binding {
 	pub const SUN_SHADOW: u32 = 186;
 	pub const FLORA_CANOPY: u32 = 187;
 	pub const FLORA_GROUND: u32 = 188;
+	/// Shrubs and tussocks that fell apart this frame (206; 202-205 are kept for the bark textures).
+	pub const FLORA_BROKEN: u32 = 206;
 }
 
 /// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
@@ -309,7 +311,7 @@ impl GlobalDescriptors {
 			add(index, Kind::STORAGE_BUFFER);
 		}
 		// ---- Vegetation ----
-		for index in [FLORA_VERTICES, FLORA_INSTANCES, FLORA_MODELS, FLORA_VISIBLE, FLORA_FRAME, FLORA_BEND, FLORA_GROUND] {
+		for index in [FLORA_VERTICES, FLORA_INSTANCES, FLORA_MODELS, FLORA_VISIBLE, FLORA_FRAME, FLORA_BEND, FLORA_GROUND, FLORA_BROKEN] {
 			add(index, Kind::STORAGE_BUFFER);
 		}
 		for index in [SUN_SHADOW, FLORA_CANOPY] {
@@ -626,6 +628,7 @@ impl GlobalDescriptors {
 			(FLORA_FRAME, &flora.frame),
 			(FLORA_BEND, &flora.bend),
 			(FLORA_GROUND, &flora.ground),
+			(FLORA_BROKEN, &flora.broken),
 		] {
 			list.push(buffer(binding, Kind::STORAGE_BUFFER, source, vk::WHOLE_SIZE));
 		}

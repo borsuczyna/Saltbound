@@ -60,36 +60,94 @@ impl Stem {
 pub fn build_shrub(mesh: &mut MeshBuilder, params: &ShrubParams, detail: &ShrubDetail) -> f32 {
 	let rng = FloraRng::new(params.seed);
 	let stems = grow_stems(params, &mut rng.fork(1));
-	let height = stems.iter().flat_map(|stem| stem.points.iter()).fold(0.0f32, |high, point| high.max(point.y));
+	let height = stems_height(&stems);
 	let mut leaf_index = 0u32;
-	for (index, stem) in stems.iter().enumerate() {
-		build_stem(mesh, stem, detail, height);
-		let mut stem_rng = rng.fork(100 + index as u32);
-		let count = stem.points.len();
-		// Leaves along the outer part of the stem, then the rosette at its tip.
-		for leaf in 0..params.along {
-			let share = 0.45 + 0.5 * (leaf as f32 + stem_rng.unit()) / params.along as f32;
-			let position = ((count - 1) as f32 * share) as usize;
-			if keep_leaf(leaf_index, detail) {
-				let azimuth = leaf as f32 * GOLDEN_ANGLE + stem_rng.range(0.0, 6.0);
-				let tilt = stem_rng.range(0.7, 1.3);
-				build_leaf(mesh, params, detail, stem.points[position], stem.tangent(position), azimuth, tilt, height, &mut stem_rng);
-			}
-			leaf_index += 1;
-		}
-		let tip = *stem.points.last().unwrap();
-		let tangent = stem.tangent(count - 1);
-		for leaf in 0..params.rosette {
-			if keep_leaf(leaf_index, detail) {
-				let azimuth = leaf as f32 * GOLDEN_ANGLE + stem_rng.range(-0.2, 0.2);
-				// Inner leaves of the rosette stand up, outer ones spread.
-				let tilt = 0.35 + 0.9 * (leaf as f32 / params.rosette as f32) + stem_rng.range(-0.1, 0.1);
-				build_leaf(mesh, params, detail, tip, tangent, azimuth, tilt, height, &mut stem_rng);
-			}
-			leaf_index += 1;
-		}
+	for index in 0..stems.len() {
+		build_stem_with_leaves(mesh, params, detail, &stems, index, height, &rng, &mut leaf_index);
 	}
 	height
+}
+
+/// One stem of a shrub with its leaves, as a mesh of its own.
+pub struct ShrubPart {
+	pub mesh: MeshBuilder,
+	/// Volume of the stem's wood, m^3 at scale 1.
+	pub wood_volume: f32,
+}
+
+/// The same shrub as `build_shrub`, one mesh per stem with its leaves (a hibiscus side branch is a
+/// stem of its own), in model space: the pieces it falls apart into when it is dug out
+/// (`world::ground_cover::plant_pieces`).
+pub fn build_shrub_parts(params: &ShrubParams, detail: &ShrubDetail) -> Vec<ShrubPart> {
+	let rng = FloraRng::new(params.seed);
+	let stems = grow_stems(params, &mut rng.fork(1));
+	let height = stems_height(&stems);
+	let mut leaf_index = 0u32;
+	(0..stems.len())
+		.map(|index| {
+			let mut mesh = MeshBuilder::default();
+			build_stem_with_leaves(&mut mesh, params, detail, &stems, index, height, &rng, &mut leaf_index);
+			ShrubPart { mesh, wood_volume: wood_volume(&stems[index]) }
+		})
+		.collect()
+}
+
+/// The stem as a chain of tapering cylinders (the taper of `build_stem`).
+fn wood_volume(stem: &Stem) -> f32 {
+	let last = (stem.points.len() - 1).max(1) as f32;
+	stem.points
+		.windows(2)
+		.enumerate()
+		.map(|(index, pair)| {
+			let share = (index as f32 + 0.5) / last;
+			let radius = stem.radius * (1.0 - 0.6 * share);
+			std::f32::consts::PI * radius * radius * pair[0].distance(pair[1])
+		})
+		.sum()
+}
+
+fn stems_height(stems: &[Stem]) -> f32 {
+	stems.iter().flat_map(|stem| stem.points.iter()).fold(0.0f32, |high, point| high.max(point.y))
+}
+
+/// One stem, the leaves along its outer part and the rosette at its tip.
+#[allow(clippy::too_many_arguments)]
+fn build_stem_with_leaves(
+	mesh: &mut MeshBuilder,
+	params: &ShrubParams,
+	detail: &ShrubDetail,
+	stems: &[Stem],
+	index: usize,
+	height: f32,
+	rng: &FloraRng,
+	leaf_index: &mut u32,
+) {
+	let stem = &stems[index];
+	build_stem(mesh, stem, detail, height);
+	let mut stem_rng = rng.fork(100 + index as u32);
+	let count = stem.points.len();
+	// Leaves along the outer part of the stem, then the rosette at its tip.
+	for leaf in 0..params.along {
+		let share = 0.45 + 0.5 * (leaf as f32 + stem_rng.unit()) / params.along as f32;
+		let position = ((count - 1) as f32 * share) as usize;
+		if keep_leaf(*leaf_index, detail) {
+			let azimuth = leaf as f32 * GOLDEN_ANGLE + stem_rng.range(0.0, 6.0);
+			let tilt = stem_rng.range(0.7, 1.3);
+			build_leaf(mesh, params, detail, stem.points[position], stem.tangent(position), azimuth, tilt, height, &mut stem_rng);
+		}
+		*leaf_index += 1;
+	}
+	let tip = *stem.points.last().unwrap();
+	let tangent = stem.tangent(count - 1);
+	for leaf in 0..params.rosette {
+		if keep_leaf(*leaf_index, detail) {
+			let azimuth = leaf as f32 * GOLDEN_ANGLE + stem_rng.range(-0.2, 0.2);
+			// Inner leaves of the rosette stand up, outer ones spread.
+			let tilt = 0.35 + 0.9 * (leaf as f32 / params.rosette as f32) + stem_rng.range(-0.1, 0.1);
+			build_leaf(mesh, params, detail, tip, tangent, azimuth, tilt, height, &mut stem_rng);
+		}
+		*leaf_index += 1;
+	}
 }
 
 fn keep_leaf(index: u32, detail: &ShrubDetail) -> bool {

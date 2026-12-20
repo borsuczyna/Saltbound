@@ -21,9 +21,14 @@ pub enum LitterKind {
 	Frond = 6,
 	/// Fallen coconut.
 	Coconut = 7,
+	/// A stem of a shrub with its leaves, broken off when the shrub was dug out (never scattered:
+	/// one variant per stem of every shrub of the catalogue, `plant_pieces`).
+	Sprig = 8,
+	/// A clump of grass blades of a tussock that was dug out (never scattered).
+	Tuft = 9,
 }
 
-pub const KIND_COUNT: usize = 8;
+pub const KIND_COUNT: usize = 10;
 
 impl LitterKind {
 	pub const ALL: [LitterKind; KIND_COUNT] = [
@@ -35,6 +40,8 @@ impl LitterKind {
 		LitterKind::Branch,
 		LitterKind::Frond,
 		LitterKind::Coconut,
+		LitterKind::Sprig,
+		LitterKind::Tuft,
 	];
 
 	pub fn from_index(index: u32) -> Option<Self> {
@@ -49,7 +56,8 @@ impl LitterKind {
 /// Grids the litter is scattered on (cell size in metres): one item at most per cell.
 pub const LAYER_CELLS: [f32; 3] = [0.25, 0.6, 1.6];
 
-/// Some fields only mirror the shader table (litter_kinds.glsl) and are read by its test.
+/// Some fields only mirror the shader table (litter_kinds.glsl) and are read by its test. The pieces
+/// of plants (sprigs, tufts) are never scattered: their layer is only a placeholder.
 pub struct KindInfo {
 	pub name: &'static str,
 	pub variants: u32,
@@ -82,10 +90,18 @@ pub const KINDS: [KindInfo; KIND_COUNT] = [
 	KindInfo { name: "branch", variants: 3, layer: 2, mass: 0.45, mass_power: 3, thickness: 0.0, drapes: false, mobility: 0.35, scale: (0.65, 1.5) },
 	KindInfo { name: "dry palm frond", variants: 3, layer: 2, mass: 1.1, mass_power: 2, thickness: 0.03, drapes: true, mobility: 0.5, scale: (0.8, 1.2) },
 	KindInfo { name: "coconut", variants: 2, layer: 2, mass: 1.3, mass_power: 3, thickness: 0.0, drapes: false, mobility: 0.6, scale: (0.9, 1.12) },
+	KindInfo { name: "shrub sprig", variants: SPRIG_VARIANTS, layer: 2, mass: 0.1, mass_power: 3, thickness: 0.0, drapes: false, mobility: 1.0, scale: (1.0, 1.0) },
+	KindInfo { name: "grass tuft", variants: TUFT_VARIANTS, layer: 0, mass: 0.012, mass_power: 3, thickness: 0.01, drapes: false, mobility: 1.0, scale: (1.0, 1.0) },
 ];
 
+/// Stems of all shrubs of the flora catalogue (a hibiscus side branch is a stem of its own); a test
+/// in `plant_pieces` counts them.
+pub const SPRIG_VARIANTS: u32 = 59;
+/// Clumps of blades a broken tussock is made of, as meshes to choose from.
+pub const TUFT_VARIANTS: u32 = 4;
+
 /// Meshes of all kinds and variants.
-pub const MESH_COUNT: usize = 26;
+pub const MESH_COUNT: usize = 26 + SPRIG_VARIANTS as usize + TUFT_VARIANTS as usize;
 
 /// Index of the first mesh of a kind; variants follow it.
 pub fn first_mesh(kind: LitterKind) -> usize {
@@ -115,7 +131,7 @@ mod tests {
 	fn mesh_table_adds_up() {
 		let total: u32 = KINDS.iter().map(|info| info.variants).sum();
 		assert_eq!(total as usize, MESH_COUNT);
-		assert_eq!(first_mesh(LitterKind::Coconut) + 2, MESH_COUNT);
+		assert_eq!(first_mesh(LitterKind::Tuft) + TUFT_VARIANTS as usize, MESH_COUNT);
 	}
 
 	#[test]

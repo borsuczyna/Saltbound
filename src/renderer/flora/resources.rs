@@ -1,6 +1,7 @@
-//! GPU buffers and images of the vegetation (bindings 180-188): plant geometry, instances, models,
-//! the visible list, the frame state with the indirect draws, the bend field, the sun shadow map
-//! (two layers: plants, rocks), the canopy map and how each plant stands on the ground.
+//! GPU buffers and images of the vegetation (bindings 180-188, 206): plant geometry, instances,
+//! models, the visible list, the frame state with the indirect draws, the bend field, the sun shadow
+//! map (two layers: plants, rocks), the canopy map, how each plant stands on the ground and the
+//! plants that fell apart this frame.
 
 use ash::vk;
 
@@ -12,6 +13,7 @@ use super::gpu_layout::{
 use crate::vulkan::commands::{submit_once, transition_image};
 use crate::vulkan::image::ImageDesc;
 use crate::vulkan::{Buffer, Image, VulkanContext};
+use crate::world::flora::broken::BROKEN_BYTES;
 
 pub const SHADOW_FORMAT: vk::Format = vk::Format::D16_UNORM;
 pub const SHADOW_LAYERS: u32 = 2;
@@ -36,6 +38,8 @@ pub struct FloraResources {
 	pub bend: Buffer,
 	/// Where each plant stands now: settled, or uprooted and lying (binding 188).
 	pub ground: Buffer,
+	/// Shrubs and tussocks that fell apart this frame, for the CPU (binding 206).
+	pub broken: Buffer,
 	pub shadow: ShadowMap,
 	/// Comparison sampler of the shadow map (lit outside it).
 	pub shadow_sampler: vk::Sampler,
@@ -117,6 +121,7 @@ impl FloraResources {
 			frame: storage(context, HEADER_SIZE + draw_bytes, vk::BufferUsageFlags::INDIRECT_BUFFER),
 			bend: storage(context, bend_bytes, vk::BufferUsageFlags::empty()),
 			ground: storage(context, ground_bytes, vk::BufferUsageFlags::empty()),
+			broken: storage(context, BROKEN_BYTES, vk::BufferUsageFlags::TRANSFER_SRC),
 			shadow: ShadowMap::new(context, pool, shadow_resolution),
 			shadow_sampler: create_shadow_sampler(context),
 			canopy,
@@ -126,7 +131,7 @@ impl FloraResources {
 			transition_image(context, command_buffer, &resources.canopy, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL);
 			let open = vk::ClearColorValue { float32: [0.0; 4] };
 			device.cmd_clear_color_image(command_buffer, resources.canopy.image, vk::ImageLayout::GENERAL, &open, &[resources.canopy.subresource_range()]);
-			for buffer in [&resources.frame, &resources.bend, &resources.visible, &resources.ground] {
+			for buffer in [&resources.frame, &resources.bend, &resources.visible, &resources.ground, &resources.broken] {
 				device.cmd_fill_buffer(command_buffer, buffer.buffer, 0, vk::WHOLE_SIZE, 0);
 			}
 		});
@@ -157,7 +162,7 @@ impl FloraResources {
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {
-		for buffer in [&self.vertices, &self.indices, &self.instances, &self.models, &self.visible, &self.frame, &self.bend, &self.ground] {
+		for buffer in [&self.vertices, &self.indices, &self.instances, &self.models, &self.visible, &self.frame, &self.bend, &self.ground, &self.broken] {
 			buffer.destroy(context);
 		}
 		self.shadow.destroy(context);

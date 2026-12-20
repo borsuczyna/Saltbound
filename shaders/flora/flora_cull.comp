@@ -55,6 +55,11 @@ void main() {
 		return;
 	}
 
+	// Fell apart into pieces: the pieces are litter bodies now (flora_broken.glsl).
+	if (floraGroundBroken(index)) {
+		return;
+	}
+
 	FloraInstance instance = floraInstances[index];
 	FloraModel model = floraModels[instance.info.x];
 	// Where it stands now: settled with the sand, or uprooted and lying (flora_ground.comp).

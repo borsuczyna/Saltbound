@@ -26,7 +26,7 @@ use std::collections::HashMap;
 
 use glam::{DQuat, DVec3};
 use rapier3d::dynamics::{MassProperties, RigidBodyBuilder};
-use rapier3d::geometry::{ColliderBuilder, ColliderHandle, InteractionGroups, TriMeshFlags};
+use rapier3d::geometry::{ColliderBuilder, ColliderHandle, InteractionGroups, SharedShape, TriMeshFlags};
 use rapier3d::prelude::ActiveEvents;
 use rapier3d::math::{Matrix, Vector};
 use rapier3d::pipeline::PhysicsWorld;
@@ -40,6 +40,7 @@ use super::rapier_glue::{pose, to_vector};
 use super::rigid::{Rigid, Surface};
 use super::visitor::{Touchable, Visitor};
 use contacts::ContactCollector;
+pub use litter::LightBody;
 
 /// Length of one solver step in seconds.
 pub const STEP: f64 = 1.0 / 120.0;
@@ -213,6 +214,8 @@ impl Engine {
 	fn group_of(b: &Rigid) -> InteractionGroups {
 		if b.fixed {
 			groups::FIXED_BODY
+		} else if b.debris {
+			groups::DEBRIS_BODY
 		} else if b.mass < groups::LIGHT_MASS {
 			groups::LIGHT_BODY
 		} else {
@@ -319,7 +322,7 @@ impl Engine {
 }
 
 /// The solver's body and collider of `b` as it is now: fixed with its exact surface, or loose with
-/// its convex hull.
+/// its convex hull, or with its capsules (sticks and branches, `capsule_shape`).
 fn build(world: &mut PhysicsWorld, owners: &mut HashMap<ColliderHandle, usize>, b: &mut Rigid) {
 	let builder = if b.fixed {
 		RigidBodyBuilder::fixed()
@@ -343,6 +346,14 @@ fn build(world: &mut PhysicsWorld, owners: &mut HashMap<ColliderHandle, usize>, 
 		(Some(surface), true) => {
 			let vertices = surface.vertices.iter().map(|v| to_vector(*v)).collect();
 			ColliderBuilder::trimesh_with_flags(vertices, surface.indices.clone(), TriMeshFlags::FIX_INTERNAL_EDGES).ok()
+		}
+		(_, false) if !shape.capsules.is_empty() => {
+			let parts = shape
+				.capsules
+				.iter()
+				.map(|part| (pose(DVec3::ZERO, DQuat::IDENTITY), SharedShape::capsule(to_vector(part.from), to_vector(part.to), part.radius as f32)))
+				.collect();
+			Some(ColliderBuilder::compound(parts))
 		}
 		_ => None,
 	};

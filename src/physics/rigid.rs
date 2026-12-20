@@ -31,6 +31,8 @@ pub const ROCK: Material = Material { density: 2650.0, on_sand: 0.62, on_rock: 0
 pub const LITTER_WOOD: Material = Material { density: 450.0, on_sand: 0.7, on_rock: 0.6, bounce: 0.2, sand_bounce: 0.02, rolling: 0.3 };
 /// A coconut in its husk: springy and round.
 pub const LITTER_NUT: Material = Material { density: 400.0, on_sand: 0.55, on_rock: 0.5, bounce: 0.35, sand_bounce: 0.04, rolling: 0.12 };
+/// Green stems with their leaves, clumps of grass: they catch and hold, they do not bounce or roll.
+pub const LITTER_LEAFY: Material = Material { density: 300.0, on_sand: 0.9, on_rock: 0.75, bounce: 0.05, sand_bounce: 0.0, rolling: 0.6 };
 
 /// Exact surface of a fixed body relative to its centre of mass, metres.
 #[derive(Clone)]
@@ -146,6 +148,8 @@ pub struct Rigid {
 	pub shove: Shove,
 	/// Seconds left in which a released body ignores the person who threw it.
 	pub thrown: f64,
+	/// A piece of a plant that fell apart: it passes through other light litter (groups::DEBRIS_BODY).
+	pub debris: bool,
 	/// Time of the last sound per kind of event.
 	pub sounded: [f64; 4],
 }
@@ -218,6 +222,7 @@ impl Rigid {
 			calm: 0.0,
 			shove: Shove::default(),
 			thrown: 0.0,
+			debris: false,
 			sounded: [-1.0; 4],
 			shape,
 		};
