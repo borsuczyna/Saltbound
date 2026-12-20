@@ -16,7 +16,7 @@ impl Quality {
 			Quality::Low => 512,
 			Quality::Medium => 1024,
 			Quality::High => 1024,
-			Quality::Ultra => 2048,
+			Quality::Ultra => 1536,
 		}
 	}
 
