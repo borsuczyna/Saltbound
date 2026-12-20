@@ -8,21 +8,28 @@
 // 1000 where there is none. Fast bodies are drawn along their way (sand_body_trace.glsl). The fine
 // relief cuts its exact prints against this map (shaders/sim/sand_relief/relief_refine.comp).
 //
-// Dispatch: ceil(M / 8) squared, M = texels per side of RGBA16_BODIES_FINE.
+// The map wraps around like the fine relief: world texel t (centre at (t + 0.5) * texel) is stored
+// at t modulo its size, and it keeps what it holds. Only the strips the window moved over and the
+// rectangles where a rock changed or was drawn along its way are drawn again
+// (src/sim/sand_grid/body_regions.rs), the whole map after a reset. See reliefBodyAt in
+// relief_common.glsl for the readers.
+//
+// Push constants: p0 = first world texel x, z, width, height of the rectangle.
+// Dispatch: ceil(width / 8) x ceil(height / 8).
 
 #include "sand_body_trace.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
 void main() {
-	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
-	ivec2 size = imageSize(iSimRgba16[RGBA16_BODIES_FINE]);
-	if (any(greaterThanEqual(texel, size))) {
+	ivec2 local = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(local, ivec2(pc.p0.zw + 0.5)))) {
 		return;
 	}
-	vec2 centre = uSimParams.relief.b.yz;
-	float side = uSimParams.relief.b.w;
-	vec2 worldXZ = centre + ((vec2(texel) + 0.5) / vec2(size) - 0.5) * side;
+	ivec2 world = ivec2(floor(pc.p0.xy + 0.5)) + local;
+	ivec2 size = imageSize(iSimRgba16[RGBA16_BODIES_FINE]);
+	ivec2 texel = world & (size - 1);
+	vec2 worldXZ = (vec2(world) + 0.5) * uSimParams.relief.a.y;
 	vec2 bodies = vec2(BODY_NONE);
 	if (!rockEnabled()) {
 		imageStore(iSimRgba16[RGBA16_BODIES_FINE], texel, vec4(bodies, 0.0, 0.0));

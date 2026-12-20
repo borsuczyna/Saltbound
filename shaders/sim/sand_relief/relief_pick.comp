@@ -48,7 +48,7 @@ void main() {
 		bool near = false;
 		for (int k = 0; k < 64 && rBodies(); k++) {
 			vec2 o = ((vec2(float(k & 7), float(k >> 3)) + 0.5) / 8.0 - 0.5) * 1.5 * side;
-			near = near || reliefLowestUnderside(reliefBodyUv(centre + o)) < 0.5;
+			near = near || reliefLowestUnderside(centre + o) < 0.5;
 		}
 		if (near) {
 			job |= SAND_JOB_NOW | SAND_JOB_EMBED;

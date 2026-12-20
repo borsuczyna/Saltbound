@@ -32,7 +32,7 @@ fn read_u32(bytes: &[u8], offset: usize) -> u32 {
 /// Copies the first `size` bytes of a device buffer to the host.
 fn download(context: &VulkanContext, pool: vk::CommandPool, source: &Buffer, size: u64) -> Vec<u8> {
 	let size = size.max(4);
-	let staging = Buffer::host(context, size, vk::BufferUsageFlags::TRANSFER_DST);
+	let staging = Buffer::readback(context, size, vk::BufferUsageFlags::TRANSFER_DST);
 	submit_once(context, pool, |command_buffer| unsafe {
 		let region = vk::BufferCopy::default().size(size);
 		context.device.cmd_copy_buffer(command_buffer, source.buffer, staging.buffer, &[region]);

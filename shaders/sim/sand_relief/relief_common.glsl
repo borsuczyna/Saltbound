@@ -119,27 +119,42 @@ vec3 reliefSplineHidden(vec2 p) { return sandSpline(uSimRg32[RG32_HIDDEN], p, rD
 float reliefHeightLinear(vec2 uv) { return textureLod(uSimR32[reliefHeightNow()], uv, 0.0).x; }
 float reliefHeightOldLinear(vec2 uv) { return textureLod(uSimR32[reliefHeightOld()], uv, 0.0).x; }
 
-// Underside of the bodies in the fine map at uv: (share of the four texels that hold one, height).
-vec2 reliefUnderside(vec2 uv) {
-	vec2 size = vec2(textureSize(uSimRgba16[RGBA16_BODIES_FINE], 0));
-	vec2 p = uv * size - 0.5;
-	vec2 f = fract(p);
-	vec2 at = (floor(p) + 1.0) / size;
-	return sandUndersideOf(textureGather(uSimRgba16[RGBA16_BODIES_FINE], at, 0), f);
+// ---- The fine body map (sand_body_fine.comp) ----
+//
+// It wraps around: world texel t is stored at t modulo its size. reliefBodyUv tells whether a place
+// lies in it (0..1 over the mapped square around the centre); the readers take world positions.
+
+ivec2 reliefBodySlot(ivec2 t) { return t & (textureSize(uSimRgba16[RGBA16_BODIES_FINE], 0) - 1); }
+
+// The four texels from world texel `base`, in the order of textureGather: (0,1) (1,1) (1,0) (0,0).
+vec4 reliefBodyQuad(ivec2 base, int channel) {
+	return vec4(
+		texelFetch(uSimRgba16[RGBA16_BODIES_FINE], reliefBodySlot(base + ivec2(0, 1)), 0)[channel],
+		texelFetch(uSimRgba16[RGBA16_BODIES_FINE], reliefBodySlot(base + ivec2(1, 1)), 0)[channel],
+		texelFetch(uSimRgba16[RGBA16_BODIES_FINE], reliefBodySlot(base + ivec2(1, 0)), 0)[channel],
+		texelFetch(uSimRgba16[RGBA16_BODIES_FINE], reliefBodySlot(base), 0)[channel]);
 }
 
-// Top of the fixed bodies at uv, as reliefUnderside looks at it: the highest in the four texels
+// Position of xz among the texel centres of the fine body map, in world texels.
+vec2 reliefBodyTexel(vec2 xz) { return xz / rTexel() - 0.5; }
+
+// Underside of the bodies in the fine map at xz: (share of the four texels that hold one, height).
+vec2 reliefUnderside(vec2 xz) {
+	vec2 p = reliefBodyTexel(xz);
+	return sandUndersideOf(reliefBodyQuad(ivec2(floor(p)), 0), fract(p));
+}
+
+// Top of the fixed bodies at xz, as reliefUnderside looks at it: the highest in the four texels
 // around it, metres above the undisturbed beach, -1000 where there is none.
-float reliefFixedTop(vec2 uv) {
-	vec2 size = vec2(textureSize(uSimRgba16[RGBA16_BODIES_FINE], 0));
-	vec4 g = textureGather(uSimRgba16[RGBA16_BODIES_FINE], (floor(uv * size - 0.5) + 1.0) / size, 1);
+float reliefFixedTop(vec2 xz) {
+	vec4 g = reliefBodyQuad(ivec2(floor(reliefBodyTexel(xz))), 1);
 	float v = min(min(g.x, g.y), min(g.z, g.w));
 	return v < 500.0 ? -v : -1000.0;
 }
 
-// The lowest underside of the bodies in the four texels around uv (1000 where there is none).
-float reliefLowestUnderside(vec2 uv) {
-	vec4 g = textureGather(uSimRgba16[RGBA16_BODIES_FINE], uv, 0);
+// The lowest underside of the bodies in the four texels around xz (1000 where there is none).
+float reliefLowestUnderside(vec2 xz) {
+	vec4 g = reliefBodyQuad(ivec2(floor(reliefBodyTexel(xz))), 0);
 	return min(min(g.x, g.y), min(g.z, g.w));
 }
 

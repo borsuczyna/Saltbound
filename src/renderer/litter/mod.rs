@@ -56,7 +56,7 @@ impl LitterRenderer {
 	pub fn new(context: &VulkanContext, pool: vk::CommandPool, layout: vk::PipelineLayout, sand_cells: u32, map_texels: u32) -> Self {
 		let resources = GroundResources::new(context, pool, sand_cells, map_texels);
 		let slots = (0..FRAMES_IN_FLIGHT)
-			.map(|_| PickSlot { host: Buffer::host(context, READBACK_BYTES, vk::BufferUsageFlags::TRANSFER_DST), asked: false })
+			.map(|_| PickSlot { host: Buffer::readback(context, READBACK_BYTES, vk::BufferUsageFlags::TRANSFER_DST), asked: false })
 			.collect();
 		Self {
 			resources,

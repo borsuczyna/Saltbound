@@ -264,11 +264,11 @@ void main() {
 		if (rBodies() && kept == 0u) {
 			vec2 q = reliefBodyUv(p);
 			if (all(greaterThan(q, vec2(0.002))) && all(lessThan(q, vec2(0.998)))) {
-				vec2 under = reliefUnderside(q);
+				vec2 under = reliefUnderside(p);
 				if (under.x > 0.5) {
 					float beach = sampleOrigin(uv).x;
 					roof = under.y + beach + SAND_BEARING;
-					float top = reliefFixedTop(q);
+					float top = reliefFixedTop(p);
 					if (top > -500.0) {
 						// A fixed body, as on the main grid but texel by texel: the sand inside it stays
 						// where it is, the sand over it is open, the sand below it may not rise.

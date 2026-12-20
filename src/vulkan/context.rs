@@ -210,14 +210,17 @@ impl VulkanContext {
 		type_bits: u32,
 		properties: vk::MemoryPropertyFlags,
 	) -> u32 {
-		(0..self.memory_properties.memory_type_count)
-			.find(|&index| {
-				type_bits & (1 << index) != 0
-					&& self.memory_properties.memory_types[index as usize]
-						.property_flags
-						.contains(properties)
-			})
-			.expect("no compatible memory type")
+		self.try_find_memory_type(type_bits, properties).expect("no compatible memory type")
+	}
+
+	/// The first memory type of `type_bits` with all of `properties`, if there is one.
+	pub fn try_find_memory_type(&self, type_bits: u32, properties: vk::MemoryPropertyFlags) -> Option<u32> {
+		(0..self.memory_properties.memory_type_count).find(|&index| {
+			type_bits & (1 << index) != 0
+				&& self.memory_properties.memory_types[index as usize]
+					.property_flags
+					.contains(properties)
+		})
 	}
 }
 

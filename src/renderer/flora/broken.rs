@@ -20,7 +20,7 @@ pub struct BrokenReadback {
 impl BrokenReadback {
 	pub fn new(context: &VulkanContext) -> Self {
 		let slots = (0..FRAMES_IN_FLIGHT)
-			.map(|_| Slot { host: Buffer::host(context, BROKEN_BYTES, vk::BufferUsageFlags::TRANSFER_DST), asked: false })
+			.map(|_| Slot { host: Buffer::readback(context, BROKEN_BYTES, vk::BufferUsageFlags::TRANSFER_DST), asked: false })
 			.collect();
 		Self { slots }
 	}

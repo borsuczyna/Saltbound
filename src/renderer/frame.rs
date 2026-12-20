@@ -27,7 +27,7 @@ impl Renderer {
 		let mut feedback = self.collect_feedback(slot);
 		drop(readbacks);
 		let planning = crate::profile!("simulation_plan");
-		let sand = crate::sim::solver::SandPlan { footing: input.footing, mounds: &input.sand_mounds };
+		let sand = crate::sim::solver::SandPlan { footing: input.footing, mounds: &input.sand_mounds, rocks: input.rock.is_some() };
 		self.simulation.plan(simulation_dt(input), &input.environment, &input.tool, &sand);
 		drop(planning);
 		let readbacks = crate::profile!("readbacks");

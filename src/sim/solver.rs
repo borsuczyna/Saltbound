@@ -45,6 +45,8 @@ pub struct SandPlan<'a> {
 	pub footing: Footing,
 	/// Heaps laid down and hollows taken out (craters).
 	pub mounds: &'a [SandMound],
+	/// The rocks are on in this frame (`G.rock.w`): the body maps draw them.
+	pub rocks: bool,
 }
 
 /// GPU resources the sand stages record with.
@@ -139,9 +141,9 @@ impl Simulation {
 		let window = &self.relief.window;
 		let (centre, mapped) = (window.centre(), window.mapped);
 		let settle = self.sand_grid.settling();
-		let bodies = self.sand_grid.plan(frame_dt, &settings, water::SEA_LEVEL, centre, mapped, &mut self.params);
+		let bodies = self.sand_grid.plan(frame_dt, &settings, water::SEA_LEVEL, centre, mapped, sand.rocks, &mut self.params);
 		let dt = self.params.sand.a[3];
-		self.relief.plan(dt, settle, bodies, &mut self.params);
+		self.relief.plan(dt, settle, bodies, self.sand_grid.body_changes(), &mut self.params);
 	}
 
 	/// `G.detail`: centre and size of the fine relief.
@@ -191,8 +193,7 @@ impl Simulation {
 			launches: sand_scene.launches,
 		};
 		self.sand.record(&sand_frame, mark);
-		self.relief.record(dispatcher, self.parity.variant(), self.parity.sim, sand_scene.relief);
-		mark("sand/fine_relief");
+		self.relief.record(dispatcher, self.parity.variant(), self.parity.sim, sand_scene.relief, mark);
 		self.sand.record_fields(&sand_frame, mark);
 
 		// Caustics are refreshed at half rate; the pattern changes smoothly enough.
