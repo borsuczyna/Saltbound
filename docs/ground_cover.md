@@ -12,10 +12,11 @@ the actual sand or soil; farther away it becomes colour on the ground. The playe
 | Litter kinds and meshes | `src/world/ground_cover/litter_kinds.rs`, `litter_mesh.rs`, `mesh_builder.rs`, `shaders/litter/litter_kinds.glsl` |
 | Soil in the sand simulation | `shaders/common/soil_law.glsl`, `shaders/common/ground_soil.glsl`, `shaders/sim/sand_grid/soil_evolve.glsl`, edits in `sand_evolve.comp`, `sand_init.comp`, `sand_ground_soak.comp`, `sand_ground_seep.comp`, `relief_refine.comp` |
 | Soil material | `shaders/terrain/soil_material.glsl` (via `buildSandSurface`), `shaders/common/ground_albedo.glsl` (GI clipmap, path tracer) |
+| Forest floor scans | `assets/ground/*` (CC0, `LICENSES.md`), `tools/ground_textures.py`, `src/renderer/litter/floor/*`, `shaders/terrain/floor/*`, `shaders/common/floor_palette.glsl` |
 | Litter on the GPU | `shaders/litter/*`, `src/renderer/litter/*` |
 | Picking up and bodies | `src/world/ground_cover/{mod.rs, pick.rs, litter_bodies.rs, taken.rs}`, `src/physics/engine/litter.rs` |
 | Settings | `GroundSettings` in `src/config.rs` (per quality), panel tab "Ground" |
-| Bindings | 190-199, see `docs/swash_port.md` |
+| Bindings | 190-201, see `docs/swash_port.md` |
 
 ## Ground map
 
@@ -71,11 +72,75 @@ keeps moving, so switching back restores the grove floor. `ground_query.glsl` is
 ## Soil material
 
 `applySoil` (in `buildSandSurface`) replaces the sand where the tracer says so, with a soft blotchy
-edge (`soilCover`): grey-brown earth (0.25, 0.205, 0.16), humus patches (0.15, 0.115, 0.085) that
+edge (`soilCover`). Two materials are mixed by the texture strength of the Ground panel: the
+photographed forest floor below (strength 1, the default) and the procedural soil (strength 0):
+grey-brown earth (0.25, 0.205, 0.16), humus patches (0.15, 0.115, 0.085) that
 gather under the canopy, sand grains mixed in near the beach, crumbs and small clods in the normal,
 no quartz glints, no ripples. Wet soil darkens to about half; soaked it becomes mud with a sheen
 (roughness 0.93 dry, 0.75 damp, 0.38 mud). The GI clipmap and the reference path tracer use the mean
-albedo of sand, soil and fine litter (`groundMeanAlbedo`).
+albedo of sand, soil and fine litter (`groundMeanAlbedo`), with the scan palette mixed in by the
+texture strength.
+
+## Forest floor scans
+
+Three CC0 photogrammetry scans (`assets/ground/LICENSES.md`), 2048^2 each, repacked by
+`tools/ground_textures.py` into `albedo.jpg`, `normal.jpg` and `surface.jpg` (height, roughness,
+occlusion), 21.5 MB in the repository:
+
+| Layer | Scan | Repeat | Relief | Where |
+|---|---|---|---|---|
+| 0 humus | ambientCG Ground023 (humus, scattered dead leaves, twigs) | 2 m | 1.8 cm | the soil of the grove |
+| 1 litter | Poly Haven forest_leaves_04 (dense dry leaves, twigs, dead grass) | 1.5 m | 3.5 cm | wherever the ground map lays litter, on soil and sand |
+| 2 sandy | Poly Haven park_dirt (sandy soil, small leaves) | 3 m | 1.2 cm | soil near the beach and between the humus patches |
+
+**Loading** (`src/renderer/litter/floor`, about 0.5 s at startup in parallel): the JPEGs are
+decoded with `jpeg-decoder`, the mip chain is filtered on the CPU (colour in linear light, the mean
+normal of each texel is renormalised and the spread it lost widens the roughness, Toksvig), every
+level is block compressed (`block_compress.rs`: BC3 sRGB colour + height, BC5 normal, BC5 roughness +
+occlusion; box endpoints with a least squares refit) and uploaded as one layer of three 2D arrays,
+about 50 MB of VRAM with mips. The mean of each scan (colour, height, roughness, occlusion), its
+repeat and its relief go to the shaders in `GroundParams.floorLayers`.
+
+**Grading** (`floor_palette.glsl`, `floor_textures.glsl`): leaves still green in a photograph dry to
+straw, then the mean of each scan moves to the island palette of the reference footage (grey-brown
+humus 0.195/0.152/0.113, straw-grey litter 0.33/0.255/0.17, sandy soil 0.33/0.268/0.198, linear) and
+every texel keeps its brightness and part of its hue relative to that mean. The roughness of each
+scan is a dry base (0.92, 0.82, 0.9) plus the deviation of the photographed roughness.
+
+**Blending** (`floor_material.glsl`, per terrain pixel):
+
+- The ground map gives the shares: soil cover (`soilCover` of the soil tracer), humus patches,
+  the sandy share (`floorSandyShare`: little soil left, between humus patches) and the amount of
+  litter (`floorLitterAmount`: fine litter, some woody litter and canopy, minus the wash, plus the
+  wrack, times the litter density).
+- Layers cover each other by height (`floorHeightOpacity`): a layer shows above the threshold
+  `1 - amount` of its height map, so a thin soil cover shows only its clods with sand in the hollows
+  and a little litter only its highest leaves; humus and sandy soil join by height too
+  (`floorHeightShare`). Seams widen with the pixel footprint, so nothing aliases far away. The litter
+  is fetched first; where it covers everything the soil below is not fetched.
+- Repetition: every fetch is two fetches of the same scan (the second turned by 2.2 rad, 1.27 times
+  larger, shifted), joined by height along a noise mask about two repeats across; outside the
+  narrow seams of the mask only one of them is fetched.
+- Steep ground (rise over run 0.65-1.1, the walls of pits dug into the soil): the scan is fetched
+  along the fall line (u along the contour, v up the wall in metres of surface) instead of from above.
+- Parallax occlusion within 3.5-7 m (`floor_parallax.glsl`): 4-9 steps into the height of the
+  dominant layer (the litter where it is dense, otherwise the soil) and a linear refinement; every
+  scan is fetched where the ray meets it. Off on Low and on steep ground.
+- Wet: soil darkens to 0.52, soaked it turns to mud (0.8 darker, roughness 0.38) and water stands
+  in the hollows of its height map (roughness 0.1, a flat mirror through the film weight of the
+  sand); wet leaves darken to 0.58 and turn glossier. The swash film keeps its own roughness.
+- Far away (55-75 m) the scans fade into their means; beyond that no fetches.
+- Normals, roughness and occlusion feed `shadeSand` like those of the sand (sun, sky or GI ambient,
+  speculars); the GI albedo (`groundMeanAlbedo`) uses the same palette and litter share.
+
+**Litter meshes** (`litter_material.glsl`): leaflets, fronds and small leaves take their colour from
+a spot of the litter scan picked by the seed of the piece (its mip 6, a few cm: the colour of one
+leaf there, graded like the ground) and their mottling from the full scan laid along the piece, mixed
+with their procedural palm colours by the texture strength. The far litter patches take the scan
+palette and are fewer, since the scan already shows the litter there.
+
+**Ground panel**: texture strength (0 procedural soil .. 1 scans), tiling scale (size of a repeat,
+also scales the relief), parallax near the camera.
 
 ## Litter
 
@@ -136,6 +201,12 @@ grove); terrain contact and patches 0.05-0.1 ms on grove pixels only (early out 
 soil in the sand step a few percent of the sand evolve. About 0.3-0.4 ms in all; Low and Medium
 shorten the draw distance and thin the litter.
 
+Forest floor scans (estimate, not measured): on grove pixels 3 fetches (colour, normal, surface) per
+layer, mostly one litter and one soil layer, about 20% more in the seams of the detiling, plus 4-9
+height fetches of the parallax within 7 m; nothing on bare sand beyond three map lookups, nothing
+past 75 m. BC compression keeps the cache footprint at 3 bytes per texel. Expected 0.2-0.35 ms at
+1080p with the grove filling half of the screen; parallax off (Low) saves about a third.
+
 ## Known gaps
 
 - The litter does not cast sun shadows on itself or on other litter; the terrain only gets the
@@ -146,3 +217,10 @@ shorten the draw distance and thin the litter.
 - Frozen loose pieces (beyond `max_bodies`) cannot be picked up again.
 - Litter bodies do not print into the sand (the sand body maps follow rocks only).
 - Very light pieces (a single leaflet) get a minimum body mass of 30 g.
+- The scans are broadleaf forest floors graded to the island; none shows dry palm leaflets, which
+  come only from the litter meshes. The repeat of Ground023 is not published (2 m assumed).
+- The parallax shifts the fetch, not the depth: leaves do not occlude meshes or cast shadows into the
+  scan, and the sand detail (footprints, grains) is not displaced with it.
+- Fetching along the fall line on steep walls distorts where the slope direction turns quickly (pit
+  bottoms are gentle and fetched from above).
+- The cost above is an estimate; it has not been profiled on the RTX 5050 Laptop.

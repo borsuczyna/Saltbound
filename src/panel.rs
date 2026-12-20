@@ -212,6 +212,12 @@ impl Panel {
 		ui.slider("Litter density",0.0,2.0,&mut settings.litter_density);
 		ui.slider("Litter draw distance (m)",4.0,25.0,&mut settings.draw_distance);
 		ui.checkbox("Water washes litter away",&mut settings.wash);
+		ui.separator();
+		ui.text_disabled("Forest floor scans");
+		ui.slider("Texture strength",0.0,1.0,&mut settings.floor_texture);
+		ui.slider("Tiling scale",0.5,2.0,&mut settings.floor_tiling);
+		ui.checkbox("Parallax near the camera",&mut settings.floor_parallax);
+		ui.separator();
 		let mut bodies=settings.max_bodies as i32;
 		if ui.slider("Pieces in the hands and air",1,64,&mut bodies) { settings.max_bodies=bodies.max(1) as usize; }
 		ui.text_disabled("E: pick up a frond, branch or coconut under the reticle.");

@@ -83,7 +83,8 @@ SandScan sandScan(vec2 p, mat2 footprint, float pixel, SandField field) {
 	return scan;
 }
 
-SandSurface buildSandSurface(SandField field, vec2 worldXZ, float footprint, float fineFootprint, mat2 gradients, float wash) {
+// parallax: the forest floor may march into its height (the terrain; not particles and clumps).
+SandSurface buildSandSurface(SandField field, vec2 worldXZ, float footprint, float fineFootprint, mat2 gradients, float wash, bool parallax) {
 	SandScan scan = sandScan(worldXZ,gradients,fineFootprint,field);
 	float damp = smoothstep(0.08, 0.5, field.moisture);
 	float saturated = smoothstep(0.6, 0.95, field.moisture);
@@ -148,16 +149,20 @@ SandSurface buildSandSurface(SandField field, vec2 worldXZ, float footprint, flo
 	surface.dryness = (1.0 - damp) * (1.0 - field.disturbance) * (1.0 - film);
 	surface.glintMask = micro.glintMask;
 	surface.glintTilt = micro.glintTilt;
-	applySoil(surface, field, worldXZ, fineFootprint, damp, saturated, film, scan.albedo);
+	applySoil(surface, field, worldXZ, gradients, fineFootprint, damp, saturated, film, scan.albedo, parallax);
 
 	return surface;
+}
+
+SandSurface buildSandSurface(SandField field, vec2 worldXZ, float footprint, float fineFootprint, mat2 gradients, float wash) {
+	return buildSandSurface(field, worldXZ, footprint, fineFootprint, gradients, wash, true);
 }
 
 // Particle and held-clump fragments have divergent intersections and need
 // explicit finite gradients instead of quad derivatives across silhouettes.
 SandSurface buildSandSurface(SandField field, vec2 p, float footprint, float fine) {
 	// A detached clump keeps its moisture, but cannot carry the beach's mirror film.
-	return buildSandSurface(field,p,footprint,fine,mat2(max(fine,0.0001)),0.0);
+	return buildSandSurface(field,p,footprint,fine,mat2(max(fine,0.0001)),0.0,false);
 }
 
 // Sparse stable glints from flake grains. Clamped so they never bloom.

@@ -1,11 +1,26 @@
 // Colours and roughness of the litter: dry palm leaflets and fronds bleached to straw and grey, dead
 // broad leaves, weathered wood and bark, coconut husk fibre and the nut. Wet litter is darker and
-// glossier. Procedural from the mesh uv (u along the piece, v across or around it).
+// glossier. Procedural from the mesh uv (u along the piece, v across or around it); the leaves take
+// their colour and mottling from the leaf litter scan of the forest floor (floor_textures.glsl), so the
+// pieces lying on the ground match the litter photographed into it. Fragment stage only.
 #ifndef LITTER_MATERIAL_GLSL
 #define LITTER_MATERIAL_GLSL
 
 #include "litter_kinds.glsl"
 #include "sand_noise.glsl"
+#include "floor_textures.glsl"
+
+// Colour of a leaf from the litter scan: a spot of the scan picked by the seed of the piece (a few
+// centimetres of it, the colour of one leaf there), mottled by the scan at full resolution laid along
+// the piece. size: metres the piece spans along u and v.
+vec3 litterScanColor(float seed, vec2 uv, vec2 size) {
+	vec2 spot = vec2(fract(seed * 13.71 + 0.17), fract(seed * 7.33 + 0.61));
+	float tile = groundFloorMeanSurface(FLOOR_LITTER).z * groundFloorTiling();
+	vec3 coarse = textureLod(uFloorAlbedo, vec3(spot, FLOOR_LITTER), 6.0).rgb;
+	vec3 fine = texture(uFloorAlbedo, vec3(spot + uv * size / tile, FLOOR_LITTER)).rgb;
+	float mottle = clamp(sqrt(floorLuma(fine) / max(floorLuma(coarse), 1e-3)), 0.7, 1.35);
+	return floorGrade(FLOOR_LITTER, coarse) * mottle;
+}
 
 struct LitterMaterial {
 	vec3 albedo;
@@ -25,11 +40,13 @@ LitterMaterial litterMaterial(uint kind, vec2 uv, vec3 world, float wet, float s
 		m.albedo = straw * (0.88 + 0.12 * veins) * exp(0.15 * n);
 		float rot = smoothstep(0.55, 0.8, sandGradientNoise(world.xz * 9.0 + seed * 5.0));
 		m.albedo = mix(m.albedo, vec3(0.16, 0.12, 0.08), 0.6 * rot);
+		m.albedo = mix(m.albedo, litterScanColor(seed, uv, vec2(0.3, 0.02)), 0.45 * groundFloorStrength());
 		m.roughness = 0.75;
 		m.translucency = 0.25;
 	} else if (kind == LITTER_LEAF) {
 		vec3 brown = mix(vec3(0.38, 0.24, 0.12), vec3(0.27, 0.17, 0.09), seed);
 		m.albedo = brown * exp(0.2 * n + 0.08 * fine);
+		m.albedo = mix(m.albedo, litterScanColor(seed, uv, vec2(0.07, 0.05)), 0.65 * groundFloorStrength());
 		m.roughness = 0.7;
 		m.translucency = 0.3;
 	} else if (kind == LITTER_HUSK) {

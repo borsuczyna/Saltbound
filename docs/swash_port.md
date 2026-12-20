@@ -188,7 +188,7 @@ Two ports run in parallel; research in `docs/research/trees_fire_report.md` and
 | Port | Owns |
 |---|---|
 | **flora** (palms, shrubs, grass, shadows) | `src/world/flora/*`, `src/renderer/flora/*`, `shaders/flora/*`, the sun shadow map and `shaders/common/sun_shadow.glsl` (body only), bindings 180-189 |
-| **ground** (soil, litter, branches) | `src/world/ground_cover/*`, `src/renderer/litter/*`, `shaders/litter/*`, soil in the sand law and sand shading, bindings 190-199 |
+| **ground** (soil, litter, branches) | `src/world/ground_cover/*`, `src/renderer/litter/*`, `shaders/litter/*`, soil in the sand law and sand shading, the forest floor scans (`assets/ground`, `shaders/terrain/floor`), bindings 190-201 |
 
 Shared inputs: `Island::grove_density(point)` (0 open beach .. 1 closed canopy) and
 `Island::shore_distance(point)` decide where plants grow and where soil and litter lie; both ports
@@ -196,7 +196,7 @@ use them, so palms stand where the ground turns to soil. `sunShadowVisibility(wo
 in `shaders/common/sun_shadow.glsl` is the one way any outdoor shader asks for the sun shadow of
 plants and bodies.
 
-### Bindings of the ground cover (190-199)
+### Bindings of the ground cover (190-201)
 
 | Binding | Name | Kind | Written by | Read by |
 |---|---|---|---|---|
@@ -209,7 +209,9 @@ plants and bodies.
 | 196 | `GroundParams` | SSBO, `vkCmdUpdateBuffer` at the start of every frame: settings, clock, pick ray, loose pieces, taken items | CPU | all of the above |
 | 197 | `LitterDraw` | SSBO + indirect: 26 draw commands, drift counters, pick answer, instances | litter_cull, litter_settle, litter_pick, litter_wash | litter.vert, CPU (pick readback) |
 | 198 | `LitterMeshes` | SSBO, static: mesh table, bounds, vertices | CPU (once) | litter passes |
-| 199 | free | | | |
+| 199 | `uFloorAlbedo` | BC3 sRGB 2D array 2048^2 x 3 with mips: colour, height of the forest floor scans | CPU (once, `FloorTextures::new`) | soil material, litter.frag |
+| 200 | `uFloorNormal` | BC5 2D array, same size: tangent normal x, y | CPU (once) | soil material |
+| 201 | `uFloorSurface` | BC5 2D array, same size: roughness, ambient occlusion | CPU (once) | soil material |
 
 `ground_query.glsl` is unchanged: `groundSandState` keeps its four channels; shaders that need the
 soil read `soilShareAt(xz)` from `shaders/common/ground_soil.glsl`.

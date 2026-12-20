@@ -1,11 +1,16 @@
-// The floor of the palm grove: grey-brown packed earth with humus, crumbs and small clods, darker
-// and muddy when wet, without wind ripples and without the glints of quartz grains. Blended over the
-// sand surface by the soil share of the sand simulation (field.soil, ground_soil.glsl), with a soft,
-// blotchy edge where sand drifts over the soil and soil shows through the sand.
+// The floor of the palm grove, blended over the sand surface by the soil share of the sand simulation
+// (field.soil, ground_soil.glsl) with a soft, blotchy edge where sand drifts over the soil and soil
+// shows through the sand, and the litter the ground map lays on it.
+//
+// Two materials, mixed by the texture strength of the Ground panel: the photographed forest floor
+// (shaders/terrain/floor: humus, sandy soil and leaf litter scans) and the procedural soil below,
+// grey-brown packed earth with humus, crumbs and small clods, darker and muddy when wet.
 //
 // Included by sand_material.glsl after SandSurface; works on what buildSandSurface computed.
 #ifndef SOIL_MATERIAL_GLSL
 #define SOIL_MATERIAL_GLSL
+
+#include "floor_material.glsl"
 
 const vec3 SOIL_ALBEDO_DRY = vec3(0.25, 0.205, 0.16);
 const vec3 SOIL_ALBEDO_HUMUS = vec3(0.15, 0.115, 0.085);
@@ -26,16 +31,14 @@ float soilCover(float soil, vec2 p) {
 	return smoothstep(0.3, 0.7, soil + 0.6 * blotch * edge);
 }
 
-// Replaces the sand by soil where the cover says so. scan: albedo of the sand grain scan, which
-// lends the soil its fine speckle at lower contrast.
-void applySoil(inout SandSurface surface, SandField field, vec2 p, float fine, float damp, float saturated, float film, vec3 scan) {
-	float cover = soilCover(field.soil, p);
-	if (cover <= 0.0) {
-		return;
-	}
-	// Humus gathers in patches, more where litter rots (the canopy of the ground map).
-	float canopy = groundCoverAt(p).z;
-	float humus = smoothstep(-0.2, 0.6, 0.6 * sandGradientNoise(p / 1.7 + 77.0) + 0.4 * sandGradientNoise(p / 0.45 + 9.0) + 0.5 * canopy - 0.2);
+// Humus gathers in patches, more where litter rots (the canopy of the ground map).
+float soilHumusPatch(vec2 p, float canopy) {
+	return smoothstep(-0.2, 0.6, 0.6 * sandGradientNoise(p / 1.7 + 77.0) + 0.4 * sandGradientNoise(p / 0.45 + 9.0) + 0.5 * canopy - 0.2);
+}
+
+// The procedural soil where `cover` says so. scan: albedo of the sand grain scan, which lends the
+// soil its fine speckle at lower contrast.
+void applyProceduralSoil(inout SandSurface surface, SandField field, vec2 p, float fine, float damp, float saturated, float film, vec3 scan, float cover, float humus) {
 	vec3 dry = mix(SOIL_ALBEDO_DRY, SOIL_ALBEDO_HUMUS, humus);
 	// Sand grains stay mixed into the soil near the beach.
 	dry = mix(dry, SOIL_ALBEDO_SANDY, 0.5 * (1.0 - field.soil) * (1.0 - humus));
@@ -59,6 +62,46 @@ void applySoil(inout SandSurface surface, SandField field, vec2 p, float fine, f
 	// No quartz flakes in earth.
 	surface.dryness *= 1.0 - cover;
 	surface.glintMask *= 1.0 - cover;
+}
+
+SandSurface mixSandSurface(SandSurface a, SandSurface b, float w) {
+	SandSurface s = b;
+	s.normal = normalize(mix(a.normal, b.normal, w));
+	s.specularNormal = normalize(mix(a.specularNormal, b.specularNormal, w));
+	s.albedo = mix(a.albedo, b.albedo, w);
+	s.roughness = mix(a.roughness, b.roughness, w);
+	s.filmWeight = mix(a.filmWeight, b.filmWeight, w);
+	s.wetness = mix(a.wetness, b.wetness, w);
+	s.occlusion = mix(a.occlusion, b.occlusion, w);
+	s.glintMask = mix(a.glintMask, b.glintMask, w);
+	s.dryness = mix(a.dryness, b.dryness, w);
+	return s;
+}
+
+// Replaces the sand by the floor of the grove. grad: d(xz)/d(screen); parallax on the terrain only.
+void applySoil(inout SandSurface surface, SandField field, vec2 p, mat2 grad, float fine, float damp, float saturated, float film, vec3 scan, bool parallax) {
+	float cover = soilCover(field.soil, p);
+	float strength = groundFloorStrength();
+	if (cover <= 0.0 && strength <= 0.0) {
+		return;
+	}
+	float canopy = groundCoverAt(p).z;
+	float litter = strength > 0.0 ? floorLitterAt(p, canopy) : 0.0;
+	if (cover <= 0.0 && litter <= 0.01) {
+		return;
+	}
+	float humus = soilHumusPatch(p, canopy);
+	SandSurface procedural = surface;
+	if (strength < 1.0 && cover > 0.0) {
+		applyProceduralSoil(procedural, field, p, fine, damp, saturated, film, scan, cover, humus);
+	}
+	if (strength <= 0.0) {
+		surface = procedural;
+		return;
+	}
+	SandSurface scanned = surface;
+	applyForestFloor(scanned, field, p, grad, fine, damp, saturated, film, floorShares(field, cover, humus, litter), parallax);
+	surface = strength >= 1.0 ? scanned : mixSandSurface(procedural, scanned, strength);
 }
 
 #endif

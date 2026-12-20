@@ -178,6 +178,8 @@ impl VulkanContext {
 			.shader_sampled_image_array_dynamic_indexing(true)
 			.shader_storage_image_array_dynamic_indexing(true)
 			.sampler_anisotropy(true)
+			// The forest floor scans are block compressed at startup (src/renderer/litter/floor).
+			.texture_compression_bc(true)
 			.fragment_stores_and_atomics(true)
 			.vertex_pipeline_stores_and_atomics(true)
 			// Vegetation: one indirect call draws every model and level, each from its own range of
