@@ -122,6 +122,7 @@ impl Renderer {
 			ocean_time_scale: self.ocean_settings.time_scale,
 			debug_mode: input.debug_mode,
 			path_trace: input.path_trace,
+			glossy_rays: input.glossy_rays,
 			rock: input.rock,
 			surface_height_at_camera: input.surface_height,
 			// ---- A5 ----
@@ -166,7 +167,7 @@ impl Renderer {
 		let profiler = &mut self.profiler;
 		self.simulation.record(&dispatcher, dt, &input.tool, &mut |label| profiler.mark(context, command_buffer, slot, label));
 		let variant = self.simulation.parity.variant();
-		self.lighting.record_frame(&dispatcher, variant);
+		self.lighting.record_frame(&dispatcher, variant, input);
 		self.profiler.mark(context, command_buffer, slot, "light_cache");
 
 		self.scene.record_opaque(&dispatcher, &self.targets, variant, self.resolution, input.rock.is_some());

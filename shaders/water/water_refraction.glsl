@@ -4,6 +4,7 @@
 #define WATER_REFRACTION_GLSL
 
 #include "water_common.glsl"
+#include "cache_lookup.glsl"
 
 const float WATER_OPEN_OCEAN_DEPTH = 40.0;     // assumed depth when the opaque pass shows no geometry below
 
@@ -71,6 +72,10 @@ WaterRefraction waterRefract(vec3 position, vec3 normal, vec3 viewDir, vec2 scre
 	float sceneDepth = textureLod(uSceneDepth, screenUV, 0.0).r;
 	bool hasBed = sceneDepth < 0.99999;
 	vec3 light = waterSubsurfaceLight();
+	if (insideSim && G.tracing.x > 0.5) {
+		vec3 up = vec3(0,1,0);
+		light += (cachedAmbient(position,up) - atmoShIrradiance(up)) * exp(-max(simDepth,0.0));
+	}
 
 	result.bedColor = vec3(0.0);
 	result.bedVisibility = 0.0;

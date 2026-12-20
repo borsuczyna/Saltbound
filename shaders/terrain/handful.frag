@@ -23,11 +23,7 @@ void main() {
 
 	vec3 normal = normalize(basis * sphere + 0.32 * ballSample(wetSeed.y));
 	vec3 ambient = atmoShIrradiance(normal);
-	if (ptEnabled()) {
-		// Start outside the aggregate proxy to avoid hitting our own scoop.
-		vec3 away = normalize(world - G.camPos.xyz);
-		ambient = ptDiffuse(world - away * 0.035,normal,3.0);
-	}
+	if (ptEnabled()) ambient = cachedAmbient(world,normal);
 	vec3 light = ambient
 		+ atmoSunIlluminanceAtGround(G.sunDir.y) * ptRockVisibility(world,G.sunDir.xyz) * max(dot(normal, G.sunDir.xyz), 0.0) / 3.141593;
 	vec3 sand = mix(vec3(0.62,0.51,0.40), vec3(0.36,0.28,0.20), wetSeed.x);

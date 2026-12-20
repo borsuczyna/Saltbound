@@ -32,26 +32,36 @@ Options: `--quality low|medium|high|ultra`, `--seed N`, `--validation`, `--no-va
 | F2 | cycle debug view (moisture, water depth, disturbance, normals) |
 | F3 | toggle statistics in the window title |
 | F5 | regenerate island |
-| F6 | toggle hybrid path tracing (also `--path-trace`) |
+| F6 | toggle cached ray-traced diffuse lighting (`--rtgi`) |
 | F7 | toggle the optional shoreline lighting reference rock (also `--rock`) |
 | Esc | release mouse, press again to exit |
 
 ## Shore lighting preview
 
 ```sh
-cargo run --release -- --path-trace --rock --sun 5
+cargo run --release -- --rtgi --rock --sun 5
 ```
 
-Look towards the shoreline at spawn. Toggle F6 without moving to compare lighting.
-Leave TAA enabled for temporal filtering. Both new options default to off.
+Look toward the shoreline at spawn. F6 compares the original lighting with a
+world-space, one-bounce diffuse cache. F7 toggles a visual-only rock without
+collision or water displacement. Both options default to off. The legacy
+`--path-trace` switch additionally enables per-pixel glossy paths when F6 is on.
 
-Primary visibility uses rasterization. The optional fragment shaders trace local
-secondary rays in world space against the live heightfields, the reference rock
-and approximate airborne sand bounds. Paths sample diffuse light and glossy rock
-reflections, with explicit sun lighting and up to two secondary hits. Ray range
-is 32 m. Distant lighting and transmission use approximations. This software
-implementation needs no Vulkan RT extensions. It can cost substantial GPU time
-and show noise in motion. The F7 rock is a lighting test object with no collision
-or flow displacement.
+The compute shader samples terrain height and wetness every frame. Each 8×8 tile
+compares its quantized inputs (1/128 m height and 16 wetness intervals) with the
+previous snapshot. Changed tiles and their neighbours update outgoing light.
+A second ring gathers 32 cosine-weighted rays per cell over seven cells of range.
+Unchanged tiles skip the ray loops. Changing sun direction, rock or lighting
+mode invalidates the cache. Camera motion and exposure alone do not.
+The 256×256 surface field covers the simulation domain. Raised objects use an
+approximation from the ground below. Waves and airborne grains receive cached
+light but do not invalidate it. Direct shading and view-dependent reflections
+still run each frame. No hardware RT extensions are required.
+
+To inspect updates, start with `--rtgi --debug 9` and dig on dry ground.
+Red marks changed tiles, green the source-light ring, blue the remaining gather
+ring. Black means no GI work for that tile. Shoreline wetness may keep changing
+with the simulation. Compare the GPU profiler's `light_cache` timings while
+stationary, digging and moving the sun.
 
 Documentation of the architecture: `docs/ARCHITECTURE.md`.

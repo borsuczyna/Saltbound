@@ -74,6 +74,14 @@ void main() {
 	vec3 normal = surface.normal;
 
 	int debugMode = int(G.misc.x + 0.5);
+	if (debugMode == 9 && ptEnabled()) {
+		ivec2 tile = ivec2(0,256)+clamp(ivec2(uv*32.0),ivec2(0),ivec2(31));
+		float changed = texelFetch(uLightCache,tile,0).r;
+		float source = texelFetch(uLightCache,tile+ivec2(32,0),0).r;
+		float gather = texelFetch(uLightCache,tile+ivec2(64,0),0).r;
+		outColor = vec4(changed,source-changed,gather-source,1.0);
+		return;
+	}
 	if (debugMode >= 1 && debugMode <= 4) {
 		outColor = vec4(debugView(debugMode, field, sediment, normal), 1.0);
 		return;
@@ -104,14 +112,7 @@ void main() {
 	vec3 diffuse = surface.albedo / PBR_PI * sunLight * diffuseTerm * (1.0 - surfaceFresnel);
 	vec3 ambient = sandIndirectLight(worldPos, normal, surface.albedo, ambientOcclusion, sunIlluminance, ambientVisibility);
 
-	// Raster primary, stochastic diffuse secondary paths near the camera.
-	// Keep the cached solution for the distant beach and submerged bed.
-	float traceWeight = ptEnabled() && !submerged ? 1.0 - smoothstep(13.0, 23.0, viewDistance) : 0.0;
-	if (traceWeight > 0.0) {
-		vec3 baseNormal = normalize(vec3(-field.baseSlope.x, 1.0, -field.baseSlope.y));
-		vec3 gi = ptDiffuse(worldPos, baseNormal, 0.0);
-		ambient = mix(ambient, gi * surface.albedo * surface.occlusion * (1.0-surfaceFresnel), traceWeight);
-	}
+	float traceWeight = glossyEnabled() && !submerged ? 1.0 - smoothstep(13.0, 23.0, viewDistance) : 0.0;
 
 	// Specular: the glossy film sees the smooth normal, grains show through where it is thin.
 	vec3 specularNormal = normalize(mix(normal, surface.specularNormal, surface.filmWeight));

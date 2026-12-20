@@ -1,20 +1,122 @@
 #version 450
-// Terrain irradiance cache: one cell per 0.6 m over the whole sim domain.
-// rgb = diffuse outgoing radiance of the terrain (sunlit sand glows, shadowed sand shows sky
-//       light only); sampled with a wide blur by terrainIndirect() as bounce light.
-// a   = large scale sky visibility from horizon scanning out to ~16 m.
-// Dispatch: (LIGHT_CACHE_SIZE / 8)^2 x 1. Needs the post-simulation terrain (uT).
-
 #include "terrain_shadow.glsl"
 #include "terrain_lighting.glsl"
+#include "rock_geometry.glsl"
 
-layout(local_size_x = 8, local_size_y = 8) in;
+layout(local_size_x=8, local_size_y=8) in;
+const int N = 256;
+const ivec2 STATE = ivec2(0,N), GI = ivec2(N,0), FLAGS = ivec2(N,N);
+shared uint dirty;
 
+// Quantize the actual lighting inputs, not time or camera position. Integer
+// codes fit exactly in half floats throughout the island's elevation range.
+void classify(ivec2 cell) {
+	if (gl_LocalInvocationIndex == 0) dirty = 0u;
+	barrier();
+	vec2 state = vec2(0);
+	for (int y=0;y<4;y++) for (int x=0;x<4;x++) {
+		vec2 uv = (vec2(cell)+(vec2(x,y)+0.5)*0.25)/float(N);
+		state += textureLod(uT,uv,0.0).rg/16.0;
+	}
+	vec2 code = round(vec2(clamp(state.x,-12.0,12.0)*128.0,
+		smoothstep(0.08,0.5,state.y)*16.0));
+	bool changed = pc.p0.y > 0.5;
+	if (!changed) changed = any(notEqual(imageLoad(iLightCache,STATE+cell).xy,code));
+	if (changed) {
+		imageStore(iLightCache,STATE+cell,vec4(code,0,0));
+		atomicOr(dirty,1u);
+	}
+	barrier();
+	if (gl_LocalInvocationIndex == 0)
+		imageStore(iLightCache,FLAGS+ivec2(gl_WorkGroupID.xy),vec4(float(dirty)));
+}
+
+// Both passes have a footprint of at most eight cells per axis including
+// filtering. Propagate dirtiness one tile for source lighting, then one for GI.
+bool needsWork(int stage) {
+	if (gl_LocalInvocationIndex == 0) {
+		ivec2 tile = ivec2(gl_WorkGroupID.xy);
+		ivec2 src = FLAGS + ivec2((stage-1)*32,0);
+		float flag = 0.0;
+		for (int y=-1;y<=1;y++) for (int x=-1;x<=1;x++)
+			flag = max(flag,imageLoad(iLightCache,src+clamp(tile+ivec2(x,y),ivec2(0),ivec2(31))).r);
+		dirty = uint(flag);
+		imageStore(iLightCache,FLAGS+ivec2(stage*32,0)+tile,vec4(flag));
+	}
+	barrier();
+	return dirty!=0u;
+}
+
+float elevation(ivec2 cell) {
+	return imageLoad(iLightCache,STATE+clamp(cell,ivec2(0),ivec2(N-1))).x/128.0;
+}
+
+// Clamp to the snapshot page. Hardware filtering avoids staircase shadows
+// on slopes, and this pass never writes into the snapshot.
+float surfaceAt(vec2 cell) {
+	vec2 uv = (clamp(cell,vec2(0),vec2(N-1))+0.5+vec2(STATE))/float(2*N);
+	return textureLod(uLightCache,uv,0.0).x/128.0;
+}
+
+vec3 normalAt(ivec2 c, float dx) {
+	ivec2 x=ivec2(1,0), z=ivec2(0,1);
+	return normalize(vec3(elevation(c-x)-elevation(c+x),2.0*dx,elevation(c-z)-elevation(c+z)));
+}
+
+vec3 sourceLight(ivec2 c, vec3 p, vec3 n, float dx, vec3 sun) {
+	vec3 d = G.sunDir.xyz;
+	float visibility = ptRockVisibility(p+n*0.04,d);
+	for (int i=1;i<=7;i++) {
+		vec3 q = p+d*(float(i)*dx);
+		vec2 s = vec2(c)+d.xz*float(i);
+		visibility = min(visibility,smoothstep(-0.1,0.02,q.y-surfaceAt(s)+0.035));
+	}
+	float wet = imageLoad(iLightCache,STATE+c).y/16.0;
+	vec3 albedo = CACHE_SAND_ALBEDO * mix(1.0,0.6,wet);
+	return albedo*(atmoShIrradiance(n)+sun*visibility*max(dot(d,n),0.0)/ATMO_PI)
+		* smoothstep(-0.15,0.10,p.y);
+}
+
+// Stable cosine-weighted rays. Misses see sky SH evaluated at the receiver.
+// Hits integrate outgoing radiance from the previous, fully barriered pass.
+vec4 gatherLight(ivec2 c, vec3 p, vec3 n, float dx, vec3 sun) {
+	const int RAYS = 32;
+	vec3 t = normalize(cross(n,vec3(0,0,1)));
+	vec3 b = cross(n,t);
+	vec4 result = vec4(0);
+	vec3 origin = p+n*0.06;
+	for (int i=0;i<RAYS;i++) {
+		float r2 = (float(i)+0.5)/float(RAYS);
+		float a = 2.39996323*float(i);
+		vec3 d = sqrt(r2)*(cos(a)*t+sin(a)*b)+sqrt(1.0-r2)*n;
+		PathHit hit = PathHit(7.0*dx,PT_SKY,vec3(0));
+		ptRock(hit,origin,d);
+		ivec2 s = c;
+		for (int j=1;j<=7;j++) {
+			float dist = float(j)*dx;
+			if (dist>hit.t) break;
+			s = c+ivec2(round(d.xz*float(j)));
+			if (any(lessThan(s,ivec2(0))) || any(greaterThanEqual(s,ivec2(N)))) break;
+			if (origin.y+d.y*dist < surfaceAt(vec2(c)+d.xz*float(j))) {
+				hit.kind = PT_BED;
+				break;
+			}
+		}
+		if (hit.kind==PT_BED) result.rgb += imageLoad(iLightCache,s).rgb;
+		else if (hit.kind==PT_ROCK) {
+			float nl = max(dot(hit.normal,G.sunDir.xyz),0.0);
+			result.rgb += vec3(0.21,0.17,0.14)*(atmoShIrradiance(hit.normal)+sun*nl/ATMO_PI);
+		} else result.a += 1.0;
+	}
+	return result/float(RAYS);
+}
+
+// Preserve the original F6-off reference for A/B comparisons.
 const int LIGHT_CACHE_SIZE = 256;
 const float WIDE_RADIUS_NEAR = 0.8;
 const float WIDE_RADIUS_GROWTH = 2.3;
 
-void main() {
+void baseline() {
 	ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
 
 	if (any(greaterThanEqual(cell, ivec2(LIGHT_CACHE_SIZE)))) {
@@ -40,4 +142,25 @@ void main() {
 	radiance *= smoothstep(-0.15, 0.1, sandState.x);
 
 	imageStore(iLightCache, cell, vec4(min(radiance, vec3(60000.0)), wideVisibility));
+}
+
+
+void main() {
+	if (G.tracing.x<0.5) { baseline(); return; }
+	ivec2 c = ivec2(gl_GlobalInvocationID.xy);
+	int stage = int(pc.p0.x);
+	if (stage==0) { classify(c); return; }
+	if (!needsWork(stage)) return;
+	float dx = G.sim.x/float(N);
+	vec2 xz = (vec2(c)+0.5-float(N)*0.5)*dx;
+	vec3 p = vec3(xz.x,elevation(c),xz.y);
+	vec3 n = normalAt(c,dx);
+	vec3 sun = atmoSunIlluminanceAtGround(G.sunDir.y);
+	if (stage==1) {
+		vec3 light = sourceLight(c,p,n,dx,sun);
+		imageStore(iLightCache,c,vec4(min(light,vec3(60000)),1.0));
+	} else {
+		vec4 gi = gatherLight(c,p,n,dx,sun);
+		imageStore(iLightCache,GI+c,min(gi,vec4(60000)));
+	}
 }
