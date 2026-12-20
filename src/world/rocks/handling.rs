@@ -45,8 +45,24 @@ pub struct Hand {
 	pub velocity: Vec3,
 }
 
+/// Player strength options (panel "Rocks" tab).
+#[derive(Clone, Copy)]
+pub struct HandlingSettings {
+	/// Lift every rock, whatever its mass.
+	pub lift_any_weight: bool,
+	/// Multiplier of the throw energy (1 = a person's throw).
+	pub throw_strength: f32,
+}
+
+impl Default for HandlingSettings {
+	fn default() -> Self {
+		Self { lift_any_weight: false, throw_strength: 1.0 }
+	}
+}
+
 #[derive(Default)]
 pub struct RockHandling {
+	pub settings: HandlingSettings,
 	held: Option<HeldRock>,
 	hint: Option<(String, f32)>,
 }
@@ -73,7 +89,7 @@ impl RockHandling {
 		}
 		let Some(instance) = aimed_rock(hand, rocks) else { return false };
 		let rock = &rocks[instance];
-		if !rock.movable {
+		if !rock.movable && !self.settings.lift_any_weight {
 			self.hint = Some((format!("This rock is too heavy to lift ({:.0} kg)", rock.mass), HINT_SECONDS));
 			return false;
 		}
@@ -146,7 +162,10 @@ impl RockHandling {
 	pub fn throw(&mut self, hand: Hand, rocks: &[RockInstance], dynamics: &mut RockDynamics) -> Option<usize> {
 		let held = self.held.take()?;
 		let rock = &rocks[held.instance];
-		let speed = (2.0 * THROW_ENERGY / rock.mass.max(0.1)).sqrt().clamp(MIN_THROW_SPEED, MAX_THROW_SPEED);
+		let energy = THROW_ENERGY * self.settings.throw_strength.max(0.0);
+		// A stronger arm also raises the top speed of light rocks (up to 3x at 9x strength).
+		let top_speed = MAX_THROW_SPEED * self.settings.throw_strength.sqrt().clamp(1.0, 3.0);
+		let speed = (2.0 * energy / rock.mass.max(0.1)).sqrt().clamp(MIN_THROW_SPEED, top_speed);
 		let velocity = hand.forward * speed + (hand.velocity + held.velocity) * HAND_VELOCITY_SHARE;
 		// Released from the fingertips: a forward spin about the horizontal axis.
 		let spin_axis = hand.forward.cross(Vec3::Y).normalize_or_zero();

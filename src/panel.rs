@@ -138,6 +138,13 @@ impl Panel {
 						if ui.button("Cancel") { self.confirm=false; }
 					} else if ui.button("New island...") { self.confirm=true; }
 				}
+				if let Some(_tab) = ui.tab_item("Rocks") {
+					let handling = &mut game.rock_interaction.handling.settings;
+					ui.checkbox("Lift any rock (no weight limit)",&mut handling.lift_any_weight);
+					ui.slider("Throw strength (x)",1.0,100.0,&mut handling.throw_strength);
+					ui.text_disabled("E: grab the rock under the reticle, hold to carry, release to throw.");
+					ui.text_disabled("Granite weighs 2650 kg/m3: a 60 cm rock is about 130 kg.");
+				}
 				// ---- Audio ----
 				if let Some(_tab) = ui.tab_item("Audio") {
 					Self::audio_tab(ui, &mut game.audio, audio);
