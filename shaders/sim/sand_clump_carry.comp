@@ -1,0 +1,135 @@
+#version 450
+// Carries and releases the held sand cloud. One invocation.
+//
+// Modes (p0.w):
+//   0 HOLD:     moves the cloud centre towards the aim point held above the ground with a
+//               critically damped spring (the grains follow it in sand_clump_grains.comp), keeps
+//               the cloud out of the sand below, samples the heightfield / rock sun visibility at
+//               the centre for the shading and places the density grid around the cloud (snapped
+//               to whole voxels so the surface does not swim). Dispatched every held frame.
+//   1 RELEASE:  reserves one particle slot per grain (sandParticleAllocate) and marks the clump
+//               RELEASED for sand_clump_release.comp.
+//   2 FINALISE: frees a RELEASED clump after its particles were emitted.
+//
+// Push constants:
+//   p0 = (aim world x, y, z, mode)
+//   p1 = (frame dt (s), aim lies on the ground 0/1, hold height of the cloud bottom (m), slot)
+// Dispatch: 1 x 1 x 1.
+
+#define SAND_CLUMP_WRITABLE
+#define SAND_PARTICLES_WRITABLE
+#include "sand_detail.glsl"
+#include "terrain_shadow.glsl"
+#include "rock_geometry.glsl"
+#include "sand_clump.glsl"
+#include "sand_particles.glsl"
+
+layout(local_size_x = 1) in;
+
+const int MODE_HOLD = 0;
+const int MODE_RELEASE = 1;
+const int MODE_FINALISE = 2;
+
+const float SPRING_FREQUENCY = 13.0;  // rad/s, critically damped
+const float MAX_SPEED = 7.0;          // m/s
+const float MAX_SUBSTEP = 1.0 / 240.0;
+// Density grid half size: covers the lumpy ball (plus the splat kernel) and the freshly cut disc.
+const float GRID_CLOUD_REACH = 1.8;   // core radii
+const float GRID_CUT_REACH = 1.2;     // cut radii
+
+int clumpSlot() {
+	return int(pc.p1.w + 0.5);
+}
+
+// Highest sand under the cloud (centre and four points at its rim).
+float groundUnder(vec2 centre, float radius) {
+	float reach = 0.8 * radius;
+	float ground = sandSurfaceHeight(centre);
+	ground = max(ground, sandSurfaceHeight(centre + vec2(reach, 0.0)));
+	ground = max(ground, sandSurfaceHeight(centre - vec2(reach, 0.0)));
+	ground = max(ground, sandSurfaceHeight(centre + vec2(0.0, reach)));
+	ground = max(ground, sandSurfaceHeight(centre - vec2(0.0, reach)));
+
+	return ground;
+}
+
+// Lowest height of the cloud centre above the sand at `centre`.
+float cloudFloor(SandClump clump, vec2 centre, float clearance) {
+	return groundUnder(centre, clump.cloud.x) + clearance + SAND_CLUMP_CLOUD_SQUASH * clump.cloud.x;
+}
+
+vec3 holdTarget(SandClump clump) {
+	vec3 aim = pc.p0.xyz;
+	bool aimOnGround = pc.p1.y > 0.5;
+	float lowest = cloudFloor(clump, aim.xz, pc.p1.z);
+
+	return vec3(aim.x, aimOnGround ? lowest : max(aim.y, lowest), aim.z);
+}
+
+void placeGrid(inout SandClump clump) {
+	float halfSize = max(GRID_CLOUD_REACH * clump.cloud.x, GRID_CUT_REACH * max(clump.shape.x, clump.shape.y));
+	float voxelSize = 2.0 * halfSize / float(SAND_CLUMP_FIELD_SIZE);
+	vec3 corner = floor((clump.position.xyz - halfSize) / voxelSize) * voxelSize;
+	clump.grid = vec4(corner, voxelSize);
+}
+
+void hold(inout SandClump clump) {
+	float frameDt = pc.p1.x;
+	vec3 target = holdTarget(clump);
+	vec3 position = clump.position.xyz;
+	vec3 velocity = clump.velocity.xyz;
+
+	int steps = max(1, int(ceil(frameDt / MAX_SUBSTEP)));
+	float dt = frameDt / float(steps);
+	float omega = SPRING_FREQUENCY;
+	for (int stepIndex = 0; stepIndex < steps; stepIndex++) {
+		vec3 acceleration = omega * omega * (target - position) - 2.0 * omega * velocity;
+		velocity += acceleration * dt;
+		float speed = length(velocity);
+		if (speed > MAX_SPEED) {
+			velocity *= MAX_SPEED / speed;
+		}
+		position += velocity * dt;
+	}
+
+	// The cloud core never sinks into the sand under it once it has risen out of the hole.
+	float floorHeight = cloudFloor(clump, position.xz, 0.0);
+	if (clump.material.y > 0.15 && position.y < floorHeight) {
+		position.y = floorHeight;
+		velocity.y = max(velocity.y, 0.0);
+	}
+
+	vec3 sunDir = normalize(G.sunDir.xyz);
+	vec3 shadowNormal = vec3(0.0, 1.0, 0.0);
+	clump.cloud.y = terrainSunShadow(position, shadowNormal) * ptRockVisibility(position, sunDir);
+	clump.position.xyz = position;
+	clump.velocity.xyz = velocity;
+	clump.material.y += frameDt;
+	placeGrid(clump);
+}
+
+void release(inout SandClump clump) {
+	uint count = uint(clump.cloud.w + 0.5);
+	clump.emission.x = sandParticleAllocate(count);
+	clump.emission.y = count;
+	clump.position.w = SAND_CLUMP_STATE_RELEASED;
+}
+
+void main() {
+	int slot = clumpSlot();
+	SandClump clump = sandClumps.clump[slot];
+	int mode = int(pc.p0.w + 0.5);
+
+	if (mode == MODE_HOLD && sandClumpHeld(clump)) {
+		hold(clump);
+	} else if (mode == MODE_RELEASE && sandClumpHeld(clump)) {
+		release(clump);
+	} else if (mode == MODE_FINALISE && abs(clump.position.w - SAND_CLUMP_STATE_RELEASED) < 0.5) {
+		clump.position.w = SAND_CLUMP_STATE_FREE;
+		clump.emission.y = 0u;
+	} else {
+		return;
+	}
+
+	sandClumps.clump[slot] = clump;
+}

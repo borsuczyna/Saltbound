@@ -2,6 +2,7 @@
 
 use ash::vk;
 
+use super::clump_draw::ClumpDraw;
 use super::terrain_clipmap::{clipmap_constants, record_clipmap_draw};
 use super::targets::{RenderTargets, DEPTH_FORMAT, HDR_FORMAT};
 use crate::sim::dispatch::{push, Dispatcher};
@@ -17,7 +18,7 @@ const WATER_OUTER_RADIUS: f32 = 24000.0;
 pub struct ScenePipelines {
 	sky: vk::Pipeline,
 	terrain: vk::Pipeline,
-	handful: vk::Pipeline,
+	clumps: ClumpDraw,
 	rock: vk::Pipeline,
 	water: vk::Pipeline,
 }
@@ -41,23 +42,20 @@ impl ScenePipelines {
 			layout,
 			&GraphicsDesc::new("water.vert", "water.frag", &colors).with_depth(DEPTH_FORMAT, true, true),
 		);
-		let handful = create_graphics_pipeline(
-			context,
-			layout,
-			&GraphicsDesc::new("handful.vert", "handful.frag", &colors).with_depth(DEPTH_FORMAT, true, true),
-		);
+		let clumps = ClumpDraw::new(context, layout);
 		let rock = create_graphics_pipeline(
 			context,
 			layout,
 			&GraphicsDesc::new("rock.vert", "rock.frag", &colors).with_depth(DEPTH_FORMAT, true, true),
 		);
-		Self { sky, terrain, handful, rock, water }
+		Self { sky, terrain, clumps, rock, water }
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {
-		for pipeline in [self.sky, self.terrain, self.handful, self.rock, self.water] {
+		for pipeline in [self.sky, self.terrain, self.rock, self.water] {
 			unsafe { context.device.destroy_pipeline(pipeline, None) };
 		}
+		self.clumps.destroy(context);
 	}
 }
 
@@ -130,9 +128,8 @@ impl ScenePipelines {
 			dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.rock, variant, &none);
 			unsafe { context.device.cmd_draw(command_buffer, 3, 1, 0, 0) };
 		}
-		// Render before the scene copy so submerged parcels refract with the bed.
-		dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.handful, variant, &none);
-		unsafe { context.device.cmd_draw(command_buffer, 6, 128 * 12, 0, 0) };
+		// Held sand clumps, before the scene copy so they refract through water like the bed.
+		self.clumps.record(dispatcher, variant);
 		unsafe { context.device.cmd_end_rendering(command_buffer) };
 	}
 

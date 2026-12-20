@@ -16,6 +16,12 @@ pub const CLUMP_BUFFER_SIZE: u64 = 4096;
 /// Held clump surface layers and texels per side (SAND_CLUMP_CAPACITY / SAND_CLUMP_SURFACE_SIZE).
 pub const CLUMP_CAPACITY: u32 = 4;
 pub const CLUMP_SURFACE_SIZE: u32 = 128;
+/// Grains of the held sand cloud (SAND_CLUMP_GRAIN_CAPACITY) and bytes per grain (two vec4).
+pub const CLUMP_GRAIN_CAPACITY: u32 = 49152;
+pub const CLUMP_GRAIN_STRIDE: u64 = 32;
+/// Voxels of the held cloud's density grid (SAND_CLUMP_FIELD_SIZE^3); the grain buffer starts
+/// with two arrays of that many 4-byte values (splat accumulation, smoothed density).
+pub const CLUMP_FIELD_VOXELS: u32 = 64 * 64 * 64;
 
 /// Particle pool size for a sim grid resolution.
 pub fn particle_capacity_for(sim_resolution: u32) -> u32 {
@@ -40,6 +46,7 @@ pub struct SandResources {
 	pub particles: Buffer,
 	pub particle_control: Buffer,
 	pub clumps: Buffer,
+	pub clump_grains: Buffer,
 }
 
 impl SandResources {
@@ -84,6 +91,9 @@ impl SandResources {
 			particles: storage_buffer(particle_capacity as u64 * PARTICLE_STRIDE),
 			particle_control: storage_buffer(PARTICLE_CONTROL_SIZE),
 			clumps: storage_buffer(CLUMP_BUFFER_SIZE),
+			clump_grains: storage_buffer(
+				2 * 4 * CLUMP_FIELD_VOXELS as u64 + CLUMP_GRAIN_CAPACITY as u64 * CLUMP_GRAIN_STRIDE,
+			),
 		};
 		resources.initialise(context, pool);
 		resources
@@ -115,7 +125,7 @@ impl SandResources {
 					&[image.subresource_range()],
 				);
 			}
-			for buffer in [&self.particles, &self.particle_control, &self.clumps] {
+			for buffer in [&self.particles, &self.particle_control, &self.clumps, &self.clump_grains] {
 				device.cmd_fill_buffer(command_buffer, buffer.buffer, 0, vk::WHOLE_SIZE, 0);
 			}
 			device.cmd_fill_buffer(command_buffer, self.particle_control.buffer, 0, 4, self.particle_capacity);
@@ -129,5 +139,6 @@ impl SandResources {
 		self.particles.destroy(context);
 		self.particle_control.destroy(context);
 		self.clumps.destroy(context);
+		self.clump_grains.destroy(context);
 	}
 }

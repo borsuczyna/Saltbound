@@ -45,11 +45,7 @@ layout(set=0, binding=15) uniform sampler2DArray uOceanNorm;
 
 // ---- Terrain / sand state (ping-pong) ----
 // T: r = sand surface height (m), g = moisture [0,1], b = disturbance/compaction [0,1], a = bedrock height (m, undiggable)
-#ifdef UPDATE_HANDFUL
-layout(set=0, binding=20, rgba32f) coherent uniform image2D iTsrc;
-#else
 layout(set=0, binding=20, rgba32f) uniform image2D iTsrc;
-#endif
 layout(set=0, binding=21, rgba32f) uniform image2D iTdst;
 layout(set=0, binding=22) uniform sampler2D uT;          // sampled view of Tsrc
 // W: r = water depth (m), g = vel x (m/s), b = vel z (m/s), a = unused
@@ -102,7 +98,7 @@ layout(set=0, binding=95, r32ui) uniform uimage2D iSandDeposit;         // detai
 layout(set=0, binding=96, r32ui) uniform uimage2D iCoarseDeposit;       // sim grid, fixed point 1e-6 m of height (atomics), outside the window
 layout(set=0, binding=100, rgba32f) uniform image2DArray iClumpSurface; // held clump surfaces (see sand_clump.glsl)
 layout(set=0, binding=101) uniform sampler2DArray uClumpSurface;
-// Storage buffers 97 (particles), 98 (particle control) and 99 (clumps) are declared in
-// sand_particles.glsl and sand_clump.glsl.
+// Storage buffers 97 (particles), 98 (particle control), 99 (clumps) and 104 (held clump grains)
+// are declared in sand_particles.glsl and sand_clump.glsl.
 
 #endif

@@ -26,6 +26,14 @@ pub const PRESETS: &[Preset] = &[
 	Preset { name: "excavated", forward: -4.0, eye_height: 1.2, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -35.0, sun_degrees: 5.0, tool: Some("dig"), frames: 360 },
 	Preset { name: "wave_in", forward: 1.0, eye_height: 0.6, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -8.0, sun_degrees: 4.0, tool: None, frames: 420 },
 	Preset { name: "wave_out", forward: 1.0, eye_height: 0.6, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -8.0, sun_degrees: 4.0, tool: None, frames: 455 },
+	// ---- Grab (sand clumps): "grab@START-END" holds the button over that frame range ----
+	Preset { name: "grab_cut", forward: -4.0, eye_height: 1.4, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -30.0, sun_degrees: 8.0, tool: Some("grab@100-400"), frames: 101 },
+	Preset { name: "grab_lift", forward: -4.0, eye_height: 1.4, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -30.0, sun_degrees: 8.0, tool: Some("grab@100-400"), frames: 108 },
+	Preset { name: "grab_hold", forward: -4.0, eye_height: 1.4, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -30.0, sun_degrees: 8.0, tool: Some("grab@60-400"), frames: 170 },
+	Preset { name: "grab_side", forward: -4.0, eye_height: 1.4, absolute_y: None, yaw_degrees: 70.0, pitch_degrees: -30.0, sun_degrees: 8.0, tool: Some("grab@60-400"), frames: 170 },
+	Preset { name: "grab_close", forward: -4.0, eye_height: 1.0, absolute_y: None, yaw_degrees: 30.0, pitch_degrees: -50.0, sun_degrees: 8.0, tool: Some("grab@60-400"), frames: 170 },
+	Preset { name: "grab_wet", forward: 1.5, eye_height: 1.4, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -30.0, sun_degrees: 8.0, tool: Some("grab@60-400"), frames: 170 },
+	Preset { name: "grab_drop", forward: -4.0, eye_height: 1.4, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -30.0, sun_degrees: 8.0, tool: Some("grab@60-140"), frames: 142 },
 	Preset { name: "underwater", forward: 14.0, eye_height: 0.0, absolute_y: Some(-0.6), yaw_degrees: 0.0, pitch_degrees: -10.0, sun_degrees: 8.0, tool: None, frames: 240 },
 ];
 

@@ -20,7 +20,6 @@ pub struct SimResources {
 	pub foam: [Image; 2],
 	pub caustics: Image,
 	pub counters: Buffer,
-	pub handful: Buffer,
 	pub sand: SandResources,
 }
 
@@ -52,12 +51,6 @@ impl SimResources {
 			sediment: [make(single), make(single)],
 			foam: [make(vk::Format::R16G16B16A16_SFLOAT), make(vk::Format::R16G16B16A16_SFLOAT)],
 			caustics: make(vk::Format::R16_SFLOAT),
-			// std430 header + four shadow bounds + 128 pairs of vec4.
-			handful: Buffer::device_local(
-				context,
-				(5 + 128 * 2) * 16,
-				vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
-			),
 			counters: Buffer::device_local(
 				context,
 				(COUNTER_COUNT * 4) as u64,
@@ -110,7 +103,6 @@ impl SimResources {
 						&[image.subresource_range()],
 					);
 				}
-				context.device.cmd_fill_buffer(command_buffer, self.handful.buffer, 0, vk::WHOLE_SIZE, 0);
 				context.device.cmd_fill_buffer(command_buffer, self.counters.buffer, 0, vk::WHOLE_SIZE, 0);
 			}
 		});
@@ -132,7 +124,6 @@ impl SimResources {
 		self.water.destroy(context);
 		self.flux.destroy(context);
 		self.caustics.destroy(context);
-		self.handful.destroy(context);
 		self.counters.destroy(context);
 		self.sand.destroy(context);
 	}

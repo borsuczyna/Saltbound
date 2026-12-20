@@ -35,7 +35,6 @@ pub fn sources<'a>(
 		sediment: [&sim.sediment[0], &sim.sediment[1]],
 		foam: [&sim.foam[0], &sim.foam[1]],
 		counters: &sim.counters,
-		handful: &sim.handful,
 		scene_color: &targets.scene_color,
 		scene_depth: &targets.scene_depth,
 		caustics: &sim.caustics,

@@ -1,0 +1,116 @@
+#version 450
+// Density grid of the held sand cloud: turns the grains into a smooth field whose iso-surface
+// (SAND_CLUMP_FIELD_ISO grains per voxel) is rendered as ONE merged sand surface.
+//
+// Modes (p0.x), run in this order every held frame after sand_clump_grains.comp:
+//   0 CLEAR:   zeroes the splat accumulation. One invocation per voxel.
+//   1 SPLAT:   every grain adds a normalised smooth kernel (radius KERNEL_RADIUS voxels) to the
+//              voxels around it with atomics, so the field counts grains per voxel. One
+//              invocation per grain.
+//   2 RESOLVE: 3 x 3 x 3 binomial blur of the accumulation into the float density the renderer
+//              samples. One invocation per voxel.
+//
+// Push constants: p0 = (mode, 0, 0, 0)
+// Dispatch: max(SAND_CLUMP_FIELD_VOXELS, SAND_CLUMP_GRAIN_CAPACITY) / 256 groups; invocations
+// beyond the voxel / grain count of the mode exit.
+
+#define SAND_CLUMP_WRITABLE
+#include "sand_clump.glsl"
+
+layout(local_size_x = 256) in;
+
+const int MODE_CLEAR = 0;
+const int MODE_SPLAT = 1;
+const int MODE_RESOLVE = 2;
+
+const float KERNEL_RADIUS = 2.1; // voxels
+const int KERNEL_REACH = 2;       // voxel offsets -REACH .. REACH + 1 around the grain
+
+ivec3 voxelOfIndex(uint index) {
+	int size = SAND_CLUMP_FIELD_SIZE;
+	int linear = int(index);
+
+	return ivec3(linear % size, (linear / size) % size, linear / (size * size));
+}
+
+bool insideGrid(ivec3 voxel) {
+	return all(greaterThanEqual(voxel, ivec3(0))) && all(lessThan(voxel, ivec3(SAND_CLUMP_FIELD_SIZE)));
+}
+
+float kernelWeight(vec3 offset) {
+	float falloff = max(1.0 - dot(offset, offset) / (KERNEL_RADIUS * KERNEL_RADIUS), 0.0);
+
+	return falloff * falloff;
+}
+
+void splat(SandClump clump, uint index) {
+	vec3 coordinate = sandClumpGridCoordinate(clump, sandClumpGrains.grain[index].position.xyz) - 0.5;
+	ivec3 base = ivec3(floor(coordinate));
+	if (any(lessThan(base, ivec3(-KERNEL_REACH - 2))) || any(greaterThan(base, ivec3(SAND_CLUMP_FIELD_SIZE + KERNEL_REACH)))) {
+		return;
+	}
+
+	float total = 0.0;
+	for (int z = -KERNEL_REACH; z <= KERNEL_REACH + 1; z++) {
+		for (int y = -KERNEL_REACH; y <= KERNEL_REACH + 1; y++) {
+			for (int x = -KERNEL_REACH; x <= KERNEL_REACH + 1; x++) {
+				total += kernelWeight(vec3(base + ivec3(x, y, z)) - coordinate);
+			}
+		}
+	}
+	float scale = SAND_CLUMP_FIELD_SCALE / max(total, 1e-6);
+
+	for (int z = -KERNEL_REACH; z <= KERNEL_REACH + 1; z++) {
+		for (int y = -KERNEL_REACH; y <= KERNEL_REACH + 1; y++) {
+			for (int x = -KERNEL_REACH; x <= KERNEL_REACH + 1; x++) {
+				ivec3 voxel = base + ivec3(x, y, z);
+				float weight = kernelWeight(vec3(voxel) - coordinate);
+				if (weight > 0.0 && insideGrid(voxel)) {
+					atomicAdd(sandClumpGrains.accumulation[sandClumpVoxelIndex(voxel)], uint(weight * scale + 0.5));
+				}
+			}
+		}
+	}
+}
+
+void resolve(ivec3 voxel) {
+	float sum = 0.0;
+	for (int z = -1; z <= 1; z++) {
+		for (int y = -1; y <= 1; y++) {
+			for (int x = -1; x <= 1; x++) {
+				ivec3 neighbour = voxel + ivec3(x, y, z);
+				if (!insideGrid(neighbour)) {
+					continue;
+				}
+				float weight = float((2 - abs(x)) * (2 - abs(y)) * (2 - abs(z)));
+				sum += weight * float(sandClumpGrains.accumulation[sandClumpVoxelIndex(neighbour)]);
+			}
+		}
+	}
+
+	sandClumpGrains.density[sandClumpVoxelIndex(voxel)] = sum / (64.0 * SAND_CLUMP_FIELD_SCALE);
+}
+
+void main() {
+	SandClump clump = sandClumps.clump[SAND_CLUMP_GRAIN_SLOT];
+	uint index = gl_GlobalInvocationID.x;
+	int mode = int(pc.p0.x + 0.5);
+	if (!sandClumpHeld(clump)) {
+		return;
+	}
+
+	if (mode == MODE_SPLAT) {
+		if (index < uint(clump.cloud.w + 0.5)) {
+			splat(clump, index);
+		}
+		return;
+	}
+	if (index >= uint(SAND_CLUMP_FIELD_VOXELS)) {
+		return;
+	}
+	if (mode == MODE_CLEAR) {
+		sandClumpGrains.accumulation[index] = 0u;
+	} else {
+		resolve(voxelOfIndex(index));
+	}
+}

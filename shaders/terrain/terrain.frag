@@ -4,7 +4,6 @@
 
 #include "terrain_common.glsl"
 #include "terrain_shadow.glsl"
-#include "handful.glsl"
 #include "path_trace.glsl"
 #include "terrain_lighting.glsl"
 #include "sand_material.glsl"
@@ -65,7 +64,7 @@ void main() {
 
 	vec3 sunDir = normalize(G.sunDir.xyz);
 	float shadow = terrainSunShadow(worldPos, normalize(heightfieldNormal(worldPos.xz)));
-	shadow *= scoopVisibility(worldPos, sunDir) * ptRockVisibility(worldPos, sunDir);
+	shadow *= ptRockVisibility(worldPos, sunDir);
 	shadow *= sandClumpSunVisibility(worldPos, sunDir) * sandParticleSunVisibility(worldPos, sunDir);
 
 	// Water column above the sand: attenuates and focuses the light.

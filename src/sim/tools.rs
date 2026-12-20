@@ -1,6 +1,6 @@
 //! Player sand tools (dig / deposit / push) and the carried sand volume.
 
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ToolMode {
@@ -20,6 +20,12 @@ pub struct ToolCommand {
 	/// Dig depth (m), deposit peak height (m) push depth (m), or grab hit flag.
 	pub amount: f32,
 	pub direction: Vec2,
+	// ---- Grab (sand clumps) ----
+	/// World point the held clump follows: the reticle's sand hit, or a point along the view
+	/// ray when the reticle misses the sand (`amount` = 0).
+	pub aim_point: Vec3,
+	/// Camera yaw (rad) about +Y, `atan2(forward.x, forward.z)`; orients box-shaped cuts.
+	pub aim_yaw: f32,
 }
 
 impl ToolCommand {
@@ -29,6 +35,8 @@ impl ToolCommand {
 		radius: 1.0,
 		amount: 0.0,
 		direction: Vec2::ZERO,
+		aim_point: Vec3::ZERO,
+		aim_yaw: 0.0,
 	};
 }
 
