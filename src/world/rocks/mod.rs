@@ -2,13 +2,22 @@
 //!
 //! - `archetypes`: the procedural shape families (baked to a distance atlas on the GPU),
 //! - `placement`: deterministic placement in the shore frame of the spawn point,
-//! - `sand_bed`: volume-conserving bowls and rims stamped into the initial sand.
+//! - `sand_bed`: volume-conserving bowls and rims stamped into the initial (coarse) sand,
+//! - `collision_shape`, `dynamics`, `handling`, `interaction`: lifting, throwing and the rigid-body
+//!   motion of liftable rocks,
+//! - `sand_contact`: what the rocks ask of the sand detail editing each frame (resting contacts,
+//!   imprints of moving rocks).
 //!
 //! The GPU side lives in `src/renderer/rocks/` and `shaders/common/rock_field.glsl`.
 
 pub mod archetypes;
+pub mod collision_shape;
+pub mod dynamics;
+pub mod handling;
+pub mod interaction;
 pub mod placement;
 pub mod sand_bed;
+pub mod sand_contact;
 
 use glam::{Quat, Vec2, Vec3};
 

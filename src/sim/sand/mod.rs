@@ -45,8 +45,8 @@ pub struct SandFrame<'a> {
 	pub player_walking: bool,
 	/// GPU resources of the sand system (handles for indirect dispatches, transfers).
 	pub resources: &'a SandResources,
-	/// Optional reference rock centre (world).
-	pub rock: Option<glam::Vec3>,
+	/// Rocks: resting contacts and imprints of moving rocks (detail editing, kinds 5 and 6).
+	pub rocks: &'a crate::world::rocks::sand_contact::RockSandFrame,
 	/// Debug pour released this frame (particle system test emitter).
 	pub pour: Option<pour::SandPour>,
 }

@@ -80,6 +80,8 @@ pub struct FrameInput {
 	pub surface_height: f32,
 	/// Debug pour of sand particles released this frame.
 	pub sand_pour: Option<crate::sim::sand::pour::SandPour>,
+	/// Rocks: resting contacts and imprints of moving rocks for the sand detail editing.
+	pub rock_sand: crate::world::rocks::sand_contact::RockSandFrame,
 }
 
 /// Window of terrain / water cells read back from the GPU.
@@ -295,6 +297,11 @@ impl Renderer {
 	/// Replaces the rock field (uploaded with the next frame).
 	pub fn set_rocks(&mut self, instances: &[crate::world::rocks::RockInstance]) {
 		self.rocks.set_instances(instances);
+	}
+
+	/// New poses of moved rocks (held, thrown, settled), uploaded with the next frame.
+	pub fn update_rocks(&mut self, upload: &crate::world::rocks::interaction::RockUpload) {
+		self.rocks.update_instances(&upload.instances, upload.refresh_static);
 	}
 
 	pub fn device_name(&self) -> String {

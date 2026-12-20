@@ -228,6 +228,9 @@ impl App {
 		running.game.update(&self.input, dt, running.mouse_captured);
 		let aspect = size.width as f32 / size.height as f32;
 		let frame_input = running.game.frame_input(&self.input, dt, running.mouse_captured, aspect);
+		if let Some(upload) = running.game.rock_upload.take() {
+			running.renderer.update_rocks(&upload);
+		}
 		let gui = if running.panel.open { Some(running.panel.context.render()) } else { None };
 		let feedback = running.renderer.render(&frame_input,gui);
 		running.game.apply_feedback(&feedback);
@@ -251,7 +254,7 @@ impl App {
 			let fps = running.stats_frames as f32 / running.stats_timer;
 			if running.game.show_stats {
 				running.window.set_title(&format!(
-					"Saltbound b{} | {:.0} fps ({:.2} ms) | sand {:.2} m3 | sun {:.0} deg | exposure {:.2} | view {} | GI {} | rock {}",
+					"Saltbound b{} | {:.0} fps ({:.2} ms) | sand {:.2} m3 | sun {:.0} deg | exposure {:.2} | view {} | GI {} | rock {}{}",
 					BUILD_STAMP % 100000,
 					fps,
 					1000.0 / fps,
@@ -261,6 +264,7 @@ impl App {
 					running.game.debug_mode,
 					if running.game.global_illumination { "on" } else { "off" },
 					if running.game.rock { "on" } else { "off" },
+					running.game.rock_hint().map(|hint| format!(" | {hint}")).unwrap_or_default(),
 				));
 			} else {
 				running.window.set_title("Saltbound");

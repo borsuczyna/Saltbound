@@ -82,8 +82,8 @@ tools that are meant to (legacy deposit from inventory).
   landed mass into a sheet, and flying particles land on top of it. Rock rivulets come from an
   anisotropic noise channel field; friction is Coulomb with static sticking, reduced for 0.12 s
   after an impact (fluidised, freshly landed sand), with rough patches that keep residue.
-- Rock collision duplicates the ellipsoid union of `rock_geometry.glsl` (`ptRock`) in
-  `sand_particle_surface.glsl`: both must change together.
+- Rock collision uses the real rock field (`rock_field.glsl`: `rockDistanceListed` /
+  `rockInstanceNormal` over the world grid), so particles slide on every rock, moved ones too.
 - Deposits only through `shaders/common/sand_deposit.glsl` (cubic B-spline footprint on the
   detail grid, bilinear on the coarse grid, integer shares so volume is exact).
 - Lighting: per-particle terms in binding 109 (also flags particles buried under the layer, which
@@ -239,3 +239,26 @@ obstacles in the shallow-water solver with three one-line edits, proposed in
   rock shading read the water surface on the same bed.
 The water renderer (`water_common.glsl`) can keep the plain sand bed: inside a rock cell the
 water depth is zero and the rock hides the surface.
+
+Rocks in the sand detail (`src/world/rocks/{interaction,dynamics,handling,collision_shape,sand_contact}.rs`,
+`shaders/sim/sand_detail_rock_contact.glsl`, stamp kinds 5 and 6 in `sand_detail_stamp.comp`):
+- Resting contact (kind 5): every resting rock inside the window interior is stamped once per
+  window placement (4 per frame at most): a moat hugging its outline from `rockDistance`, sand
+  piled against the foot and a broad apron, as a target relative to the undisturbed surface
+  (idempotent, volume conserving), compacted, and wet where the rock is wet.
+- Rock body (kind 6): the rock's body, lowered by a sink, displaces the sand inside it into a rim
+  (biased ahead of the motion when ploughing); integer accounting, ejecta of impacts become
+  particles with exact volume. A CONTACT pass first finds how deep the body reaches into the
+  detail surface (`SLOT_CONTACT`) and lowers a hovering body onto it (at most 4 cm): the CPU rests
+  rocks on the coarse heightfield, the trace must not depend on that difference.
+- Every frame a moving or dragged rock touches the sand it emits a kind 6 imprint at its pose:
+  impact craters (sink from the impact energy and 55 kPa bearing resistance, ejecta above
+  2.5 m/s), touches (2 mm), furrows up to 5 mm with the sand ploughed ahead, the lift hole when a
+  resting rock is picked up and the settling dent when it comes to rest.
+- Lifting: E grabs the rock under the reticle within 2.6 m if it is under 30 kg (else a "too
+  heavy" hint in the window title); it is carried in front of the camera and cannot pass through
+  the sand (dragged over it, leaving its track). Releasing E throws it with 60 J plus the hand's
+  velocity. CPU rigid bodies (`dynamics.rs`): 72-point collision cloud per archetype, 4 substeps,
+  sequential impulses against the heightfield mirror and other rocks, plastic sand (no rebound
+  above 0.1 m/s), rolling / ploughing resistance by looseness, buoyancy and drag in water.
+- Presets: `rock_throw_crater`, `rock_roll_track`, `rock_contact_rest` (`src/rock_script.rs`).

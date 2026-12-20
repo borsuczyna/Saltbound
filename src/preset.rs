@@ -62,6 +62,10 @@ pub const PRESETS: &[Preset] = &[
 	Preset { name: "rock_closeup", forward: 9.9, eye_height: 0.95, absolute_y: None, yaw_degrees: 180.0, pitch_degrees: -30.0, sun_degrees: 7.0, tool: None, frames: 300 },
 	Preset { name: "rocks_swash", forward: 6.6, eye_height: 1.3, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -32.0, sun_degrees: 6.0, tool: None, frames: 420 },
 	Preset { name: "wet_rock", forward: 9.9, eye_height: 0.95, absolute_y: None, yaw_degrees: 180.0, pitch_degrees: -30.0, sun_degrees: 7.0, tool: None, frames: 600 },
+	// ---- Rock handling (src/rock_script.rs): lifted at frame 20, thrown at 40 / camera framed on a rock ----
+	Preset { name: "rock_throw_crater", forward: -6.0, eye_height: 1.5, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -42.0, sun_degrees: 9.0, tool: Some("rock_throw"), frames: 150 },
+	Preset { name: "rock_roll_track", forward: -8.0, eye_height: 1.6, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -22.0, sun_degrees: 9.0, tool: Some("rock_roll"), frames: 240 },
+	Preset { name: "rock_contact_rest", forward: -4.0, eye_height: 1.0, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -35.0, sun_degrees: 9.0, tool: Some("rock_rest"), frames: 60 },
 ];
 
 pub fn find(name: &str) -> Option<&'static Preset> {

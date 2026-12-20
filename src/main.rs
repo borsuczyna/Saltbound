@@ -14,6 +14,7 @@ mod ocean_spectrum;
 mod player;
 mod preset;
 mod renderer;
+mod rock_script;
 mod sand_script;
 mod shaders;
 mod sim;
