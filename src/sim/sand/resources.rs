@@ -9,8 +9,8 @@ use crate::vulkan::commands::{submit_once, transition_image};
 use crate::vulkan::image::ImageDesc;
 use crate::vulkan::{Buffer, Image, VulkanContext};
 
-/// Bytes per particle: three vec4 (see `SandParticle` in shaders/common/sand_particles.glsl).
-pub const PARTICLE_STRIDE: u64 = 48;
+/// Bytes per particle: four vec4 (see `SandParticle` in shaders/common/sand_particles.glsl).
+pub const PARTICLE_STRIDE: u64 = 64;
 /// Size of the particle control block (see `SandParticleControl`).
 pub const PARTICLE_CONTROL_SIZE: u64 = 4096;
 /// Size of the clump buffer (see `SandClumps` in shaders/common/sand_clump.glsl).
@@ -18,12 +18,15 @@ pub const CLUMP_BUFFER_SIZE: u64 = 4096;
 /// Held clump surface layers and texels per side (SAND_CLUMP_CAPACITY / SAND_CLUMP_SURFACE_SIZE).
 pub const CLUMP_CAPACITY: u32 = 4;
 pub const CLUMP_SURFACE_SIZE: u32 = 128;
-/// Grains of the held sand cloud (SAND_CLUMP_GRAIN_CAPACITY) and bytes per grain (two vec4).
-pub const CLUMP_GRAIN_CAPACITY: u32 = 49152;
-pub const CLUMP_GRAIN_STRIDE: u64 = 32;
-/// Voxels of the held cloud's density grid (SAND_CLUMP_FIELD_SIZE^3); the grain buffer starts
-/// with two arrays of that many 4-byte values (splat accumulation, smoothed density).
+/// Most grains (particles) one clump is cut into (SAND_CLUMP_MAX_GRAINS).
+pub const CLUMP_MAX_GRAINS: u32 = 49152;
+/// Clump slots with a density grid (SAND_CLUMP_FIELD_SLOTS).
+pub const CLUMP_FIELD_SLOTS: usize = 2;
+/// Voxels of one clump density grid (SAND_CLUMP_FIELD_SIZE^3).
 pub const CLUMP_FIELD_VOXELS: u32 = 64 * 64 * 64;
+/// Bytes of one slot of `SandClumpField`: splatted and smoothed fraction per voxel (4 bytes each),
+/// plus weight, anchor x and anchor z (4 bytes each) per voxel of the half-resolution anchor grid.
+const CLUMP_FIELD_SLOT_BYTES: u64 = 2 * 4 * CLUMP_FIELD_VOXELS as u64 + 3 * 4 * (CLUMP_FIELD_VOXELS / 8) as u64;
 
 /// Particle pool size for a sim grid resolution.
 pub fn particle_capacity_for(sim_resolution: u32) -> u32 {
@@ -52,7 +55,8 @@ pub struct SandResources {
 	pub editing: DetailEditingResources,
 	/// Private buffers of the particle system (bindings 106-109).
 	pub particle_buffers: ParticleBuffers,
-	pub clump_grains: Buffer,
+	/// Density grids of the clump field slots (binding 104).
+	pub clump_field: Buffer,
 }
 
 impl SandResources {
@@ -99,8 +103,8 @@ impl SandResources {
 			clumps: storage_buffer(CLUMP_BUFFER_SIZE),
 			editing: DetailEditingResources::new(context, detail_resolution),
 			particle_buffers: ParticleBuffers::new(context, particle_capacity),
-			clump_grains: storage_buffer(
-				2 * 4 * CLUMP_FIELD_VOXELS as u64 + CLUMP_GRAIN_CAPACITY as u64 * CLUMP_GRAIN_STRIDE,
+			clump_field: storage_buffer(
+				CLUMP_FIELD_SLOTS as u64 * CLUMP_FIELD_SLOT_BYTES,
 			),
 		};
 		resources.initialise(context, pool);
@@ -133,7 +137,7 @@ impl SandResources {
 					&[image.subresource_range()],
 				);
 			}
-			for buffer in [&self.particles, &self.particle_control, &self.clumps, &self.clump_grains] {
+			for buffer in [&self.particles, &self.particle_control, &self.clumps, &self.clump_field] {
 				device.cmd_fill_buffer(command_buffer, buffer.buffer, 0, vk::WHOLE_SIZE, 0);
 			}
 			device.cmd_fill_buffer(command_buffer, self.particle_control.buffer, 0, 4, self.particle_capacity);
@@ -150,6 +154,6 @@ impl SandResources {
 		self.clumps.destroy(context);
 		self.editing.destroy(context);
 		self.particle_buffers.destroy(context);
-		self.clump_grains.destroy(context);
+		self.clump_field.destroy(context);
 	}
 }

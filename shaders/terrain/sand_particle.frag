@@ -14,6 +14,7 @@
 #include "pbr.glsl"
 #include "underwater.glsl"
 #include "sand_shading.glsl"
+#include "sand_loose_material.glsl"
 #include "scene_ambient.glsl"
 
 layout(depth_greater) out float gl_FragDepth;
@@ -31,10 +32,6 @@ layout(location = 1) out vec4 outAmbient;
 // How much the shading normal follows the supporting surface instead of the sphere.
 const float SURFACE_NORMAL_WEIGHT = 0.85;
 const float FLYING_UP_WEIGHT = 0.7;
-// Grain relief of the sand material added to the impostor normal.
-const float GRAIN_RELIEF = 0.8;
-// Fresh, loosened sand: slightly lighter and rougher than the undisturbed beach.
-const float LOOSE_DISTURBANCE = 0.3;
 
 // Interleaved gradient noise, decorrelated between frames for TAA.
 float ditherNoise() {
@@ -82,26 +79,12 @@ void main() {
 	// Material anchored where the sand came from; the speckle moves with the particle.
 	vec2 materialXZ = inAnchor + (worldPos.xz - centre.xz);
 	float moisture = inLight.z;
-	SandField field = sampleSandField(materialXZ);
-	field.moisture = moisture;
-	field.disturbance = LOOSE_DISTURBANCE;
-	field.baseSlope = vec2(0.0);
-	field.rippleAmplitude = 0.0;
-	field.waterDepth = 1.0; // disables the water film and sheen of the ground model
-	SandSurface surface = buildSandSurface(field, materialXZ, pixelFootprint, pixelFootprint);
+	SandSurface surface = buildLooseSandSurface(materialXZ, moisture, pixelFootprint);
 
 	vec3 baseNormal = inNormal.w > 0.5
 		? normalize(mix(sphereNormal, inNormal.xyz, SURFACE_NORMAL_WEIGHT))
 		: normalize(mix(sphereNormal, vec3(0.0, 1.0, 0.0), FLYING_UP_WEIGHT));
-	vec3 grain = vec3(surface.normal.x, 0.0, surface.normal.z) * GRAIN_RELIEF;
-	vec3 normal = normalize(baseNormal + grain - baseNormal * dot(grain, baseNormal));
-
-	float damp = smoothstep(0.08, 0.5, moisture);
-	float saturated = smoothstep(0.6, 0.95, moisture);
-	surface.normal = normal;
-	surface.specularNormal = normal;
-	surface.filmWeight = 0.0;
-	surface.wetness = max(damp * 0.25, saturated * 0.48);
+	finishLooseSandSurface(surface, looseSandNormal(baseNormal, surface), moisture);
 
 	SandLighting lighting;
 	lighting.worldPos = worldPos;

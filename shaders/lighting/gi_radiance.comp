@@ -7,7 +7,7 @@
 #include "gi_surface.glsl"
 #include "gi_lookup.glsl"
 #include "terrain_shadow.glsl"
-#include "sand_clump.glsl"
+#include "sand_particles.glsl"
 #include "underwater.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -16,7 +16,7 @@ const float GI_MAX_RADIANCE = 60000.0;
 
 float giSunVisibility(GiSurface surface, vec3 sunDirection) {
 	vec3 lifted = surface.position + surface.normal * 0.04;
-	float visibility = ptRockVisibility(lifted, sunDirection) * sandClumpSunVisibility(surface.position, sunDirection);
+	float visibility = ptRockVisibility(lifted, sunDirection) * sandParticleSunVisibility(surface.position, sunDirection);
 	if (visibility <= 0.0) {
 		return 0.0;
 	}

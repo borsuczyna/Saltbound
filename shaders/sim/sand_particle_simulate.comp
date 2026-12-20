@@ -10,6 +10,7 @@
 //   SLIDING on sand, at rest (or after SAND_MAX_SLIDE_TIME) -> deposited, slot freed
 //   SLIDING on rock, at rest, where the rock still holds less than its residue -> RESIDUE
 //   RESIDUE stays until the rock disappears
+//   HELD    (grain of a held clump) is kept as it is: the clump system moves it until release
 //
 // Push constants: p0 = (frame dt (s), sub-steps, residue cap (particles), frame index)
 // Dispatch: indirect, words[SAND_WORD_SIMULATE_ARGS] (256 invocations per group).
@@ -201,10 +202,18 @@ void main() {
 	if (alive) {
 		// First frame of a particle: remember where it was born (material anchor and identity).
 		if (floatBitsToUint(particle.extra.y) == 0u) {
-			particle.extra.zw = particle.position.xz;
+			if (!sandParticleHasAnchor(particle)) {
+				particle.extra.zw = particle.position.xz;
+			}
 			atomicAdd(sandParticleControl.words[SAND_WORD_EMITTED_VOLUME], uint(particle.position.w * 1.0e9 + 0.5));
 		}
-		alive = advance(particle, particleSeed(particle.extra.zw));
+
+		if (particle.velocity.w == SAND_PARTICLE_STATE_HELD) {
+			// No physics while held; a non-zero clock marks it as counted.
+			particle.extra.y = uintBitsToFloat(packHalf2x16(vec2(1.0e-3, 0.0)));
+		} else {
+			alive = advance(particle, particleSeed(particle.extra.zw));
+		}
 	}
 
 	uint slotInGroup = 0u;

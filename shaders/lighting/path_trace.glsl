@@ -86,7 +86,7 @@ vec3 ptStoneColor(vec3 p) {
 // Next-event estimation of the sun at secondary hits. Short heightfield
 // shadow test; distant occlusion of the sky uses the final diffuse sample.
 float ptSunVisibility(vec3 o, vec3 d) {
-	float visibility = ptRockVisibility(o,d)*sandClumpSunVisibility(o,d);
+	float visibility = ptRockVisibility(o,d)*sandParticleSunVisibility(o,d);
 	if (visibility <= 0.0) return 0.0;
 	float t = 0.09;
 	for (int i=0;i<13;++i) {

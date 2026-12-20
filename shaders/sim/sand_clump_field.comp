@@ -1,30 +1,56 @@
 #version 450
-// Density grid of the held sand cloud: turns the grains into a smooth field whose iso-surface
-// (SAND_CLUMP_FIELD_ISO grains per voxel) is rendered as ONE merged sand surface.
+// Density grid of one clump field slot: turns the clump's grains (tagged particles that are held,
+// flying or sliding) into a smooth solid volume fraction whose iso-surface (SAND_CLUMP_FIELD_ISO)
+// is drawn as ONE merged sand surface, plus the material anchor of the sand at every voxel.
 //
-// Modes (p0.x), run in this order every held frame after sand_clump_grains.comp:
-//   0 CLEAR:   zeroes the splat accumulation. One invocation per voxel.
-//   1 SPLAT:   every grain adds a normalised smooth kernel (radius KERNEL_RADIUS voxels) to the
-//              voxels around it with atomics, so the field counts grains per voxel. One
-//              invocation per grain.
-//   2 RESOLVE: 3 x 3 x 3 binomial blur of the accumulation into the float density the renderer
-//              samples. One invocation per voxel.
+// Modes (p0.x), run in this order every frame a slot has a clump, after the particle system:
+//   0 CLEAR:   zeroes the slot's splat accumulation (fraction and anchor grids) and its grain
+//              statistics words. Dispatch: SAND_CLUMP_FIELD_VOXELS / 256 groups.
+//   1 BOUNDS:  counts the clump's grains still in the mass (held, flying or sliding; residue on
+//              rock is a speckle drawn by the particle system) and accumulates their bounds and
+//              mean position for sand_clump_carry.comp FIT (reduced per workgroup in shared memory
+//              first). Dispatch: indirect over the alive particles.
+//   2 SPLAT:   every grain adds a normalised smooth kernel (radius KERNEL_RADIUS voxels) carrying
+//              its volume / voxel volume to the voxels around it, and its material anchor offset
+//              trilinearly to the half-resolution anchor grid, weighted by the same volume
+//              fraction. Dispatch: indirect over the alive particles.
+//   3 RESOLVE: 3 x 3 x 3 binomial blur of the fraction into the float density the renderer
+//              samples (the anchor grid is read as splatted). Dispatch: SAND_CLUMP_FIELD_VOXELS / 256
+//              groups.
+//   4 HIDE:    grains of the clump covered by the merged surface (a voxel within one voxel of
+//              the grain is inside it, so grains in the skin of the mass count too) are flagged
+//              "not drawn" in the particle light buffer (ambient < 0). Only grains that broke away
+//              from the mass show as particle impostors; a thin sheet with no voxel inside the
+//              surface keeps drawing as particles. Dispatch: indirect over the alive particles.
 //
-// Push constants: p0 = (mode, 0, 0, 0)
-// Dispatch: max(SAND_CLUMP_FIELD_VOXELS, SAND_CLUMP_GRAIN_CAPACITY) / 256 groups; invocations
-// beyond the voxel / grain count of the mode exit.
+// Push constants: p0 = (mode, slot, 0, 0)
 
 #define SAND_CLUMP_WRITABLE
+#define SAND_PARTICLES_WRITABLE
+#include "sand_particles.glsl"
 #include "sand_clump.glsl"
 
 layout(local_size_x = 256) in;
 
 const int MODE_CLEAR = 0;
-const int MODE_SPLAT = 1;
-const int MODE_RESOLVE = 2;
+const int MODE_BOUNDS = 1;
+const int MODE_SPLAT = 2;
+const int MODE_RESOLVE = 3;
+const int MODE_HIDE = 4;
 
 const float KERNEL_RADIUS = 2.1; // voxels
 const int KERNEL_REACH = 2;       // voxel offsets -REACH .. REACH + 1 around the grain
+const uint EMPTY_MIN = 0xFFFFFFFFu;
+
+// Workgroup partial sums of BOUNDS: tracked count, offset sums (3), minimum (3), maximum (3).
+shared uint groupTracked;
+shared uint groupSum[3];
+shared uint groupMin[3];
+shared uint groupMax[3];
+
+int fieldSlot() {
+	return int(pc.p0.y + 0.5);
+}
 
 ivec3 voxelOfIndex(uint index) {
 	int size = SAND_CLUMP_FIELD_SIZE;
@@ -33,18 +59,100 @@ ivec3 voxelOfIndex(uint index) {
 	return ivec3(linear % size, (linear / size) % size, linear / (size * size));
 }
 
-bool insideGrid(ivec3 voxel) {
-	return all(greaterThanEqual(voxel, ivec3(0))) && all(lessThan(voxel, ivec3(SAND_CLUMP_FIELD_SIZE)));
-}
-
 float kernelWeight(vec3 offset) {
 	float falloff = max(1.0 - dot(offset, offset) / (KERNEL_RADIUS * KERNEL_RADIUS), 0.0);
 
 	return falloff * falloff;
 }
 
-void splat(SandClump clump, uint index) {
-	vec3 coordinate = sandClumpGridCoordinate(clump, sandClumpGrains.grain[index].position.xyz) - 0.5;
+// Grains that make up the clump's mass this frame.
+bool inMass(SandParticle particle) {
+	float state = particle.velocity.w;
+
+	return particle.position.w > 0.0
+		&& (state == SAND_PARTICLE_STATE_HELD || state == SAND_PARTICLE_STATE_FLYING || state == SAND_PARTICLE_STATE_SLIDING);
+}
+
+void clear(int slot, uint index) {
+	sandClumpField.fraction[slot * SAND_CLUMP_FIELD_VOXELS + int(index)] = 0u;
+	if (index < uint(SAND_CLUMP_ANCHOR_VOXELS)) {
+		int anchorVoxel = slot * SAND_CLUMP_ANCHOR_VOXELS + int(index);
+		sandClumpField.anchorWeight[anchorVoxel] = 0u;
+		sandClumpField.anchorX[anchorVoxel] = 0;
+		sandClumpField.anchorZ[anchorVoxel] = 0;
+	}
+
+	if (index < 3u) {
+		sandClumps.words[sandClumpWord(slot, SAND_CLUMP_WORD_SUM + index)] = 0u;
+		sandClumps.words[sandClumpWord(slot, SAND_CLUMP_WORD_MIN + index)] = EMPTY_MIN;
+		sandClumps.words[sandClumpWord(slot, SAND_CLUMP_WORD_MAX + index)] = 0u;
+	}
+	if (index == 0u) {
+		sandClumps.words[sandClumpWord(slot, SAND_CLUMP_WORD_TRACKED)] = 0u;
+	}
+}
+
+void beginGroupBounds() {
+	if (gl_LocalInvocationIndex == 0u) {
+		groupTracked = 0u;
+		for (uint axis = 0u; axis < 3u; axis++) {
+			groupSum[axis] = 0u;
+			groupMin[axis] = EMPTY_MIN;
+			groupMax[axis] = 0u;
+		}
+	}
+}
+
+void accumulateGroupBounds(SandClump clump, vec3 position) {
+	atomicAdd(groupTracked, 1u);
+
+	ivec3 offset = ivec3(round((position - clump.position.xyz) / SAND_CLUMP_SUM_UNIT));
+	for (uint axis = 0u; axis < 3u; axis++) {
+		uint ordered = sandClumpOrderedFromFloat(position[axis]);
+		atomicAdd(groupSum[axis], uint(offset[axis]));
+		atomicMin(groupMin[axis], ordered);
+		atomicMax(groupMax[axis], ordered);
+	}
+}
+
+void publishGroupBounds(int slot) {
+	if (gl_LocalInvocationIndex != 0u || groupTracked == 0u) {
+		return;
+	}
+
+	atomicAdd(sandClumps.words[sandClumpWord(slot, SAND_CLUMP_WORD_TRACKED)], groupTracked);
+	for (uint axis = 0u; axis < 3u; axis++) {
+		atomicAdd(sandClumps.words[sandClumpWord(slot, SAND_CLUMP_WORD_SUM + axis)], groupSum[axis]);
+		atomicMin(sandClumps.words[sandClumpWord(slot, SAND_CLUMP_WORD_MIN + axis)], groupMin[axis]);
+		atomicMax(sandClumps.words[sandClumpWord(slot, SAND_CLUMP_WORD_MAX + axis)], groupMax[axis]);
+	}
+}
+
+// Trilinear splat of the grain's material anchor offset into the half-resolution anchor grid.
+void splatAnchor(SandClump clump, int slot, SandParticle particle, float fraction) {
+	vec3 coordinate = sandClumpAnchorCoordinate(sandClumpGridCoordinate(clump, particle.position.xyz)) - 0.5;
+	ivec3 base = ivec3(floor(coordinate));
+	vec3 blend = coordinate - vec3(base);
+	vec2 anchorOffset = (particle.extra.zw - clump.extra.xy) / SAND_CLUMP_ANCHOR_UNIT;
+
+	for (int corner = 0; corner < 8; corner++) {
+		ivec3 step = ivec3(corner & 1, (corner >> 1) & 1, corner >> 2);
+		ivec3 voxel = base + step;
+		vec3 along = mix(1.0 - blend, blend, vec3(step));
+		uint units = uint(along.x * along.y * along.z * fraction * SAND_CLUMP_FIELD_SCALE + 0.5);
+		if (units == 0u || !sandClumpInsideAnchorGrid(voxel)) {
+			continue;
+		}
+
+		int index = sandClumpAnchorIndex(slot, voxel);
+		atomicAdd(sandClumpField.anchorWeight[index], units);
+		atomicAdd(sandClumpField.anchorX[index], int(round(float(units) * anchorOffset.x)));
+		atomicAdd(sandClumpField.anchorZ[index], int(round(float(units) * anchorOffset.y)));
+	}
+}
+
+void splat(SandClump clump, int slot, SandParticle particle) {
+	vec3 coordinate = sandClumpGridCoordinate(clump, particle.position.xyz) - 0.5;
 	ivec3 base = ivec3(floor(coordinate));
 	if (any(lessThan(base, ivec3(-KERNEL_REACH - 2))) || any(greaterThan(base, ivec3(SAND_CLUMP_FIELD_SIZE + KERNEL_REACH)))) {
 		return;
@@ -58,59 +166,110 @@ void splat(SandClump clump, uint index) {
 			}
 		}
 	}
-	float scale = SAND_CLUMP_FIELD_SCALE / max(total, 1e-6);
+
+	float voxelSize = clump.grid.w;
+	float fraction = particle.position.w / (voxelSize * voxelSize * voxelSize);
+	float scale = fraction * SAND_CLUMP_FIELD_SCALE / max(total, 1e-6);
 
 	for (int z = -KERNEL_REACH; z <= KERNEL_REACH + 1; z++) {
 		for (int y = -KERNEL_REACH; y <= KERNEL_REACH + 1; y++) {
 			for (int x = -KERNEL_REACH; x <= KERNEL_REACH + 1; x++) {
 				ivec3 voxel = base + ivec3(x, y, z);
 				float weight = kernelWeight(vec3(voxel) - coordinate);
-				if (weight > 0.0 && insideGrid(voxel)) {
-					atomicAdd(sandClumpGrains.accumulation[sandClumpVoxelIndex(voxel)], uint(weight * scale + 0.5));
+				if (weight > 0.0 && sandClumpInsideGrid(voxel)) {
+					atomicAdd(sandClumpField.fraction[sandClumpVoxelIndex(slot, voxel)], uint(weight * scale + 0.5));
 				}
 			}
 		}
 	}
+
+	splatAnchor(clump, slot, particle, fraction);
 }
 
-void resolve(ivec3 voxel) {
-	float sum = 0.0;
+void resolve(int slot, ivec3 voxel) {
+	float fraction = 0.0;
 	for (int z = -1; z <= 1; z++) {
 		for (int y = -1; y <= 1; y++) {
 			for (int x = -1; x <= 1; x++) {
 				ivec3 neighbour = voxel + ivec3(x, y, z);
-				if (!insideGrid(neighbour)) {
+				if (!sandClumpInsideGrid(neighbour)) {
 					continue;
 				}
+
 				float weight = float((2 - abs(x)) * (2 - abs(y)) * (2 - abs(z)));
-				sum += weight * float(sandClumpGrains.accumulation[sandClumpVoxelIndex(neighbour)]);
+				fraction += weight * float(sandClumpField.fraction[sandClumpVoxelIndex(slot, neighbour)]);
 			}
 		}
 	}
 
-	sandClumpGrains.density[sandClumpVoxelIndex(voxel)] = sum / (64.0 * SAND_CLUMP_FIELD_SCALE);
+	sandClumpField.density[sandClumpVoxelIndex(slot, voxel)] = fraction / (64.0 * SAND_CLUMP_FIELD_SCALE);
+}
+
+// The merged surface covers the grain: some voxel around it is inside the surface.
+bool coveredByMass(SandClump clump, int slot, vec3 position) {
+	ivec3 centre = ivec3(floor(sandClumpGridCoordinate(clump, position)));
+	for (int z = -1; z <= 1; z++) {
+		for (int y = -1; y <= 1; y++) {
+			for (int x = -1; x <= 1; x++) {
+				if (sandClumpVoxelDensity(slot, centre + ivec3(x, y, z)) >= SAND_CLUMP_FIELD_ISO) {
+					return true;
+				}
+			}
+		}
+	}
+
+	return false;
 }
 
 void main() {
-	SandClump clump = sandClumps.clump[SAND_CLUMP_GRAIN_SLOT];
+	int slot = fieldSlot();
+	SandClump clump = sandClumps.clump[slot];
 	uint index = gl_GlobalInvocationID.x;
 	int mode = int(pc.p0.x + 0.5);
-	if (!sandClumpHeld(clump)) {
+	if (!sandClumpHeld(clump) && !sandClumpTracking(clump)) {
+		return;
+	}
+
+	if (mode == MODE_CLEAR || mode == MODE_RESOLVE) {
+		if (index >= uint(SAND_CLUMP_FIELD_VOXELS)) {
+			return;
+		}
+		if (mode == MODE_CLEAR) {
+			clear(slot, index);
+		} else {
+			resolve(slot, voxelOfIndex(index));
+		}
+		return;
+	}
+
+	if (mode == MODE_BOUNDS) {
+		// Every invocation reaches the barriers: the group reduces in shared memory first.
+		beginGroupBounds();
+		barrier();
+		if (index < sandParticleControl.aliveCount) {
+			SandParticle particle = sandParticles.particle[index];
+			if (sandClumpOwnsParticle(clump, slot, particle) && inMass(particle)) {
+				accumulateGroupBounds(clump, particle.position.xyz);
+			}
+		}
+		barrier();
+		publishGroupBounds(slot);
+		return;
+	}
+
+	if (index >= sandParticleControl.aliveCount) {
+		return;
+	}
+	SandParticle particle = sandParticles.particle[index];
+	if (!sandClumpOwnsParticle(clump, slot, particle)) {
 		return;
 	}
 
 	if (mode == MODE_SPLAT) {
-		if (index < uint(clump.cloud.w + 0.5)) {
-			splat(clump, index);
+		if (inMass(particle) && clump.grid.w > 0.0) {
+			splat(clump, slot, particle);
 		}
-		return;
-	}
-	if (index >= uint(SAND_CLUMP_FIELD_VOXELS)) {
-		return;
-	}
-	if (mode == MODE_CLEAR) {
-		sandClumpGrains.accumulation[index] = 0u;
-	} else {
-		resolve(voxelOfIndex(index));
+	} else if (clump.grid.w > 0.0 && coveredByMass(clump, slot, particle.position.xyz)) {
+		sandParticleLight.particle[index].w = -1.0;
 	}
 }

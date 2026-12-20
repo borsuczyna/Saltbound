@@ -89,7 +89,7 @@ pub mod binding {
 	pub const SAND_PARTICLE_LAYER: u32 = 108;
 	pub const SAND_PARTICLE_LIGHT: u32 = 109;
 	// ---- /Sand particles ----
-	pub const SAND_CLUMP_GRAINS: u32 = 104;
+	pub const SAND_CLUMP_FIELD: u32 = 104;
 	// ---- Audio (130-139) ----
 	pub const ACOUSTIC_BINS: u32 = 130;
 }
@@ -231,7 +231,7 @@ impl GlobalDescriptors {
 		for index in [SAND_DETAIL, SAND_DETAIL_AUX, CLUMP_SURFACE] {
 			add(index, Kind::COMBINED_IMAGE_SAMPLER);
 		}
-		for index in [SAND_PARTICLES, SAND_PARTICLE_CONTROL, SAND_CLUMPS, SAND_CLUMP_GRAINS] {
+		for index in [SAND_PARTICLES, SAND_PARTICLE_CONTROL, SAND_CLUMPS, SAND_CLUMP_FIELD] {
 			add(index, Kind::STORAGE_BUFFER);
 		}
 		// ---- Sand detail editing ----
@@ -472,7 +472,7 @@ impl GlobalDescriptors {
 		list.push(buffer(SAND_PARTICLE_LAYER, Kind::STORAGE_BUFFER, &particle_buffers.layer, vk::WHOLE_SIZE));
 		list.push(buffer(SAND_PARTICLE_LIGHT, Kind::STORAGE_BUFFER, &particle_buffers.light, vk::WHOLE_SIZE));
 		// ---- /Sand particles ----
-		list.push(buffer(SAND_CLUMP_GRAINS, Kind::STORAGE_BUFFER, &sand.clump_grains, vk::WHOLE_SIZE));
+		list.push(buffer(SAND_CLUMP_FIELD, Kind::STORAGE_BUFFER, &sand.clump_field, vk::WHOLE_SIZE));
 		// ---- Audio ----
 		list.push(buffer(ACOUSTIC_BINS, Kind::STORAGE_BUFFER, sources.acoustic_bins, vk::WHOLE_SIZE));
 		list

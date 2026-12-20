@@ -68,7 +68,7 @@ void main() {
 	vec3 heightNormal = normalize(heightfieldNormal(worldPos.xz));
 	float shadow = sandSurfaceSunShadow(worldPos);
 	shadow *= ptRockVisibility(worldPos, sunDir);
-	shadow *= sandClumpSunVisibility(worldPos, sunDir) * sandParticleSunVisibility(worldPos, sunDir);
+	shadow *= sandParticleSunVisibility(worldPos, sunDir); // loose and held sand (clump grains are particles)
 
 	// Water column above the sand: attenuates and focuses the light.
 	float columnDepth = field.waterDepth;

@@ -9,9 +9,12 @@
 //                   Dispatch: (SAND_CLUMP_SURFACE_SIZE / 16)^2 groups.
 //   mode 1 CARVE:   a single workgroup lowers every detail texel inside the footprint to the
 //                   clump bottom (respecting bedrock), sums the removed volume exactly in fixed
-//                   point, marks the walls compacted so relaxation keeps them steep, and writes
-//                   the clump record (cloud radius and grain count follow from the volume). Nothing is changed when the cut is invalid; whenever any
-//                   sand was removed a clump record is written, so no volume is ever lost.
+//                   point, marks the walls compacted so relaxation keeps them steep, marks the
+//                   changed detail tiles active, and writes the clump record (ball radius and
+//                   grain count follow from the volume) with one reserved particle slot per
+//                   grain (sand_clump_grains.comp EMIT fills them). Nothing is changed when the
+//                   cut is invalid or the slot is still held; whenever any sand was removed a
+//                   clump record is written, so no volume is ever lost.
 //                   Dispatch: 1 x 1 x 1.
 //
 // Push constants:
@@ -19,7 +22,10 @@
 //   p1 = (cut yaw (rad), surface layer, slot, 0)
 
 #define SAND_CLUMP_WRITABLE
+#define SAND_PARTICLES_WRITABLE
+#include "sand_particles.glsl"
 #include "sand_clump_plan.glsl"
+#include "sand_detail_editing.glsl"
 
 layout(local_size_x = 16, local_size_y = 16) in;
 
@@ -33,8 +39,9 @@ const float HOLE_FLOOR_COMPACTION = 0.7;
 // Every held grain carries about this much sand: a 35 cm x 8 cm disc becomes ~45k grains.
 const float GRAIN_VOLUME = 1.7e-7;
 const int MIN_GRAINS = 1024;
-// Solid fraction of the held cloud's core (loose, airy sand).
-const float CLOUD_PACKING = 0.7;
+// Finest voxel of the clump's density grid relative to the ball radius (the held ball spans
+// about 2 * BALL_GRID_REACH radii of the 64 voxels).
+const float BALL_GRID_REACH = 1.8;
 
 shared uint removedUnits;
 
@@ -94,23 +101,26 @@ void markCutAux(ivec2 globalTexel, float outlineDistance, bool inside) {
 
 void writeClumpRecord(ClumpCutPlan plan, float volume) {
 	int slot = clumpSlot();
-	float grainCount = clamp(floor(volume / GRAIN_VOLUME + 0.5), float(MIN_GRAINS), float(SAND_CLUMP_GRAIN_CAPACITY));
-	float coreRadius = pow(3.0 * volume / (4.0 * 3.14159265 * CLOUD_PACKING * SAND_CLUMP_CLOUD_SQUASH), 1.0 / 3.0);
+	uint grainCount = uint(clamp(floor(volume / GRAIN_VOLUME + 0.5), float(MIN_GRAINS), float(SAND_CLUMP_MAX_GRAINS)));
+	float ballRadius = pow(3.0 * volume / (4.0 * 3.14159265 * SAND_CLUMP_PACKING * SAND_CLUMP_CLOUD_SQUASH), 1.0 / 3.0);
+	float minimumVoxel = 2.0 * BALL_GRID_REACH * ballRadius / float(SAND_CLUMP_FIELD_SIZE);
+	// Serials start at 1 so untagged particles (serial 0) never match a clump.
 	uint serial = uint(sandClumps.control.x + 1);
 
 	SandClump clump;
 	clump.position = vec4(plan.centre.x, plan.groundHeight - 0.5 * plan.shape.z, plan.centre.y, SAND_CLUMP_STATE_HELD);
-	clump.cloud = vec4(coreRadius, 1.0, float(serial % 977u) * 0.61803, grainCount);
+	clump.cloud = vec4(ballRadius, 0.0, float(serial % 977u) * 0.61803, float(grainCount));
 	clump.shape = plan.shape;
 	clump.velocity = vec4(0.0, 0.0, 0.0, volume);
 	clump.extra = clumpCutFrame(plan);
 	clump.material = vec4(plan.moisture, 0.0, plan.planeSlope);
-	clump.ground = vec4(plan.groundHeight, 0.0, 0.0, 0.0);
-	clump.grid = vec4(0.0); // placed by sand_clump_carry.comp
-	clump.emission = uvec4(0u, 0u, uint(surfaceLayer()), 0u);
+	clump.ground = vec4(plan.groundHeight, float(serial), minimumVoxel, 0.0);
+	clump.grid = vec4(0.0); // fitted by sand_clump_carry.comp FIT
+	clump.emission = uvec4(sandParticleAllocate(grainCount), grainCount, uint(surfaceLayer()), grainCount);
 
 	sandClumps.clump[slot] = clump;
 	sandClumps.control.x += 1;
+	sandClumps.control.y += int(uint(volume * 1.0e9 + 0.5));
 }
 
 void carve(ClumpCutPlan plan) {
@@ -144,11 +154,14 @@ void carve(ClumpCutPlan plan) {
 		if (removedUnits > 0u) {
 			writeClumpRecord(plan, float(removedUnits) / DETAIL_DEPOSIT_SCALE * texelArea);
 		}
+		sandDetailMarkBlockActive(firstTexel, ivec2(side), STAMP_ACTIVE_FRAMES);
 	}
 }
 
 void main() {
 	ClumpCutPlan plan = currentPlan();
+	// A slot still tracking landing sand may be taken over: its grains keep falling as plain
+	// particles (their cut serial no longer matches). A held slot is never cut over.
 	if (!plan.valid || sandClumpHeld(sandClumps.clump[clumpSlot()])) {
 		return;
 	}

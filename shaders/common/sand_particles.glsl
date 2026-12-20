@@ -4,6 +4,9 @@
 // control block, but must keep the buffer bindings and the visibility function signature.
 //
 // Lifetime of a particle (see docs/sand_architecture.md, "Particles"):
+//   HELD     a grain of a held clump (sand_clump_grains.comp moves it towards the hold point);
+//            the particle passes keep it alive but give it no physics. Releasing the clump only
+//            flips the state to FLYING, keeping position and velocity;
 //   FLYING   ballistic flight with air / water drag, collides with the sand surface and the rock;
 //   SLIDING  moves on a surface (rock or sand) as part of a shallow granular layer;
 //   RESIDUE  came to rest on the rock and stays as a thin persistent layer (population capped);
@@ -21,16 +24,21 @@ struct SandParticle {
 	vec4 position;  // xyz world (m), w = sand volume carried (m^3), 0 = free slot
 	vec4 velocity;  // xyz (m/s), w = state (see SAND_PARTICLE_STATE_*)
 	vec4 extra;     // x = moisture (0..1, set at emission); yzw owner defined (age, contact normal ...)
+	vec4 tag;       // persistent identity, survives compaction: x = owning clump slot + 1 (0 = none),
+	                // y = grain index in that clump, z = 1 when the emitter set the material anchor
+	                // (extra.zw), w = serial of the owning clump's cut
 };
 
 // Owner layout of SandParticle.extra (all zero at emission):
 //   y = packHalf2x16(age (s), rest time (s)) as float bits; 0 bits = not yet initialised
-//   z, w = world XZ where the particle was born (material anchor: colour mottling and speckle)
+//   z, w = world XZ where the particle was born (material anchor: colour mottling and speckle);
+//          written by the first simulation frame unless the emitter supplied it (tag.z = 1)
 
 const float SAND_PARTICLE_STATE_FREE = 0.0;
 const float SAND_PARTICLE_STATE_FLYING = 1.0;
 const float SAND_PARTICLE_STATE_SLIDING = 2.0;
 const float SAND_PARTICLE_STATE_RESIDUE = 3.0;
+const float SAND_PARTICLE_STATE_HELD = 4.0;
 
 #ifdef SAND_PARTICLES_WRITABLE
 layout(std430, set=0, binding=97) buffer SandParticles {
@@ -216,8 +224,37 @@ void sandParticleEmit(uint index, vec3 position, float volume, vec3 velocity, fl
 	particle.position = vec4(position, volume);
 	particle.velocity = vec4(velocity, SAND_PARTICLE_STATE_FLYING);
 	particle.extra = vec4(moisture, 0.0, 0.0, 0.0);
+	particle.tag = vec4(0.0);
+	sandParticles.particle[index % sandParticleControl.capacity] = particle;
+}
+
+// Writes one grain of a held clump: state HELD, at rest, with the clump tag and the world XZ it
+// was cut from as its material anchor.
+void sandParticleEmitHeld(uint index, vec3 position, float volume, float moisture, vec2 anchorXZ, uint clumpSlot, uint grainIndex, uint clumpSerial) {
+	SandParticle particle;
+	particle.position = vec4(position, volume);
+	particle.velocity = vec4(0.0, 0.0, 0.0, SAND_PARTICLE_STATE_HELD);
+	particle.extra = vec4(moisture, 0.0, anchorXZ);
+	particle.tag = vec4(float(clumpSlot + 1u), float(grainIndex), 1.0, float(clumpSerial));
 	sandParticles.particle[index % sandParticleControl.capacity] = particle;
 }
 #endif
+
+bool sandParticleHasAnchor(SandParticle particle) {
+	return particle.tag.z > 0.5;
+}
+
+// Clump slot owning the particle, or -1.
+int sandParticleClumpSlot(SandParticle particle) {
+	return int(particle.tag.x + 0.5) - 1;
+}
+
+uint sandParticleGrainIndex(SandParticle particle) {
+	return uint(particle.tag.y + 0.5);
+}
+
+uint sandParticleClumpSerial(SandParticle particle) {
+	return uint(particle.tag.w + 0.5);
+}
 
 #endif
