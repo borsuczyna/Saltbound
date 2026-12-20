@@ -10,6 +10,7 @@ use super::sand_contact::RockSandFrame;
 use super::{RockField, RockInstance};
 use crate::physics::probe_port::{ProbeAnswers, ProbeQuestions};
 use crate::physics::rock_bodies::RockBodies;
+use crate::physics::wading::WaterSample;
 use crate::player::PlayerWorld;
 use crate::world::heightfield::HeightField;
 
@@ -98,8 +99,8 @@ impl PlayerWorld for PlayerGround<'_> {
 		self.field.height_at(at)
 	}
 
-	fn water_depth(&self, at: Vec2) -> f32 {
-		self.field.water_depth_at(at)
+	fn water_sample(&self, at: Vec2) -> WaterSample {
+		self.field.water_sample(at)
 	}
 
 	fn water_surface(&self, at: Vec2) -> Option<f32> {

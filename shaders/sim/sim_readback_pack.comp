@@ -4,7 +4,8 @@
 // the CPU sees one grid for sand and water whatever the water's resolution.
 //
 // RGBA32_WINDOW_SAND:  x sand height, y moisture, z looseness, w floor that is not dug through.
-// RGBA32_WINDOW_WATER: x depth of the solver, y/z velocity (m/s), w level of the drawn surface.
+// RGBA32_WINDOW_WATER: x depth of the solver, y/z cell-centred velocity (m/s, the surf's flow, as
+//                      the body probes see it), w level of the drawn surface.
 //
 // Push constants: p0.xy = window origin (sand cells), p0.z = sand cells per side.
 // Dispatch: ceil(96 / 8)^2.
@@ -22,8 +23,9 @@ void main() {
 	vec2 uv = (pc.p0.xy + vec2(i) + 0.5) / pc.p0.z;
 	imageStore(iSimRgba32[RGBA32_WINDOW_SAND], i, loadT(cell));
 
-	// The solver's depth is the volume of the cell; the velocities sit on the faces, their bilinear
-	// sample is close enough to the cell centre for wading and swimming.
-	vec4 state = simWaterState(uv);
-	imageStore(iSimRgba32[RGBA32_WINDOW_WATER], i, vec4(state.x, state.y, state.z, simWaterLevel(uv)));
+	// The solver's depth is the volume of the cell. Its velocities sit on the +x / +z faces; the
+	// surf averages both faces of a cell into its centre, which is what pushes the player.
+	float depth = simWaterState(uv).x;
+	vec2 velocity = simFlow(uv).xy;
+	imageStore(iSimRgba32[RGBA32_WINDOW_WATER], i, vec4(depth, velocity, simWaterLevel(uv)));
 }
