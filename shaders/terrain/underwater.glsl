@@ -19,11 +19,6 @@ vec3 beerLambert(vec3 extinction, float pathLength) {
 	return exp(-extinction * max(pathLength, 0.0));
 }
 
-// Vertical water column above the sand: the sea (below level 0) or the sim water layer.
-float waterColumnDepth(float surfaceHeight, float waterDepth) {
-	return max(max(-surfaceHeight, 0.0), waterDepth);
-}
-
 // Transmittance of sunlight from the water surface down to the sand along the sun ray.
 vec3 sunlightThroughWater(float columnDepth, float sunY, float suspendedSediment) {
 	float slantPath = columnDepth / max(sunY, 0.15);

@@ -54,6 +54,8 @@ pub struct FrameInput {
 	pub underwater: bool,
 	pub exposure: f32,
 	pub debug_mode: u32,
+	pub path_trace: bool,
+	pub rock: Option<Vec3>,
 	pub tool: ToolCommand,
 	pub sand_fill: f32,
 	pub hud_dim: bool,
@@ -87,6 +89,7 @@ pub struct Renderer {
 	frame_counter: u32,
 	frame_slot: usize,
 	previous_view_proj: Mat4,
+	lighting_mode: (bool, bool),
 	window_cells: (usize, usize),
 	sim_resources: SimResources,
 	ocean: OceanResources,
@@ -152,6 +155,7 @@ impl Renderer {
 			frame_counter: 0,
 			frame_slot: 0,
 			previous_view_proj: Mat4::IDENTITY,
+			lighting_mode: (false, false),
 			window_cells: (0, 0),
 			sim_resources,
 			ocean,
@@ -215,6 +219,8 @@ impl Renderer {
 			ocean_lengths: self.ocean_settings.cascade_lengths,
 			ocean_time_scale: 1.0,
 			debug_mode: 0,
+			path_trace: false,
+			rock: None,
 			surface_height_at_camera: 0.0,
 			jitter_ndc: [0.0, 0.0], // ---- A5 ----
 		});

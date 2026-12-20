@@ -30,7 +30,15 @@ vec2 gridPositionXZ() {
 	float ringIndex = float(ring) + offset.y;
 	float segmentIndex = float(segment) + offset.x;
 
-	float radius = innerRadius * pow(outerRadius / innerRadius, ringIndex / float(rings));
+	// Shift logarithmic samples from underfoot into the breaking zone.
+	// At 10 m the previous spacing was ~30 cm, nearly two simulation cells.
+	// Join to the offshore grid with a continuous first derivative.
+	float split = floor(0.45 * float(rings));
+	float spacing = (22.0 - innerRadius) / split;
+	float t = max(0.0, ringIndex - split) / (float(rings) - split);
+	float linear = spacing * (float(rings) - split) / 22.0;
+	float exponent = linear * t + (log(outerRadius / 22.0) - linear) * t * t;
+	float radius = ringIndex <= split ? innerRadius + spacing * ringIndex : 22.0 * exp(exponent);
 	float angle = 2.0 * WATER_PI * segmentIndex / float(segments);
 
 	return G.camPos.xz + radius * vec2(cos(angle), sin(angle));

@@ -19,6 +19,8 @@ pub struct Args {
 	pub sun_elevation_deg: Option<f32>,
 	pub exposure: Option<f32>,
 	pub fly: bool,
+	pub path_trace: bool,
+	pub rock: bool,
 	/// Scripted tool use for tests: "dig", "deposit" held from frame 5 on.
 	pub script_tool: Option<String>,
 	pub debug_mode: u32,
@@ -39,6 +41,8 @@ impl Args {
 			sun_elevation_deg: None,
 			exposure: None,
 			fly: false,
+			path_trace: false,
+			rock: false,
 			script_tool: None,
 			debug_mode: 0,
 		};
@@ -58,6 +62,8 @@ impl Args {
 				"--look" => args.camera_yaw_pitch = Some(parse_floats::<2>(&value())),
 				"--sun" => args.sun_elevation_deg = value().parse().ok(),
 				"--exposure" => args.exposure = value().parse().ok(),
+				"--path-trace" => args.path_trace = true,
+				"--rock" => args.rock = true,
 				"--fly" => args.fly = true,
 				"--tool" => args.script_tool = Some(value()),
 				// ---- A5 ----

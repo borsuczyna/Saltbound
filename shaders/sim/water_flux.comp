@@ -20,6 +20,7 @@
 
 #include "sim_common.glsl"
 #include "water_advection.glsl"
+#include "water_swell.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -60,17 +61,22 @@ float updateFaceFlux(ivec2 cell, ivec2 offset, float oldFlux, float surfaceHeigh
 	return clamp(accelerated / friction, 0.0, faceDepth * maxSpeed);
 }
 
-// Water surface elevation of a cell (clamped addressing).
-float surfaceAt(ivec2 cell) {
-	return loadT(cell).r + loadW(cell).r;
+// A dry sand bank is not a spike in the water surface. Mirror the wet
+// elevation there, so uprush is free to cross the old contact line.
+float surfaceOffset(ivec2 cell, float centre) {
+	vec4 w = loadW(cell);
+	return (loadT(cell).r + w.r - centre) * smoothstep(0.0, 0.012, w.r);
 }
 
-// |mean of the 4 neighbouring surface heights - own surface| in metres.
-float surfaceCurvature(ivec2 cell, float ownSurface) {
-	float neighbourMean = 0.25 * (surfaceAt(cell + ivec2(-1, 0)) + surfaceAt(cell + ivec2(1, 0))
-			+ surfaceAt(cell + ivec2(0, -1)) + surfaceAt(cell + ivec2(0, 1)));
-
-	return abs(neighbourMean - ownSurface);
+float surfaceCurvature(ivec2 cell, float centre) {
+	float lap = 0.0;
+	for (int face = 0; face < 4; ++face) {
+		lap += surfaceOffset(cell + EDGE_OFFSETS[face], centre);
+	}
+	// Leave smooth, resolved crests alone. Keep the full grid noise damper
+	// at sharp jumps, scaling the activation with local change in slope.
+	float curvature = 0.25 * abs(lap);
+	return curvature * smoothstep(0.003, 0.028, curvature / cellSize());
 }
 
 void main() {
@@ -98,6 +104,20 @@ void main() {
 	for (int face = 0; face < 4; ++face) {
 		newFlux[face] = updateFaceFlux(cell, EDGE_OFFSETS[face], oldFlux[face], surfaceHeight,
 				bedHeight, depth, dt, manningN, viscosity, dragRate, advectionStrength);
+	}
+
+	// p2 = boundary strength, amplitude, period, simulation time.
+	// q = c * eta for a linear travelling long wave. Relax the persistent
+	// pipes, not just the transient velocity reconstructed in water_update.
+	vec2 xz = cellToWorld(cell);
+	float blend = clamp(pc.p2.x * boundaryWeight(xz) * dt, 0.0, 1.0);
+	if (blend > 0.0) {
+		vec2 q = swellState(xz, pc.p2.y, pc.p2.z, pc.p2.w).yz;
+		vec4 target = max(vec4(-q.x, q.x, -q.y, q.y), vec4(0.0));
+		for (int face = 0; face < 4; ++face) {
+			if (!cellInBounds(cell + EDGE_OFFSETS[face])) target[face] = 0.0;
+		}
+		newFlux = mix(newFlux, target, blend);
 	}
 
 	float totalOutflow = newFlux.x + newFlux.y + newFlux.z + newFlux.w;

@@ -42,6 +42,7 @@ pub mod binding {
 	pub const FOAM_DST: u32 = 30;
 	pub const FOAM_SAMPLED: u32 = 31;
 	pub const COUNTERS: u32 = 32;
+	pub const HANDFUL: u32 = 84;
 	pub const SCENE_COLOR: u32 = 33;
 	pub const SCENE_DEPTH: u32 = 34;
 	pub const CAUSTICS_STORE: u32 = 35;
@@ -82,6 +83,7 @@ pub struct BindingSources<'a> {
 	pub sediment: [&'a Image; 2],
 	pub foam: [&'a Image; 2],
 	pub counters: &'a Buffer,
+	pub handful: &'a Buffer,
 	pub scene_color: &'a Image,
 	pub scene_depth: &'a Image,
 	pub caustics: &'a Image,
@@ -158,6 +160,7 @@ impl GlobalDescriptors {
 			add(index, Kind::STORAGE_IMAGE);
 		}
 		add(COUNTERS, Kind::STORAGE_BUFFER);
+		add(HANDFUL, Kind::STORAGE_BUFFER);
 		for index in [SCENE_COLOR, SCENE_DEPTH, CAUSTICS, POST_A_SAMPLED, POST_B_SAMPLED] {
 			add(index, Kind::COMBINED_IMAGE_SAMPLER);
 		}
@@ -354,6 +357,7 @@ impl GlobalDescriptors {
 		list.push(storage(FOAM_SRC, sources.foam[foam_parity]));
 		list.push(storage(FOAM_DST, sources.foam[1 - foam_parity]));
 		list.push(sampled(FOAM_SAMPLED, sources.foam[foam_parity], samplers.linear_clamp));
+		list.push(buffer(HANDFUL, Kind::STORAGE_BUFFER, sources.handful, vk::WHOLE_SIZE));
 		list.push(buffer(COUNTERS, Kind::STORAGE_BUFFER, sources.counters, vk::WHOLE_SIZE));
 		list.push(sampled(SCENE_COLOR, sources.scene_color, samplers.linear_clamp));
 		list.push(sampled(SCENE_DEPTH, sources.scene_depth, samplers.nearest_clamp));

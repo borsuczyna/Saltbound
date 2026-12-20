@@ -26,11 +26,15 @@ pub struct Game {
 	pub field: HeightField,
 	pub inventory: Inventory,
 	pub brush_radius: f32,
+	left_action: Option<ToolMode>,
 	pub sun_elevation: f32,
 	pub sun_azimuth_direction: Vec2,
 	pub exposure: f32,
 	fixed_exposure: bool,
 	pub debug_mode: u32,
+	pub path_trace: bool,
+	pub rock: bool,
+	pub rock_position: Vec3,
 	pub show_stats: bool,
 	pub time: f32,
 	pub script_tool: Option<String>,
@@ -82,17 +86,34 @@ impl Game {
 			field,
 			inventory: Inventory::new(CARRY_CAPACITY),
 			brush_radius: 0.7,
+			left_action: None,
 			sun_elevation: sun_degrees.to_radians(),
 			sun_azimuth_direction: sun_direction,
 			exposure: args.exposure.unwrap_or(0.35),
 			fixed_exposure: args.exposure.is_some(),
 			debug_mode: args.debug_mode,
+			path_trace: args.path_trace,
+			rock: args.rock,
+			rock_position: Self::shore_rock(island),
 			show_stats: true,
 			time: 0.0,
 			script_tool,
 			frame: 0,
 			domain_size: 160.0,
 		}
+	}
+
+	/// Place the optional lighting reference at the first waterline beyond spawn.
+	pub fn shore_rock(island: &Island) -> Vec3 {
+		let (spawn, direction) = island.find_spawn();
+		let mut p = spawn + Vec2::new(-direction.y, direction.x) * 0.8;
+		for _ in 0..64 {
+			if island.height(p) <= 0.0 {
+				break;
+			}
+			p += direction * 0.25;
+		}
+		Vec3::new(p.x, island.height(p) + 0.16, p.y)
 	}
 
 	pub fn sun_direction(&self) -> Vec3 {
@@ -146,6 +167,12 @@ impl Game {
 		if input.just_pressed(KeyCode::F2) {
 			self.debug_mode = (self.debug_mode + 1) % 6;
 		}
+		if input.just_pressed(KeyCode::F6) {
+			self.path_trace = !self.path_trace;
+		}
+		if input.just_pressed(KeyCode::F7) {
+			self.rock = !self.rock;
+		}
 		if input.just_pressed(KeyCode::F3) {
 			self.show_stats = !self.show_stats;
 		}
@@ -184,7 +211,27 @@ impl Game {
 		let scripted = |name: &str| {
 			self.script_tool.as_deref() == Some(name) && self.frame > 5
 		};
-		let dig = (mouse_captured && input.mouse_held(MouseButton::Left)) || scripted("dig");
+		let left = mouse_captured && input.mouse_held(MouseButton::Left);
+		// Choose once per press. Sprinting while carrying must not drop the scoop.
+		if !left {
+			self.left_action = None;
+		} else if self.left_action.is_none() {
+			let shift = input.held(KeyCode::ShiftLeft) || input.held(KeyCode::ShiftRight);
+			self.left_action = Some(if shift { ToolMode::Dig } else { ToolMode::Grab });
+		}
+		let scripted_grab = scripted("grab") && self.frame < 120;
+		if self.left_action == Some(ToolMode::Grab) || scripted_grab {
+			// Keep holding even when the reticle moves off the island.
+			let hit = self.raycast_sand().filter(|p| p.distance(self.camera.position) <= 5.0);
+			return ToolCommand {
+				mode: ToolMode::Grab,
+				center: hit.map_or(Vec2::ZERO, |p| Vec2::new(p.x, p.z)),
+				radius: (self.brush_radius * 0.36).clamp(0.18, 0.36),
+				amount: if hit.is_some() { 1.0 } else { 0.0 },
+				direction: Vec2::ZERO,
+			};
+		}
+		let dig = self.left_action == Some(ToolMode::Dig) || scripted("dig");
 		let deposit = (mouse_captured && input.mouse_held(MouseButton::Right)) || scripted("deposit");
 		let push = (mouse_captured && input.mouse_held(MouseButton::Middle)) || scripted("push");
 		if !(dig || deposit || push) {
@@ -238,6 +285,8 @@ impl Game {
 			underwater,
 			exposure: self.exposure,
 			debug_mode: self.debug_mode,
+			path_trace: self.path_trace,
+			rock: self.rock.then_some(self.rock_position),
 			tool,
 			sand_fill: self.inventory.fill_fraction(),
 			hud_dim: !mouse_captured,

@@ -41,6 +41,11 @@ impl Renderer {
 		};
 		unsafe { self.context.device.reset_fences(&[self.frames[slot].in_flight]).unwrap() };
 
+		let mode = (input.path_trace, input.rock.is_some());
+		if mode != self.lighting_mode {
+			self.taa.invalidate_history();
+			self.lighting_mode = mode;
+		}
 		self.upload_globals(slot, input);
 		self.record(slot, image_index as usize, input);
 
@@ -116,6 +121,8 @@ impl Renderer {
 			ocean_lengths: self.ocean_settings.cascade_lengths,
 			ocean_time_scale: self.ocean_settings.time_scale,
 			debug_mode: input.debug_mode,
+			path_trace: input.path_trace,
+			rock: input.rock,
 			surface_height_at_camera: input.surface_height,
 			// ---- A5 ----
 			jitter_ndc: self.taa.jitter_ndc(self.frame_counter, self.targets.width, self.targets.height),
@@ -162,7 +169,7 @@ impl Renderer {
 		self.lighting.record_frame(&dispatcher, variant);
 		self.profiler.mark(context, command_buffer, slot, "light_cache");
 
-		self.scene.record_opaque(&dispatcher, &self.targets, variant, self.resolution);
+		self.scene.record_opaque(&dispatcher, &self.targets, variant, self.resolution, input.rock.is_some());
 		self.profiler.mark(context, command_buffer, slot, "opaque");
 		self.copy_scene_for_water(command_buffer);
 		self.scene.record_water(&dispatcher, &self.targets, variant);

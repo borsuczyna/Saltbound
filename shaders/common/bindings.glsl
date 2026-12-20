@@ -16,6 +16,8 @@ layout(set=0, binding=0, std140) uniform Globals {
     vec4 oceanCfg;   // x,y,z = tile length (m) of FFT cascade 0,1,2 ; w = ocean time scale
     vec4 atmo;       // x = planet radius km, y = atmosphere top radius km, z = aerial LUT max dist (m), w = ground albedo
     vec4 misc;       // x = debug mode, y = jitter.x (ndc), z = jitter.y (ndc), w = water surface Y at camera
+    vec4 tracing;    // x = hybrid path tracing enabled
+    vec4 rock;       // xyz = optional reference boulder centre, w = enabled
 } G;
 
 layout(push_constant) uniform PC { vec4 p0; vec4 p1; vec4 p2; vec4 p3; } pc;
@@ -41,7 +43,11 @@ layout(set=0, binding=15) uniform sampler2DArray uOceanNorm;
 
 // ---- Terrain / sand state (ping-pong) ----
 // T: r = sand surface height (m), g = moisture [0,1], b = disturbance/compaction [0,1], a = bedrock height (m, undiggable)
+#ifdef UPDATE_HANDFUL
+layout(set=0, binding=20, rgba32f) coherent uniform image2D iTsrc;
+#else
 layout(set=0, binding=20, rgba32f) uniform image2D iTsrc;
+#endif
 layout(set=0, binding=21, rgba32f) uniform image2D iTdst;
 layout(set=0, binding=22) uniform sampler2D uT;          // sampled view of Tsrc
 // W: r = water depth (m), g = vel x (m/s), b = vel z (m/s), a = unused
@@ -51,8 +57,8 @@ layout(set=0, binding=25, rgba32f) uniform image2D iFlux; // outflow (m^2/s) tow
 layout(set=0, binding=26, r32f) uniform image2D iSsrc;    // suspended sediment (m of sand equivalent column)
 layout(set=0, binding=27, r32f) uniform image2D iSdst;
 layout(set=0, binding=28) uniform sampler2D uS;
-layout(set=0, binding=29, r32f) uniform image2D iFoamSrc; // foam amount
-layout(set=0, binding=30, r32f) uniform image2D iFoamDst;
+layout(set=0, binding=29, rgba16f) uniform image2D iFoamSrc; // surface bubbles, entrained air, recent wash, source
+layout(set=0, binding=30, rgba16f) uniform image2D iFoamDst;
 layout(set=0, binding=31) uniform sampler2D uFoam;
 layout(set=0, binding=32, std430) buffer Counters { uint c[16]; } uCnt;  // [0]=removed sand (fixed point 1e-6 m^3), [1]=deposited, [2]=water in, ...
 layout(set=0, binding=33) uniform sampler2D uSceneColor;  // copy of HDR scene before water

@@ -63,7 +63,13 @@ void main() {
 	// Debug views 7 / 8 (sim state): 7 = surface above (R) / below (G) sea level x2, foam (B);
 	// 8 = speed (R, x0.25), depth (G, x1), foam (B).
 	int debugMode = int(G.misc.x + 0.5);
-	if (debugMode >= 7 && insideDomain) {
+	// Red = breaking now, green = entrained air, blue = floating foam.
+	if (debugMode == 9 && insideDomain) {
+		vec4 state = textureLod(uFoam, inSimUV, 0.0);
+		outColor = vec4(state.agr, 1.0);
+		return;
+	}
+	if ((debugMode == 7 || debugMode == 8) && insideDomain) {
 		vec4 simState = textureLod(uW, inSimUV, 0.0);
 		float eta = waterSimSurface(inSimUV);
 		float foamAmount = textureLod(uFoam, inSimUV, 0.0).r;

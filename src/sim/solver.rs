@@ -21,6 +21,7 @@ const SPIN_UP_SECONDS: f32 = 20.0;
 struct Pipelines {
 	avalanche: vk::Pipeline,
 	tool: vk::Pipeline,
+	handful: vk::Pipeline,
 	flux: vk::Pipeline,
 	water_update: vk::Pipeline,
 	erosion: vk::Pipeline,
@@ -67,6 +68,7 @@ impl Simulation {
 		let pipelines = Pipelines {
 			avalanche: make("sand_avalanche.comp"),
 			tool: make("sand_tool.comp"),
+			handful: make("handful.comp"),
 			flux: make("water_flux.comp"),
 			water_update: make("water_update.comp"),
 			erosion: make("sand_erosion.comp"),
@@ -98,13 +100,25 @@ impl Simulation {
 		let settings = self.settings;
 		let pipelines = &self.pipelines;
 
-		if tool.mode != ToolMode::None {
+		// One workgroup handles pickup, flight and landing, including frames
+		// where the button is up. No CPU readback or inventory counter.
+		let grab = tool.mode == ToolMode::Grab;
+		let hand = push(
+			[tool.center.x, tool.center.y, tool.radius, if grab { 1.0 } else { 0.0 }],
+			[frame_dt, tool.amount, 0.0, 0.0],
+		);
+		dispatcher.compute_default(pipelines.handful, self.parity.variant(), &hand, [1, 1, 1]);
+
+		if !grab && tool.mode != ToolMode::None {
 			let constants = push(
 				[tool.center.x, tool.center.y, tool.radius, tool.mode as u32 as f32],
 				[tool.amount, tool.direction.x, tool.direction.y, (tool.radius * 1.4 / self.cell_size).round()],
 			);
 			dispatcher.compute_default(pipelines.tool, self.parity.variant(), &constants, groups);
 			self.parity.terrain ^= 1;
+		}
+		// Grabbing and throwing sand also reshapes the surface: keep full relaxation for a while.
+		if tool.mode != ToolMode::None {
 			self.frames_since_tool = 0;
 		} else {
 			self.frames_since_tool = self.frames_since_tool.saturating_add(1);
@@ -129,12 +143,18 @@ impl Simulation {
 		let substep_dt = (frame_dt / substeps as f32).min(settings.max_substep);
 		let spin_up = if self.frames_recorded < SPIN_UP_FRAMES { SPIN_UP_EXTRA_SUBSTEPS } else { 0 };
 		self.frames_recorded += 1;
+		let foam = push([substep_dt, settings.foam_gain, settings.foam_decay, 0.0], [0.0; 4]);
 		for _ in 0..substeps + spin_up {
-			let flux = push(
+			let flux = push_wide(
 				[substep_dt, settings.manning_roughness, settings.water_viscosity, settings.water_drag],
 				[settings.water_roughness_damping, settings.advection_strength, 0.0, 0.0],
+				[settings.boundary_strength, settings.swell_amplitude, settings.swell_period, self.sim_time],
 			);
 			dispatcher.compute_default(pipelines.flux, self.parity.variant(), &flux, groups);
+			// Transport both bubble populations with this substep's limited
+			// face fluxes, before water_update overwrites the donor depths.
+			dispatcher.compute_default(pipelines.foam, self.parity.variant(), &foam, groups);
+			self.parity.foam ^= 1;
 			let update = push(
 				[substep_dt, settings.boundary_strength, settings.swell_amplitude, settings.swell_period],
 				[self.sim_time, 0.0, 0.0, 0.0],
@@ -155,17 +175,13 @@ impl Simulation {
 			[settings.seep_rate, settings.water_table_level, settings.moisture_drain_down, 0.0],
 		);
 		dispatcher.compute_default(pipelines.erosion, self.parity.variant(), &erosion, groups);
+		self.parity.terrain ^= 1;
 		mark("sim_erosion");
 
 		let advect = push([frame_dt, 0.0, 0.0, 0.0], [0.0; 4]);
 		dispatcher.compute_default(pipelines.sediment_advect, self.parity.variant(), &advect, groups);
 		mark("sim_sediment");
 		self.parity.sediment ^= 1;
-
-		let foam = push([frame_dt, settings.foam_gain, settings.foam_decay, 0.0], [0.0; 4]);
-		dispatcher.compute_default(pipelines.foam, self.parity.variant(), &foam, groups);
-		mark("sim_foam");
-		self.parity.foam ^= 1;
 
 		// Caustics are refreshed at half rate; the pattern changes smoothly enough.
 		if self.frames_recorded % 2 == 0 {
@@ -179,6 +195,7 @@ impl Simulation {
 		for pipeline in [
 			pipelines.avalanche,
 			pipelines.tool,
+			pipelines.handful,
 			pipelines.flux,
 			pipelines.water_update,
 			pipelines.erosion,

@@ -4,6 +4,8 @@
 #define WATER_SHADING_GLSL
 
 #include "water_surface.glsl"
+#include "handful.glsl"
+#include "path_trace.glsl"
 #include "water_reflection.glsl"
 #include "water_refraction.glsl"
 #include "water_underwater.glsl"
@@ -24,6 +26,13 @@ struct WaterSurfaceInput {
 // Reflection of the sky with the screen-space trace layered on top.
 vec3 waterReflectedRadiance(WaterSurfaceInput surface) {
 	vec3 reflected = reflect(-surface.viewDir, surface.normal);
+	// Trace the actual reflection direction (including downward rays on
+	// waves). Skip the emitting water interface on the first segment.
+	if (ptEnabled() && surface.distanceToCamera < 32.0) {
+		vec3 hitLight = ptRadiance(surface.position + surface.normal*0.018,reflected,false,2.0);
+		float fade = smoothstep(23.0,32.0,surface.distanceToCamera);
+		return mix(hitLight,ptSky(reflected),fade);
+	}
 	reflected.y = max(reflected.y, 0.02);
 	reflected = normalize(reflected);
 
@@ -44,14 +53,22 @@ vec3 waterShadeFromAbove(WaterSurfaceInput surface, out vec3 bedTerm) {
 
 	vec3 reflection = waterReflectedRadiance(surface);
 	float alpha = waterGlitterRoughness(surface.distanceToCamera, surface.depth);
-	vec3 glitter = waterSunGlitter(surface.normal, surface.viewDir, alpha);
+	vec3 glitter = waterSunGlitter(surface.normal, surface.viewDir, alpha)
+			* scoopVisibility(surface.position, G.sunDir.xyz) * ptRockVisibility(surface.position, G.sunDir.xyz);
 
 	float transmission = 1.0 - fresnel;
 	bedTerm = refraction.bedColor * transmission;
 
 	vec3 color = refraction.inScatter * transmission + reflection * fresnel + glitter;
 	float foamMask = surface.foam;
-	vec3 foamColor = waterFoamColor(surface.normal);
+	// Bubbles scatter skylight and diffuse sunlight over a broad lobe.
+	// Keep some light from below in the aerated layer at the breaker.
+	vec3 foamNormal = normalize(mix(surface.normal, vec3(0.0, 1.0, 0.0), 0.45));
+	vec3 foamColor = waterFoamColor(foamNormal);
+	float air = textureLod(uFoam, surface.simUV, 0.0).g * surface.simWeight;
+	float scattering = 1.0 - exp(-1.6 * air);
+	bedTerm *= 1.0 - scattering;
+	color += foamColor * (0.58 * scattering * transmission);
 
 	vec3 nonBed = mix(color, foamColor, foamMask);
 	bedTerm *= 1.0 - foamMask;

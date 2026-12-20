@@ -142,6 +142,7 @@ impl App {
 			running.island = Island::new(IslandParams { seed, domain_size: DOMAIN_SIZE, ..Default::default() });
 			let terrain = running.island.generate(running.renderer.resolution as usize);
 			running.renderer.reset_terrain(&terrain);
+			running.game.rock_position = crate::game::Game::shore_rock(&running.island);
 			running.game.field = HeightField::new(running.renderer.resolution as usize, DOMAIN_SIZE, terrain);
 		}
 
@@ -158,7 +159,7 @@ impl App {
 			let fps = running.stats_frames as f32 / running.stats_timer;
 			if running.game.show_stats {
 				running.window.set_title(&format!(
-					"Saltbound b{} | {:.0} fps ({:.2} ms) | sand {:.0}% | sun {:.0} deg | exposure {:.2} | view {}",
+					"Saltbound b{} | {:.0} fps ({:.2} ms) | sand {:.0}% | sun {:.0} deg | exposure {:.2} | view {} | PT {} | rock {}",
 					BUILD_STAMP % 100000,
 					fps,
 					1000.0 / fps,
@@ -166,6 +167,8 @@ impl App {
 					running.game.sun_elevation.to_degrees(),
 					running.game.exposure,
 					running.game.debug_mode,
+					if running.game.path_trace { "on" } else { "off" },
+					if running.game.rock { "on" } else { "off" },
 				));
 			} else {
 				running.window.set_title("Saltbound");

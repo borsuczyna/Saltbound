@@ -73,8 +73,8 @@ impl Default for SimSettings {
 			disturbance_gain: 40.0,
 			manning_roughness: 0.025,
 			water_viscosity: 0.0,
-			water_drag: 0.06,
-			water_roughness_damping: 300.0,
+			water_drag: 0.035,
+			water_roughness_damping: 180.0,
 			boundary_strength: 3.0,
 			max_substep: 0.006,
 			max_substeps: 6,
@@ -86,12 +86,12 @@ impl Default for SimSettings {
 			wet_rate: 2.0,
 			evaporation_rate: 0.012,
 			foam_gain: 1.2,
-			foam_decay: 0.3,
+			foam_decay: 0.58,
 			dig_speed: 1.6,
 			deposit_speed: 0.012,
 			advection_strength: 1.0,
 			swell_amplitude: 0.34,
-			swell_period: 5.5,
+			swell_period: 4.6,
 			seep_rate: 0.08,
 			water_table_level: 0.0,
 			moisture_drain_down: 0.12,
@@ -128,4 +128,3 @@ impl Default for OceanSettings {
 		}
 	}
 }
-

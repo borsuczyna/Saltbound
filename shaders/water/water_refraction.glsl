@@ -54,7 +54,8 @@ vec2 waterRefractedUV(vec3 position, vec3 refractedDir, float travelDistance, ve
 	vec3 sampledWorld = waterWorldFromDepth(offsetUV, sampledDepth);
 	float surfaceDistance = distance(position, G.camPos.xyz);
 	float sampledDistance = distance(sampledWorld, G.camPos.xyz);
-	if (sampledDistance < surfaceDistance - 0.05) return screenUV;
+	// A shoreline bank or a scoop held above water cannot form the refracted bed.
+	if (sampledDistance < surfaceDistance || sampledWorld.y > position.y + 0.01) return screenUV;
 
 	float edgeFade = smoothstep(0.0, 0.06, min(min(offsetUV.x, 1.0 - offsetUV.x), min(offsetUV.y, 1.0 - offsetUV.y)));
 	return mix(screenUV, offsetUV, edgeFade);
@@ -77,8 +78,11 @@ WaterRefraction waterRefract(vec3 position, vec3 normal, vec3 viewDir, vec2 scre
 
 	if (hasBed) {
 		vec3 bedWorld = waterWorldFromDepth(screenUV, sceneDepth);
-		float straightDistance = distance(bedWorld, position);
-		vec2 refractedUV = waterRefractedUV(position, refractedDir, straightDistance, screenUV);
+		// Intersect the refracted ray with the local bottom plane. A grazing
+		// camera ray can be metres long even in a few centimetres of water.
+		float column = insideSim ? simDepth : max(position.y - bedWorld.y, 0.0);
+		float travel = min(distance(bedWorld, position), column / -refractedDir.y);
+		vec2 refractedUV = waterRefractedUV(position, refractedDir, travel, screenUV);
 
 		float refractedDepth = textureLod(uSceneDepth, refractedUV, 0.0).r;
 		if (refractedDepth < 0.99999) bedWorld = waterWorldFromDepth(refractedUV, refractedDepth);

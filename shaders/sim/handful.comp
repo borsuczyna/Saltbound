@@ -1,0 +1,160 @@
+#version 450
+#define UPDATE_HANDFUL
+#include "sim_common.glsl"
+#include "handful.glsl"
+
+// One group, four independent scoops. Use shared memory to reduce all
+// landings in the same grid cell to one writer, without float atomics.
+layout(local_size_x=128) in;
+shared vec4 points[128];
+shared ivec2 landing[128];
+shared vec2 loads[128];
+shared int pickup;
+shared int held;
+shared int previous;
+shared vec4 scoop;
+
+// Only lane zero excavates. Measure actual removal, including bedrock
+// clipping. No parcel pool space means no change to the bed.
+vec4 excavate(vec2 centre, float radius) {
+	float dx = cellSize();
+	radius = max(radius, 0.84 * dx);
+	ivec2 middle = ivec2(round(worldToCell(centre)));
+	int reach = int(ceil(radius / dx));
+	float volume = 0.0, wet = 0.0, height = 0.0;
+	for (int z = -reach; z <= reach; ++z) {
+		for (int x = -reach; x <= reach; ++x) {
+			ivec2 cell = middle + ivec2(x,z);
+			if (!cellInBounds(cell)) continue;
+			vec2 local = (cellToWorld(cell) - centre) / radius;
+			float bowl = max(0.0, 1.0 - dot(local,local));
+			if (bowl <= 0.0) continue;
+			vec4 bed = imageLoad(iTsrc, cell);
+			float before = bed.r;
+			bed.r = max(bed.a, before - 0.65 * radius * sqrt(bowl));
+			float dv = (before - bed.r) * dx * dx;
+			if (dv <= 0.0) continue;
+			volume += dv;
+			wet += dv * bed.g;
+			height += dv * before;
+			bed.b = 1.0;
+			imageStore(iTsrc, cell, bed);
+		}
+	}
+	return vec4(volume / 32.0, wet / max(volume, 1e-9), height / max(volume, 1e-9), radius);
+}
+
+void main() {
+	int i = int(gl_LocalInvocationIndex);
+	int slot = i / 32;
+	Parcel p = hand.parcel[i];
+	points[i] = p.point;
+	barrier();
+	if (i == 0) {
+		previous = hand.control.x - 1;
+		bool down = pc.p0.w > 0.5;
+		held = down ? previous : -1;
+		pickup = -1;
+		if (down && hand.control.y == 0 && pc.p1.y > 0.5) {
+			for (int s = 0; s < 4; ++s) {
+				bool freeSlot = true;
+				for (int j = 0; j < 32; ++j) {
+					if (points[s*32+j].w > 0.0) freeSlot = false;
+				}
+				if (!freeSlot) continue;
+				scoop = excavate(pc.p0.xy, pc.p0.z);
+				if (scoop.x > 0.0) {
+					held = s;
+					pickup = s;
+				}
+				break;
+			}
+		}
+		hand.control = ivec4(held + 1, int(down), 0, 0);
+	}
+	memoryBarrierImage();
+	barrier();
+
+	vec3 seed = ballSample(float(i));
+	if (slot == pickup) {
+		vec2 xz = pc.p0.xy + seed.xz * scoop.w * 0.8;
+		p.point = vec4(xz.x, scoop.z + 0.04, xz.y, scoop.x);
+		p.motion = vec4(0.0, 0.0, 0.0, scoop.y);
+	}
+	landing[i] = ivec2(-1);
+	loads[i] = vec2(0.0);
+	if (p.point.w > 0.0) {
+		vec3 pos = p.point.xyz;
+		vec3 vel = p.motion.xyz;
+		float wet = p.motion.w;
+		float radius = sphereRadius(p.point.w);
+		float limit = 0.5 * G.sim.x - cellSize();
+		mat3 toWorld = transpose(mat3(G.view));
+		vec3 target = G.camPos.xyz + toWorld * vec3(0.18, -0.15, -1.32);
+		target += seed * radius * mix(3.55, 2.78, wet) * vec3(1.0, 0.80, 1.0);
+		if (slot == previous && slot != held) {
+			vel *= min(1.0, 6.0 / max(length(vel), 0.001));
+			vel += seed * mix(0.95, 0.14, wet);
+		}
+		int steps = max(1, int(ceil(pc.p1.x * 180.0)));
+		float dt = pc.p1.x / float(steps);
+		for (int k = 0; k < steps; ++k) {
+			if (slot == held) {
+				vel += (360.0 * (target - pos) - 36.0 * vel) * dt;
+				vel *= min(1.0, 12.0 / max(length(vel), 0.001));
+			} else {
+				vel.y -= GRAV * dt;
+			}
+			pos += vel * dt;
+			pos.xz = clamp(pos.xz, vec2(-limit), vec2(limit));
+			ivec2 cell = clampCell(ivec2(round(worldToCell(pos.xz))));
+			float bed = imageLoad(iTsrc, cell).r;
+			vec4 water = imageLoad(iW, cell);
+			if (water.r > 0.001 && pos.y < bed + water.r) {
+				wet = min(1.0, wet + dt * 6.0);
+				vel = mix(vel, vec3(water.g, 0.0, water.b), 1.0 - exp(-dt * 5.0));
+			}
+			if (pos.y <= bed + radius) {
+				if (slot == held) {
+					pos.y = bed + radius;
+					vel.y = max(vel.y, 0.0);
+				} else {
+					landing[i] = cell;
+					loads[i] = vec2(1.0, wet) * p.point.w;
+					p.point.w = 0.0;
+					break;
+				}
+			}
+		}
+		p.point.xyz = pos;
+		p.motion = vec4(vel, wet);
+	}
+	hand.parcel[i] = p;
+	points[i] = p.point;
+	memoryBarrierImage();
+	barrier();
+
+	if (i % 32 == 0) {
+		vec3 sum = vec3(0.0);
+		float volume = 0.0;
+		for (int j = i; j < i + 32; ++j) {
+			sum += points[j].xyz * points[j].w;
+			volume += points[j].w;
+		}
+		hand.bounds[slot] = vec4(sum / max(volume, 1e-9), sphereRadius(volume));
+	}
+	if (landing[i].x < 0) return;
+	vec2 total = vec2(0.0);
+	for (int j = 0; j < 128; ++j) {
+		if (all(equal(landing[i], landing[j]))) {
+			if (j < i) return;
+			total += loads[j];
+		}
+	}
+	vec4 bed = imageLoad(iTsrc, landing[i]);
+	float rise = total.x / (cellSize() * cellSize());
+	bed.r += rise;
+	bed.g = mix(bed.g, total.y / total.x, rise / (rise + 0.015));
+	bed.b = 1.0;
+	imageStore(iTsrc, landing[i], bed);
+}
