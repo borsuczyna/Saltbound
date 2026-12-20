@@ -74,6 +74,8 @@ struct RockInstance {
 	vec4 rotation;         // unit quaternion, local -> world
 	vec4 shape;            // x archetype, y bounding sphere radius (m), z mass (kg), w movable (0 / 1)
 	vec4 material;         // x colour seed, y tint (-1 cool .. 1 warm), z lichen cover, w wetness tile
+	vec4 linearVelocity;   // xyz velocity of the centre (m/s), w = seconds since the rock last moved (0 while moving)
+	vec4 angularVelocity;  // xyz angular velocity (rad/s, world), w = fixed scenery boulder (1: prints nothing)
 };
 
 layout(std430, set=0, binding=120) readonly buffer RockFieldBuffer {

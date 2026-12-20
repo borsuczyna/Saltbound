@@ -231,6 +231,7 @@ fn build_instance(
 		yaw,
 		embed_depth: request.embed * height,
 		wetness_tile: 0,
+		motion: super::RockMotion { fixed: mass >= MOVABLE_MASS_LIMIT, ..Default::default() },
 	})
 }
 

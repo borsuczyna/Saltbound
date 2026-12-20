@@ -30,6 +30,8 @@ pub struct GpuRockInstance {
 	rotation: [f32; 4],
 	shape: [f32; 4],
 	material: [f32; 4],
+	linear_velocity: [f32; 4],
+	angular_velocity: [f32; 4],
 }
 
 /// Size of the whole buffer: header, archetype table, instance table.
@@ -67,11 +69,14 @@ impl GpuRockArchetype {
 impl GpuRockInstance {
 	fn new(instance: &RockInstance) -> Self {
 		let rotation = instance.rotation.normalize();
+		let motion = instance.motion;
 		Self {
 			center_scale: [instance.center.x, instance.center.y, instance.center.z, instance.scale],
 			rotation: [rotation.x, rotation.y, rotation.z, rotation.w],
 			shape: [instance.archetype as f32, instance.radius, instance.mass, instance.movable as u32 as f32],
 			material: [instance.colour_seed, instance.tint, instance.lichen, instance.wetness_tile as f32],
+			linear_velocity: [motion.linear.x, motion.linear.y, motion.linear.z, motion.still_seconds],
+			angular_velocity: [motion.angular.x, motion.angular.y, motion.angular.z, motion.fixed as u32 as f32],
 		}
 	}
 }

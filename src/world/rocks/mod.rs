@@ -49,6 +49,21 @@ pub struct RockInstance {
 	pub embed_depth: f32,
 	/// Tile of the wetness atlas owned by this rock.
 	pub wetness_tile: u32,
+	/// How the rock moves right now; read by the sand (prints, furrows) and the water (displacement).
+	pub motion: RockMotion,
+}
+
+/// Motion of one rock as the GPU simulation sees it (see `RockInstance.linearVelocity` in rock_field.glsl).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RockMotion {
+	/// Velocity of the centre (m/s).
+	pub linear: Vec3,
+	/// Angular velocity (rad/s, world axes).
+	pub angular: Vec3,
+	/// Seconds since the rock last moved; 0 while it moves.
+	pub still_seconds: f32,
+	/// A scenery boulder that never moves and prints nothing (swash: `sandsim_frozen`).
+	pub fixed: bool,
 }
 
 pub struct RockField {
