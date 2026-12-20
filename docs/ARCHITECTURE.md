@@ -21,7 +21,7 @@ square of `domain_size` (160 m) centred on the origin, discretised into N x N ce
 2. Atmosphere LUTs: sky-view, aerial-perspective froxels, sky SH (transmittance + multi-scatter baked once).
 3. Simulation: sand tool, avalanche iterations, shallow-water substeps (CFL-limited), erosion / moisture,
    sediment advection, foam, caustics.
-4. Opaque pass (sky, terrain grid mesh), copy colour+depth, water pass, copy for post.
+4. Opaque pass (sky, terrain grid mesh), copy colour+depth, water pass, copy for post, TAA (resolve in HDR, sharpen).
 5. Post: luminance, bloom chain, AgX tone mapping, HUD, blit to the swapchain.
 6. Async readback: sand-removed counters, a 96x96 terrain/water window around the player, exposure.
 All images stay in `GENERAL` layout; passes are separated with full memory barriers.
@@ -39,4 +39,5 @@ FFT ocean in an outer sponge ring. Hydraulic erosion and deposition exchange san
 ## Deviations from the brief (honest list)
 * Shadows are ray-marched through the heightfield (the terrain is the only occluder) instead of cascaded shadow maps.
 * The shallow-water solver is a virtual-pipe model (no momentum advection term), not a Riemann finite-volume scheme.
-* No TAA, local MPM or hardware ray tracing in this milestone.
+* No local MPM or hardware ray tracing in this milestone. TAA covers the whole scene (camera
+  motion only, no motion vectors; see the TAA section of `docs/swash_port.md`).

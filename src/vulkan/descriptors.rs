@@ -119,6 +119,10 @@ pub mod binding {
 	pub const FLOOR_ALBEDO: u32 = 199;
 	pub const FLOOR_NORMAL: u32 = 200;
 	pub const FLOOR_SURFACE: u32 = 201;
+	// ---- Palm bark (202-205), see shaders/flora/flora_bark.glsl; 205 is reserved ----
+	pub const BARK_ALBEDO: u32 = 202;
+	pub const BARK_NORMAL: u32 = 203;
+	pub const BARK_SURFACE: u32 = 204;
 	// ---- Vegetation (180-189), see docs/flora.md ----
 	pub const FLORA_VERTICES: u32 = 180;
 	pub const FLORA_INSTANCES: u32 = 181;
@@ -312,7 +316,7 @@ impl GlobalDescriptors {
 		for index in [FLORA_VERTICES, FLORA_INSTANCES, FLORA_MODELS, FLORA_VISIBLE, FLORA_FRAME, FLORA_BEND, FLORA_GROUND] {
 			add(index, Kind::STORAGE_BUFFER);
 		}
-		for index in [SUN_SHADOW, FLORA_CANOPY] {
+		for index in [SUN_SHADOW, FLORA_CANOPY, BARK_ALBEDO, BARK_NORMAL, BARK_SURFACE] {
 			add(index, Kind::COMBINED_IMAGE_SAMPLER);
 		}
 		// ---- Ground cover ----
@@ -344,7 +348,7 @@ impl GlobalDescriptors {
 			let count = SET_VARIANTS as u32;
 			let pool_sizes = [
 				vk::DescriptorPoolSize::default().ty(Kind::UNIFORM_BUFFER_DYNAMIC).descriptor_count(count),
-				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 92),
+				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 96),
 				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 104),
 				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 52),
 			];
@@ -631,6 +635,9 @@ impl GlobalDescriptors {
 		}
 		list.push(sampled(SUN_SHADOW, &flora.shadow.image, flora.shadow_sampler));
 		list.push(sampled(FLORA_CANOPY, &flora.canopy, samplers.linear_clamp));
+		list.push(sampled(BARK_ALBEDO, &flora.bark.albedo, flora.bark.sampler));
+		list.push(sampled(BARK_NORMAL, &flora.bark.normal, flora.bark.sampler));
+		list.push(sampled(BARK_SURFACE, &flora.bark.surface, flora.bark.sampler));
 		list
 	}
 

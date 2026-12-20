@@ -5,6 +5,7 @@
 
 #include "water_common.glsl"
 #include "water_far_swell.glsl"
+#include "screen_jitter.glsl"
 
 layout(location = 0) out vec3 outWorldPos;
 layout(location = 1) out vec2 outSimUV;
@@ -76,7 +77,7 @@ void main() {
 	}
 
 	vec4 clip = G.viewProj * vec4(position, 1.0);
-	clip.xy += vec2(G.misc.y, G.misc.z) * clip.w;
+	clip = taaJitterClip(clip);
 
 	outWorldPos = position;
 	outSimUV = uv;

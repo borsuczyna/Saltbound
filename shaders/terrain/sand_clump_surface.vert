@@ -6,6 +6,7 @@
 
 #include "bindings.glsl"
 #include "sand_clump.glsl"
+#include "screen_jitter.glsl"
 
 layout(location = 0) out vec3 outWorldPos;
 layout(location = 1) flat out int outSlot;
@@ -38,7 +39,7 @@ void main() {
 	float size = clump.grid.w * float(SAND_CLUMP_FIELD_SIZE);
 	vec3 worldPos = clump.grid.xyz + unit * size;
 	vec4 clipPos = G.viewProj * vec4(worldPos, 1.0);
-	clipPos.xy += vec2(G.misc.y, G.misc.z) * clipPos.w;
+	clipPos = taaJitterClip(clipPos);
 
 	outWorldPos = worldPos;
 	gl_Position = clipPos;

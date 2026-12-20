@@ -7,6 +7,7 @@
 
 #include "bindings.glsl"
 #include "gi_debug.glsl"
+#include "screen_jitter.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -16,10 +17,7 @@ const float AO_MAX_RADIUS_PIXELS = 96.0;
 const float AO_MIN_RADIUS_PIXELS = 1.5;
 
 vec3 viewPositionAt(vec2 uv, float deviceDepth) {
-	vec2 ndc = uv * 2.0 - 1.0 - G.misc.yz;
-	vec4 world = G.invViewProj * vec4(ndc, deviceDepth, 1.0);
-
-	return (G.view * vec4(world.xyz / world.w, 1.0)).xyz;
+	return (G.view * vec4(taaWorldFromDepth(uv, deviceDepth), 1.0)).xyz;
 }
 
 vec3 viewPositionAtPixel(vec2 pixel) {

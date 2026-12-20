@@ -1,6 +1,7 @@
 #version 450
 #include "path_trace.glsl"
 #include "scene_ambient.glsl"
+#include "screen_jitter.glsl"
 layout(location=0) flat in vec3 centre;
 layout(location=1) flat in vec3 radii;
 layout(location=2) flat in vec4 orientation;
@@ -9,7 +10,8 @@ layout(location=1) out vec4 outAmbient;
 
 void main() {
 	vec2 uv = gl_FragCoord.xy*G.screen.zw;
-	vec3 ray = atmoRayDir(uv-G.misc.yz*0.5);
+	// The proxy is jittered: the ray of this fragment is the unjittered camera ray through it.
+	vec3 ray = atmoRayDir((taaUnjitteredNdc(uv) + 1.0) * 0.5);
 	vec2 axis = orientation.xy;
 	mat3 basis = mat3(vec3(axis.x,0,axis.y),vec3(0,1,0),vec3(-axis.y,0,axis.x));
 	// Ray distance to the closest point avoids subtracting two large

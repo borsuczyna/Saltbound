@@ -8,6 +8,7 @@
 #version 450
 
 #include "sand_particles.glsl"
+#include "screen_jitter.glsl"
 
 layout(location = 0) out vec2 outLocal;        // capsule coordinates in units of the radius
 layout(location = 1) flat out vec4 outCentre;  // xyz world centre, w = radius (m)
@@ -107,6 +108,6 @@ void main() {
 	outAnchor = particle.extra.zw;
 
 	vec4 clipPos = G.viewProj * vec4(cornerWorld, 1.0);
-	clipPos.xy += vec2(G.misc.y, G.misc.z) * clipPos.w;
+	clipPos = taaJitterClip(clipPos);
 	gl_Position = clipPos;
 }

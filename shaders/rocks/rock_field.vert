@@ -5,12 +5,14 @@
 //   pass 0 (camera outside the near-plane padded box): only the faces turned towards the camera,
 //          so the traced surface always lies behind the fragment (conservative depth, early-Z);
 //   pass 1 (camera inside or almost inside): only the far faces, shaded by rock_field_inside.frag.
-// All other faces collapse to a degenerate point.
+// All other faces collapse to a degenerate point. The boxes take the TAA jitter, so the interpolated
+// position of a fragment, and with it the traced ray, lies on the jittered ray of its pixel.
 //
 // Push constants: p0.x = pass (0 outside, 1 inside).
 // Draw: 36 vertices x ROCK_MAX_INSTANCES instances per pass, no vertex buffers, cull mode none.
 
 #include "rock_field.glsl"
+#include "screen_jitter.glsl"
 
 layout(location = 0) out vec3 outWorldPos;
 layout(location = 1) flat out int outInstance;
@@ -59,5 +61,5 @@ void main() {
 	vec3 local = mix(lower, upper, vec3(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1));
 	vec3 worldPos = rockToWorld(instance, local);
 	outWorldPos = worldPos;
-	gl_Position = G.viewProj * vec4(worldPos, 1.0);
+	gl_Position = taaJitterClip(G.viewProj * vec4(worldPos, 1.0));
 }

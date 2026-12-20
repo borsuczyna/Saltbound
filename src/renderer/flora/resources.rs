@@ -1,9 +1,11 @@
-//! GPU buffers and images of the vegetation (bindings 180-188): plant geometry, instances, models,
-//! the visible list, the frame state with the indirect draws, the bend field, the sun shadow map
-//! (two layers: plants, rocks), the canopy map and how each plant stands on the ground.
+//! GPU buffers and images of the vegetation (bindings 180-188, 202-204): plant geometry, instances,
+//! models, the visible list, the frame state with the indirect draws, the bend field, the sun shadow
+//! map (two layers: plants, rocks), the canopy map, how each plant stands on the ground and the
+//! photographed palm bark.
 
 use ash::vk;
 
+use super::bark_textures::BarkTextures;
 use super::canopy::CANOPY_RESOLUTION;
 use super::gpu_layout::{
 	DrawCommand, GpuInstance, GpuModel, BEND_CELLS, BEND_CELL_BYTES, GROUND_STATE_BYTES, HEADER_SIZE, MAX_INSTANCES, MAX_MODELS,
@@ -40,6 +42,8 @@ pub struct FloraResources {
 	/// Comparison sampler of the shadow map (lit outside it).
 	pub shadow_sampler: vk::Sampler,
 	pub canopy: Image,
+	/// The palm bark scan (bindings 202-204).
+	pub bark: BarkTextures,
 }
 
 fn storage(context: &VulkanContext, size: u64, extra: vk::BufferUsageFlags) -> Buffer {
@@ -120,6 +124,7 @@ impl FloraResources {
 			shadow: ShadowMap::new(context, pool, shadow_resolution),
 			shadow_sampler: create_shadow_sampler(context),
 			canopy,
+			bark: BarkTextures::new(context, pool),
 		};
 		submit_once(context, pool, |command_buffer| unsafe {
 			let device = &context.device;
@@ -163,6 +168,7 @@ impl FloraResources {
 		self.shadow.destroy(context);
 		unsafe { context.device.destroy_sampler(self.shadow_sampler, None) };
 		self.canopy.destroy(context);
+		self.bark.destroy(context);
 	}
 }
 
