@@ -13,7 +13,7 @@ void main() {
 	uvec2 visible = floraVisible[gl_InstanceIndex];
 	FloraInstance instance = floraInstances[visible.x];
 	FloraModel model = floraModels[instance.info.x];
-	float heightShare = (placed.position.y - instance.positionScale.y) / max(model.shape.x * instance.positionScale.w, 0.1);
+	float heightShare = (placed.position.y - placed.foot.y) / max(model.shape.x * instance.positionScale.w, 0.1);
 
 	vWorldPos = placed.position;
 	vNormal = placed.normal;

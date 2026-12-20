@@ -1,5 +1,5 @@
-//! GPU layout of the vegetation buffers (bindings 180-185). Mirrors shaders/flora/flora_common.glsl,
-//! flora_frame.glsl and flora_bend.glsl.
+//! GPU layout of the vegetation buffers (bindings 180-185, 188). Mirrors
+//! shaders/flora/flora_common.glsl, flora_frame.glsl, flora_bend.glsl and flora_ground.glsl.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Quat, Vec3};
@@ -18,7 +18,10 @@ pub const SLOTS_PER_MODEL: usize = 2 * LEVELS;
 /// Cells per side of the bend window (a power of two) and their size in metres.
 pub const BEND_CELLS: u32 = 128;
 pub const BEND_CELL_SIZE: f32 = 0.25;
-pub const BEND_CELL_BYTES: u64 = 16;
+/// Two uvec4 per cell: the lean in the wind and the lean in the water (flora_bend.glsl).
+pub const BEND_CELL_BYTES: u64 = 32;
+/// `FloraGround` per instance: pivot, topple, motion (flora_ground.glsl).
+pub const GROUND_STATE_BYTES: u64 = 48;
 
 /// `FloraInstance`: foot and scale, rotation, model and seed.
 #[repr(C)]
@@ -96,10 +99,11 @@ pub fn gpu_model(index: usize, model: &FloraModel, models: usize) -> GpuModel {
 	let kind = model.spec.kind;
 	let trunk = model.trunk.as_ref().map_or(0.0, |axis| axis.length());
 	// Fronds swing by about half their length; small plants are stiff (swash plant.wgsl scales the
-	// sway by size): a young palm or a shrub barely sways, its leaves still flutter.
+	// sway by size): a young palm or a shrub barely sways, its leaves still flutter. A young palm is
+	// stiffest: its stem is a short bundle of leaf bases held fast in the sand.
 	let (swing, stiffness) = match kind {
 		PlantKind::Palm => (2.4, 1.0),
-		PlantKind::YoungPalm => (0.45, 3.5),
+		PlantKind::YoungPalm => (0.45, 5.0),
 		PlantKind::Shrub => (0.25, 3.0),
 		PlantKind::Grass => (0.0, 1.0),
 	};

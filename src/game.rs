@@ -291,7 +291,7 @@ impl Game {
 			grab.pressed = false;
 		}
 		self.rock_interaction.update(&mut self.rocks, hand, grab, dt);
-		self.ground.update(&self.rock_interaction, dt);
+		self.ground.update(&mut self.rock_interaction, dt);
 	}
 
 	/// "Too heavy to lift" and similar feedback for the window title.

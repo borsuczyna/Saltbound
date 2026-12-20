@@ -211,7 +211,7 @@ plants and bodies.
 | 194 | `uLitterWash` | RG16F 512^2, sampled: washed share, wrack | litter_wash | litter scatter, terrain patches |
 | 195 | `iLitterWash` | storage view of 194 | litter_wash | |
 | 196 | `GroundParams` | SSBO, `vkCmdUpdateBuffer` at the start of every frame: settings, clock, pick ray, loose pieces, taken items | CPU | all of the above |
-| 197 | `LitterDraw` | SSBO + indirect: 26 draw commands, drift counters, pick answer, instances | litter_cull, litter_settle, litter_pick, litter_wash | litter.vert, CPU (pick readback) |
+| 197 | `LitterDraw` | SSBO + indirect: 26 draw commands, drift counters, pick answer, pieces whose ground was dug away (8 a frame), instances (4 vec4 each) | litter_cull, litter_settle, litter_pick, litter_wash | litter.vert, CPU (pick and fallen pieces readback) |
 | 198 | `LitterMeshes` | SSBO, static: mesh table, bounds, vertices | CPU (once) | litter passes |
 | 199 | `uFloorAlbedo` | BC3 sRGB 2D array 2048^2 x 3 with mips: colour, height of the forest floor scans | CPU (once, `FloorTextures::new`) | soil material, litter.frag |
 | 200 | `uFloorNormal` | BC5 2D array, same size: tangent normal x, y | CPU (once) | soil material |

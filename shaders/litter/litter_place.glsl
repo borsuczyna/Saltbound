@@ -1,11 +1,12 @@
 // Puts a litter item onto the drawn surface: the sand or soil as the terrain shows it (the surface of
 // the simulation plus the meso relief of beach_height.glsl), below new sand where the beach grew over
-// it. Stiff pieces lie on the plane through the ground under their ends; draped ones (leaflets,
-// fronds) follow the ground vertex by vertex in litter.vert.
+// it. Every piece lies on the plane of its supports (litter_support.glsl); draped ones (leaflets,
+// fronds) also sag gently into the dips under them, vertex by vertex in litter.vert, never by more
+// than a few centimetres: a frond over a hole stays a frond, it does not fold into it.
 //
-// The three vec4 of a drawn item: (position, scale), rotation, (kind, variant, wetness, mode).
-// Mode 0: stiff, position is the mesh origin. Mode 1: draped, position.y is the offset over the
-// surface. Mode 2: a body or a thrown piece (from the CPU), position is the mesh origin.
+// The four vec4 of a drawn item: (mesh origin, scale), rotation, (kind, variant, wetness, mode),
+// drape. Mode 0: stiff. Mode 1: draped, drape = (height of the mesh base over the surface, deepest
+// sag below the plane, 0, 0). Mode 2: a body or a thrown piece (from the CPU).
 #ifndef LITTER_PLACE_GLSL
 #define LITTER_PLACE_GLSL
 
@@ -13,17 +14,27 @@
 #include "sand_relief_surface.glsl"
 #include "beach_height.glsl"
 #include "litter_common.glsl"
+#include "litter_support.glsl"
 
 #define LITTER_STIFF 0.0
 #define LITTER_DRAPED 1.0
 #define LITTER_LOOSE 2.0
 
+// Deepest a draped piece sags below the plane of its supports (m): a leaflet hardly, a frond's
+// leaflets a little.
+#define LITTER_LEAFLET_SAG 0.015
+#define LITTER_FROND_SAG 0.05
+
 struct LitterPose {
-	vec4 a;      // (position, scale)
+	vec4 a;      // (mesh origin, scale)
 	vec4 q;      // rotation
 	vec4 c;      // (kind, variant, wetness, mode)
+	vec4 d;      // drape (mode 1), else 0
 	vec3 centre; // world centre of the bounds, for culling and picking
 	vec3 bounds; // half extents in metres (x half length, y height, z half width)
+	vec2 along;  // axes of the piece on the ground (unit, xz)
+	vec2 across;
+	LitterSupport support;
 };
 
 float litterWetness(vec2 uv) {
@@ -49,25 +60,20 @@ bool litterPlace(LitterItem item, out LitterPose pose) {
 	vec4 yaw = litterYawQuat(item.yaw);
 	pose.bounds = bounds;
 	pose.c = vec4(float(item.kind), float(item.variant), litterWetness(uv), LITTER_STIFF);
-	if (litterDrapes(item.kind)) {
-		pose.a = vec4(item.xz.x, shift + 0.002, item.xz.y, item.scale);
-		pose.q = yaw;
-		pose.c.w = LITTER_DRAPED;
-		pose.centre = vec3(item.xz.x, bed + shift + 0.5 * bounds.y, item.xz.y);
-		return true;
-	}
-	vec2 along = litterRotate(yaw, vec3(1.0, 0.0, 0.0)).xz;
-	vec2 across = litterRotate(yaw, vec3(0.0, 0.0, 1.0)).xz;
-	float x0 = sandSurfaceHeight(item.xz - along * bounds.x);
-	float x1 = sandSurfaceHeight(item.xz + along * bounds.x);
-	float z0 = sandSurfaceHeight(item.xz - across * bounds.z);
-	float z1 = sandSurfaceHeight(item.xz + across * bounds.z);
-	vec2 slope = along * (x1 - x0) / (2.0 * max(bounds.x, 1e-3)) + across * (z1 - z0) / (2.0 * max(bounds.z, 1e-3));
+	pose.d = vec4(0.0);
+	pose.along = litterRotate(yaw, vec3(1.0, 0.0, 0.0)).xz;
+	pose.across = litterRotate(yaw, vec3(0.0, 0.0, 1.0)).xz;
+	pose.support = litterSupport(item.xz, pose.along, pose.across, bounds, bed);
+	vec2 slope = pose.support.slope;
 	vec3 normal = normalize(vec3(-slope.x, 1.0, -slope.y));
-	float base = max(bed, 0.2 * (bed + x0 + x1 + z0 + z1));
-	pose.a = vec4(item.xz.x, base + shift, item.xz.y, item.scale);
+	pose.a = vec4(item.xz.x, pose.support.height + shift, item.xz.y, item.scale);
 	pose.q = litterQuatMul(litterTiltQuat(normal), yaw);
 	pose.centre = pose.a.xyz + litterRotate(pose.q, vec3(0.0, 0.5 * bounds.y, 0.0));
+	if (litterDrapes(item.kind)) {
+		pose.a.y += 0.002;
+		pose.c.w = LITTER_DRAPED;
+		pose.d = vec4(shift + 0.002, item.kind == LITTER_FROND ? LITTER_FROND_SAG : LITTER_LEAFLET_SAG, 0.0, 0.0);
+	}
 	return true;
 }
 

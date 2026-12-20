@@ -1,4 +1,4 @@
-//! Pipelines of the vegetation: culling and bend compute passes, the view pass (two colour targets
+//! Pipelines of the vegetation: ground, culling and bend compute passes, the view pass (two colour targets
 //! like every opaque surface), and depth-only passes into the sun shadow map with a slope-scaled
 //! depth bias.
 
@@ -10,6 +10,7 @@ use crate::vulkan::pipeline::{create_compute_pipeline, create_graphics_pipeline,
 use crate::vulkan::VulkanContext;
 
 pub struct FloraPipelines {
+	pub ground: vk::Pipeline,
 	pub cull: vk::Pipeline,
 	pub bend: vk::Pipeline,
 	pub meshes: vk::Pipeline,
@@ -95,6 +96,7 @@ impl FloraPipelines {
 			create_graphics_pipeline(context, layout, &GraphicsDesc::new(vertex, "flora.frag", &colors).with_depth(DEPTH_FORMAT, true, true))
 		};
 		Self {
+			ground: create_compute_pipeline(context, layout, "flora_ground.comp"),
 			cull: create_compute_pipeline(context, layout, "flora_cull.comp"),
 			bend: create_compute_pipeline(context, layout, "flora_bend.comp"),
 			meshes: view("flora.vert"),
@@ -106,7 +108,7 @@ impl FloraPipelines {
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {
-		for pipeline in [self.cull, self.bend, self.meshes, self.grass, self.shadow_meshes, self.shadow_grass, self.shadow_rocks] {
+		for pipeline in [self.ground, self.cull, self.bend, self.meshes, self.grass, self.shadow_meshes, self.shadow_grass, self.shadow_rocks] {
 			unsafe { context.device.destroy_pipeline(pipeline, None) };
 		}
 	}

@@ -9,6 +9,7 @@ use crate::vulkan::{Buffer, Image, VulkanContext};
 use crate::world::ground_cover::ground_map::GroundMap;
 use crate::world::ground_cover::litter_kinds::MESH_COUNT;
 use crate::world::ground_cover::litter_mesh::LitterMeshes;
+use crate::world::ground_cover::pick::FALL_SLOTS;
 
 use super::floor::FloorTextures;
 
@@ -16,13 +17,21 @@ use super::floor::FloorTextures;
 pub const WASH_TEXELS: u32 = 512;
 /// Instances one mesh may draw per frame; mirrors LITTER_MAX_PER_MESH.
 pub const MAX_PER_MESH: u64 = 1024;
+/// Bytes of a drawn instance: four vec4 (LITTER_INSTANCE_VEC4).
+const INSTANCE_BYTES: u64 = 64;
 /// Byte offsets in the LitterDraw buffer; mirror its std430 layout.
 pub const ARGS_BYTES: u64 = MESH_COUNT as u64 * 16;
 pub const DRIFT_OFFSET: u64 = ARGS_BYTES;
 pub const PICK_OFFSET: u64 = DRIFT_OFFSET + 16;
 pub const PICK_BYTES: u64 = 64;
-const INSTANCES_OFFSET: u64 = PICK_OFFSET + PICK_BYTES;
-const DRAW_BYTES: u64 = INSTANCES_OFFSET + MESH_COUNT as u64 * MAX_PER_MESH * 48;
+/// The pieces whose ground was dug away this frame: a count, then three vec4 per piece.
+pub const FALL_OFFSET: u64 = PICK_OFFSET + PICK_BYTES;
+pub const FALL_BYTES: u64 = 16 + FALL_SLOTS as u64 * 48;
+/// What the CPU reads back every frame: the pick answer and the fallen pieces.
+pub const READBACK_OFFSET: u64 = PICK_OFFSET;
+pub const READBACK_BYTES: u64 = PICK_BYTES + FALL_BYTES;
+const INSTANCES_OFFSET: u64 = FALL_OFFSET + FALL_BYTES;
+const DRAW_BYTES: u64 = INSTANCES_OFFSET + MESH_COUNT as u64 * MAX_PER_MESH * INSTANCE_BYTES;
 
 pub struct GroundResources {
 	/// RGBA8: soil, soil depth, canopy, palm nearness (binding 190).
@@ -159,8 +168,9 @@ mod tests {
 		assert_eq!(ARGS_BYTES, 416);
 		assert_eq!(DRIFT_OFFSET, 416);
 		assert_eq!(PICK_OFFSET, 432);
+		assert_eq!(FALL_OFFSET, 496);
 		assert_eq!(INSTANCES_OFFSET % 16, 0);
-		assert_eq!(INSTANCES_OFFSET, 496);
+		assert_eq!(INSTANCES_OFFSET, 896);
 		assert!(super::super::params::PARAMS_BYTES <= 65536, "GroundParams is written with vkCmdUpdateBuffer");
 	}
 }

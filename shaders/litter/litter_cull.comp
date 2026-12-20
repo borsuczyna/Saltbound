@@ -3,7 +3,9 @@
 // (p0.x = layer 0..2, p0.y = cells per side), or the pieces the CPU hands over (p0.x = 3: bodies
 // and thrown pieces lying elsewhere, uGround.dynamicItems). Items that were taken, lie under new sand
 // or outside the view are skipped; the rest are appended to the instance list of their mesh, whose
-// indirect draw counts them (instance counts are clamped by litter_settle).
+// indirect draw counts them (instance counts are clamped by litter_settle). Stiff pieces near the
+// camera whose ground was dug away from under them are reported to the CPU, which turns them into
+// bodies that fall into the hole (litter_support.glsl).
 //
 // Dispatch: ceil(side^2 / 64) per layer, ceil(dynamic / 64) for the CPU pieces.
 
@@ -25,15 +27,34 @@ bool litterVisible(vec3 centre, float radius) {
 	return abs(v.y) * py - radius * sqrt(py * py + 1.0) <= depth;
 }
 
-void litterEmit(uint mesh, vec4 a, vec4 q, vec4 c) {
+void litterEmit(uint mesh, vec4 a, vec4 q, vec4 c, vec4 d) {
 	uint slot = atomicAdd(uLitterDraw.args[mesh].y, 1u);
 	if (slot >= LITTER_MAX_PER_MESH) {
 		return;
 	}
-	uint base = (mesh * LITTER_MAX_PER_MESH + slot) * 3u;
+	uint base = (mesh * LITTER_MAX_PER_MESH + slot) * LITTER_INSTANCE_VEC4;
 	uLitterDraw.instances[base] = a;
 	uLitterDraw.instances[base + 1u] = q;
 	uLitterDraw.instances[base + 2u] = c;
+	uLitterDraw.instances[base + 3u] = d;
+}
+
+// The ground under the piece was dug away: the CPU makes it a body where it lies now.
+void litterReportFall(LitterItem item, LitterPose pose) {
+	uint slot = atomicAdd(uLitterDraw.fallen[0], 1u);
+	if (slot >= LITTER_FALL_SLOTS) {
+		return;
+	}
+	uLitterDraw.fallenPieces[slot * 3u] = pose.a;
+	uLitterDraw.fallenPieces[slot * 3u + 1u] = pose.q;
+	uLitterDraw.fallenPieces[slot * 3u + 2u] = vec4(float(item.kind), float(item.variant), uintBitsToFloat(item.key), 1.0);
+}
+
+bool litterLostGround(LitterItem item, LitterPose pose) {
+	if (!litterFallsAsBody(item.kind) || distance(item.xz, G.camPos.xz) > LITTER_UNDERMINED_REACH) {
+		return false;
+	}
+	return litterUndermined(item.xz, pose.along, pose.across, pose.bounds, pose.support);
 }
 
 void cullLoose(uint index) {
@@ -52,7 +73,7 @@ void cullLoose(uint index) {
 	if (!litterVisible(a.xyz, length(bounds) + bounds.y)) {
 		return;
 	}
-	litterEmit(litterMesh(kind, variant), a, q, vec4(float(kind), float(variant), c.z, LITTER_LOOSE));
+	litterEmit(litterMesh(kind, variant), a, q, vec4(float(kind), float(variant), c.z, LITTER_LOOSE), vec4(0.0));
 }
 
 void main() {
@@ -77,8 +98,14 @@ void main() {
 		return;
 	}
 	LitterPose pose;
-	if (!litterPlace(item, pose) || !litterVisible(pose.centre, length(pose.bounds))) {
+	if (!litterPlace(item, pose)) {
 		return;
 	}
-	litterEmit(litterMesh(item.kind, item.variant), pose.a, pose.q, pose.c);
+	if (litterLostGround(item, pose)) {
+		litterReportFall(item, pose);
+	}
+	if (!litterVisible(pose.centre, length(pose.bounds))) {
+		return;
+	}
+	litterEmit(litterMesh(item.kind, item.variant), pose.a, pose.q, pose.c, pose.d);
 }

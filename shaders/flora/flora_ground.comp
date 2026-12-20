@@ -1,0 +1,178 @@
+#version 450
+// Keeps the low plants on the live ground (flora_ground.glsl), one thread per instance, before the
+// cull. A rooted plant follows the sand down where it was lowered a little under its foot (its
+// roots hold it); when the sand under the foot or round its roots is dug away deeper than they
+// reach, it is uprooted: it drops onto the sand left under it and topples about its foot, towards
+// the hole, until its bulk rests on the ground or against the wall of the hole, and stays there.
+// The toppling is a rod falling about its foot (angular acceleration 1.5 g sin(angle) / length)
+// with the drag of the foliage.
+//
+// Dispatch: ceil(instances / 64).
+
+#define FLORA_GROUND_WRITER
+#include "flora_ground.glsl"
+#include "sim_images.glsl"
+
+layout(local_size_x = 64) in;
+
+const float GRAVITY = 9.81;
+const int RING_SAMPLES = 8;
+// Rooted plants are not uprooted during their first half second: the sand may still be settling.
+const float SETTLING = 0.5;
+// The foot sits this far in the sand it rests on (m at scale 1).
+const float FOOT_SINK = 0.02;
+
+// How a kind of plant holds on to the ground and how it lies once uprooted (m at scale 1).
+struct PlantHold {
+	float uproot;          // the sand under the foot lowered by more uproots it
+	float undermine;       // the sand anywhere round the roots lowered by more uproots it
+	float roots;           // radius of the roots
+	float reach;           // height of the bulk that comes to rest on the ground
+	float clearance;       // how far the axis stays above the ground there (the foliage)
+	float lying;           // largest angle from the vertical
+};
+
+PlantHold plantHold(uint kind, FloraModel model, float scale) {
+	PlantHold hold;
+	if (kind == FLORA_KIND_GRASS) {
+		hold.uproot = 0.08 * scale;
+		hold.undermine = 0.13 * scale;
+		hold.roots = 0.14 * scale;
+		hold.reach = 0.22 * scale;
+		hold.clearance = 0.04 * scale;
+		hold.lying = 1.5;
+	} else if (kind == FLORA_KIND_SHRUB) {
+		hold.uproot = 0.15 * scale;
+		hold.undermine = 0.24 * scale;
+		hold.roots = 0.3 * scale;
+		hold.reach = max(model.crown.y, 0.3) * scale;
+		hold.clearance = 0.3 * model.crown.w * scale;
+		hold.lying = 1.35;
+	} else {
+		hold.uproot = 0.22 * scale;
+		hold.undermine = 0.32 * scale;
+		hold.roots = 0.32 * scale;
+		hold.reach = clamp(model.crown.y, 0.4, model.shape.x) * scale;
+		hold.clearance = 0.25 * model.crown.w * scale;
+		hold.lying = 1.4;
+	}
+	return hold;
+}
+
+// How far the sand at xz lies below the undisturbed beach (m), and the sand height.
+float sandLowered(vec2 xz, out float sand) {
+	vec2 uv = simUv(xz);
+	sand = simSandHeight(uv);
+	return simSandOrigin(uv).x - sand;
+}
+
+float groundHeight(vec2 xz) {
+	return simSandHeight(simUv(xz));
+}
+
+// Does the plant tipped by `angle` towards `direction` press its bulk into the ground?
+bool restsOnGround(vec3 pivot, vec2 direction, float angle, PlantHold hold) {
+	vec3 axis = vec3(direction.x * sin(angle), cos(angle), direction.y * sin(angle));
+	vec3 bulk = pivot + axis * hold.reach;
+	return bulk.y < groundHeight(bulk.xz) + hold.clearance;
+}
+
+void updateRooted(inout FloraGround ground, FloraInstance instance, PlantHold hold, float scale, float dt) {
+	vec2 foot = instance.positionScale.xz;
+	float sand;
+	float lowered = sandLowered(foot, sand) - ground.motion.z;
+	// Lowered round the roots, and towards where it is lowered most.
+	float deepest = lowered;
+	vec2 towards = vec2(0.0);
+	float turn = floraInstanceSeed(instance) * 6.2831853;
+	for (int probe = 0; probe < RING_SAMPLES; probe++) {
+		float angle = turn + 6.2831853 * float(probe) / float(RING_SAMPLES);
+		vec2 direction = vec2(cos(angle), sin(angle));
+		float ignored;
+		float there = sandLowered(foot + direction * hold.roots, ignored) - ground.motion.z;
+		deepest = max(deepest, there);
+		towards += direction * max(there - lowered, 0.0);
+	}
+
+	// Settles with the sand where it was lowered a little (never lifted: new sand buries it).
+	ground.pivot.y = min(ground.pivot.y, instance.positionScale.y - clamp(lowered, 0.0, hold.uproot));
+	ground.motion.y += dt;
+	if (ground.motion.y < SETTLING || (lowered <= hold.uproot && deepest <= hold.undermine)) {
+		return;
+	}
+
+	// Dug out: it falls into the hole, or to a side of its own if the hole is all round it.
+	float spread = length(towards);
+	vec2 direction = spread > 0.01 * scale ? towards / spread : vec2(cos(turn * 3.0), sin(turn * 3.0));
+	ground.pivot.w = FLORA_GROUND_UPROOTED;
+	ground.topple = vec4(direction, 0.06, 0.5);
+	ground.motion = vec4(0.0, 0.0, ground.motion.z, 0.0);
+}
+
+void updateUprooted(inout FloraGround ground, PlantHold hold, float scale, float dt) {
+	// Drops onto the sand under the foot; sand poured over it buries it instead of lifting it.
+	float bed = groundHeight(ground.pivot.xz) - FOOT_SINK * scale;
+	float velocity = ground.motion.x;
+	if (ground.pivot.y > bed) {
+		velocity -= GRAVITY * dt;
+		ground.pivot.y = max(ground.pivot.y + velocity * dt, bed);
+		velocity = ground.pivot.y <= bed ? 0.0 : velocity;
+	} else {
+		velocity = 0.0;
+	}
+	ground.motion.x = velocity;
+	ground.motion.y += dt;
+
+	// Topples about its foot until its bulk rests on the ground or against the wall of the hole.
+	vec2 direction = ground.topple.xy;
+	float angle = ground.topple.z;
+	float rate = ground.topple.w;
+	float rodLength = max(hold.reach, 0.05);
+	rate += dt * (1.5 * GRAVITY / rodLength * sin(max(angle, 0.04)) - 2.5 * rate);
+	float next = min(angle + rate * dt, hold.lying);
+	if (rate > 0.0 && restsOnGround(ground.pivot.xyz, direction, next, hold)) {
+		rate = 0.0;
+	} else {
+		angle = max(next, 0.0);
+		rate = angle >= hold.lying ? 0.0 : rate;
+	}
+	ground.topple = vec4(direction, angle, rate);
+}
+
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	if (index >= uint(floraFrame.counts.x + 0.5) || !floraEnabled()) {
+		return;
+	}
+
+	FloraInstance instance = floraInstances[index];
+	FloraModel model = floraModels[instance.info.x];
+	uint kind = model.info.x;
+	if (kind == FLORA_KIND_PALM) {
+		return;
+	}
+
+	float scale = instance.positionScale.w;
+	PlantHold hold = plantHold(kind, model, scale);
+	FloraGround ground = floraGround[index];
+	if (ground.pivot.w < FLORA_GROUND_UNSEEN + 0.5) {
+		// First sight: the sand under the foot as it is now is where it grows (within a little:
+		// a replanting over a dug beach must not plant it in the air).
+		float sand;
+		float lowered = sandLowered(instance.positionScale.xz, sand);
+		ground.pivot = vec4(instance.positionScale.xyz, FLORA_GROUND_ROOTED);
+		ground.topple = vec4(1.0, 0.0, 0.0, 0.0);
+		ground.motion = vec4(0.0, 0.0, clamp(lowered, -0.02, 0.02), 0.0);
+	}
+
+	float dt = clamp(floraFrame.clock.y, 0.0, 0.05);
+	if (ground.pivot.w < FLORA_GROUND_ROOTED + 0.5) {
+		updateRooted(ground, instance, hold, scale, dt);
+	}
+	// Two half steps keep the fall and the toppling stable at the longest frame.
+	if (ground.pivot.w > FLORA_GROUND_ROOTED + 0.5) {
+		updateUprooted(ground, hold, scale, 0.5 * dt);
+		updateUprooted(ground, hold, scale, 0.5 * dt);
+	}
+	floraGround[index] = ground;
+}

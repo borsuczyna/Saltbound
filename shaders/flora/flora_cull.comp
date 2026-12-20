@@ -11,6 +11,7 @@
 #define FLORA_FRAME_WRITER
 #define FLORA_VISIBLE_WRITER
 #include "flora_common.glsl"
+#include "flora_ground.glsl"
 #include "terrain_shadow.glsl"
 
 layout(local_size_x = 64) in;
@@ -56,9 +57,12 @@ void main() {
 
 	FloraInstance instance = floraInstances[index];
 	FloraModel model = floraModels[instance.info.x];
-	vec3 foot = instance.positionScale.xyz;
+	// Where it stands now: settled with the sand, or uprooted and lying (flora_ground.comp).
+	FloraPose pose = floraGroundPose(index, instance);
+	vec3 planted = instance.positionScale.xyz;
+	vec3 foot = pose.pivot;
 	float scale = instance.positionScale.w;
-	vec3 centre = foot + floraRotate(instance.rotation, model.bounds.xyz * scale);
+	vec3 centre = floraPosePoint(pose, planted, planted + floraRotate(instance.rotation, model.bounds.xyz * scale));
 	// A margin for the wind.
 	float radius = model.bounds.w * scale * 1.08 + 0.1;
 	float height = model.shape.x * scale;
@@ -70,7 +74,7 @@ void main() {
 	float fade = 1.0 - smoothstep(limit * 0.82, limit, distanceToEye - radius * 0.5);
 	if (fade > MIN_BAND && inFrustum(centre, radius)) {
 		vec3 sunDirection = normalize(G.sunDir.xyz);
-		vec3 top = foot + floraRotate(instance.rotation, vec3(0.0, model.crown.y, 0.0) * scale);
+		vec3 top = floraPosePoint(pose, planted, planted + floraRotate(instance.rotation, vec3(0.0, model.crown.y, 0.0) * scale));
 		float footShadow = terrainSunShadow(foot + vec3(0.0, min(0.3, height * 0.5), 0.0), vec3(0.0, 1.0, 0.0));
 		float topShadow = grass ? footShadow : terrainSunShadow(top, sunDirection);
 		uint shading = floraPackTerrainShadow(footShadow, topShadow);
