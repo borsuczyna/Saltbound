@@ -10,7 +10,7 @@
 struct SandParticle {
 	vec4 position;  // xyz world (m), w = sand volume carried (m^3), 0 = free slot
 	vec4 velocity;  // xyz (m/s), w = state (see SAND_PARTICLE_STATE_*)
-	vec4 extra;     // owner defined (moisture, age, contact normal ...)
+	vec4 extra;     // x = moisture (0..1, set at emission); yzw owner defined (age, contact normal ...)
 };
 
 const float SAND_PARTICLE_STATE_FREE = 0.0;
@@ -40,6 +40,23 @@ layout(std430, set=0, binding=98) readonly buffer SandParticleControl {
 	vec4 bounds[8];     // owner defined (e.g. occupied sphere bounds for shadows)
 	uint words[1000];
 } sandParticleControl;
+
+#ifdef SAND_PARTICLES_WRITABLE
+// Reserves `count` consecutive ring-buffer slots and returns the first one. Slot i of the
+// reservation is (first + i) % capacity. Any system may emit (clumps release into it, spills ...).
+uint sandParticleAllocate(uint count) {
+	return atomicAdd(sandParticleControl.emitHead, count) % sandParticleControl.capacity;
+}
+
+// Writes one new flying particle. `moisture` (0..1) decides cohesion and colour of the sand.
+void sandParticleEmit(uint index, vec3 position, float volume, vec3 velocity, float moisture) {
+	SandParticle particle;
+	particle.position = vec4(position, volume);
+	particle.velocity = vec4(velocity, SAND_PARTICLE_STATE_FLYING);
+	particle.extra = vec4(moisture, 0.0, 0.0, 0.0);
+	sandParticles.particle[index % sandParticleControl.capacity] = particle;
+}
+#endif
 
 // Sun visibility through airborne / sliding sand at a world position (1 = unshadowed).
 float sandParticleSunVisibility(vec3 worldPos, vec3 sunDir) {
