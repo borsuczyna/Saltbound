@@ -32,8 +32,8 @@ void main() {
 	vec3 indirect = atmoShIrradiance(n);
 	float f = fresnelSchlickRoughness(max(dot(n,view),0.0),0.035,rough);
 	vec3 specular = f*ptSky(reflection);
-	if (ptEnabled()) {
-		indirect = ptDiffuse(p,hit.normal,0.0);
+	if (ptEnabled()) indirect = cachedAmbient(p,n);
+	if (glossyEnabled()) {
 		specular = ptStoneSpecular(p,hit.normal,n,view,rough);
 	}
 	vec3 color = albedo*(1.0-f)*(indirect + direct*nl/PBR_PI)

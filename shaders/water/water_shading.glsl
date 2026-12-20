@@ -28,7 +28,7 @@ vec3 waterReflectedRadiance(WaterSurfaceInput surface) {
 	vec3 reflected = reflect(-surface.viewDir, surface.normal);
 	// Trace the actual reflection direction (including downward rays on
 	// waves). Skip the emitting water interface on the first segment.
-	if (ptEnabled() && surface.distanceToCamera < 32.0) {
+	if (glossyEnabled() && surface.distanceToCamera < 32.0) {
 		vec3 hitLight = ptRadiance(surface.position + surface.normal*0.018,reflected,false,2.0);
 		float fade = smoothstep(23.0,32.0,surface.distanceToCamera);
 		return mix(hitLight,ptSky(reflected),fade);

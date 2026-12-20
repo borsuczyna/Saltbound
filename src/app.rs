@@ -159,7 +159,7 @@ impl App {
 			let fps = running.stats_frames as f32 / running.stats_timer;
 			if running.game.show_stats {
 				running.window.set_title(&format!(
-					"Saltbound b{} | {:.0} fps ({:.2} ms) | sand {:.0}% | sun {:.0} deg | exposure {:.2} | view {} | PT {} | rock {}",
+					"Saltbound b{} | {:.0} fps ({:.2} ms) | sand {:.0}% | sun {:.0} deg | exposure {:.2} | view {} | RTGI {} | rock {}",
 					BUILD_STAMP % 100000,
 					fps,
 					1000.0 / fps,

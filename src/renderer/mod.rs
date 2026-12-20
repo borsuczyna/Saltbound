@@ -55,6 +55,7 @@ pub struct FrameInput {
 	pub exposure: f32,
 	pub debug_mode: u32,
 	pub path_trace: bool,
+	pub glossy_rays: bool,
 	pub rock: Option<Vec3>,
 	pub tool: ToolCommand,
 	pub sand_fill: f32,
@@ -220,6 +221,7 @@ impl Renderer {
 			ocean_time_scale: 1.0,
 			debug_mode: 0,
 			path_trace: false,
+			glossy_rays: false,
 			rock: None,
 			surface_height_at_camera: 0.0,
 			jitter_ndc: [0.0, 0.0], // ---- A5 ----

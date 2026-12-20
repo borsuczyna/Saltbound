@@ -49,6 +49,7 @@ pub struct GlobalsInput {
 	pub ocean_time_scale: f32,
 	pub debug_mode: u32,
 	pub path_trace: bool,
+	pub glossy_rays: bool,
 	pub rock: Option<Vec3>,
 	pub surface_height_at_camera: f32,
 	/// ---- A5 ---- sub-pixel TAA jitter in NDC units (0 when TAA is off).
@@ -89,7 +90,7 @@ impl Globals {
 				input.ocean_time_scale,
 			],
 			atmosphere: [6360.0, 6460.0, 16000.0, 0.3],
-			trace: [input.path_trace as u32 as f32, 0.0, 0.0, 0.0],
+			trace: [input.path_trace as u32 as f32, input.glossy_rays as u32 as f32, 0.0, 0.0],
 			rock: input.rock.map_or([0.0; 4], |p| [p.x, p.y, p.z, 1.0]),
 			misc: [
 				input.debug_mode as f32,

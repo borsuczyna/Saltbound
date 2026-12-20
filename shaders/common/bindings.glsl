@@ -16,7 +16,7 @@ layout(set=0, binding=0, std140) uniform Globals {
     vec4 oceanCfg;   // x,y,z = tile length (m) of FFT cascade 0,1,2 ; w = ocean time scale
     vec4 atmo;       // x = planet radius km, y = atmosphere top radius km, z = aerial LUT max dist (m), w = ground albedo
     vec4 misc;       // x = debug mode, y = jitter.x (ndc), z = jitter.y (ndc), w = water surface Y at camera
-    vec4 tracing;    // x = hybrid path tracing enabled
+    vec4 tracing;    // x = cached RTGI, y = optional glossy paths
     vec4 rock;       // xyz = optional reference boulder centre, w = enabled
 } G;
 
@@ -78,7 +78,7 @@ layout(set=0, binding=40, rgba16f) uniform image2D iPostB;
 // (bindings 41-49 reserved for A1, none used)
 
 // ---- A4 ----
-layout(set=0, binding=70, rgba16f) uniform image2D iLightCache;  // terrain irradiance cache: rgb = outgoing radiance, a = wide sky visibility
+layout(set=0, binding=70, rgba16f) uniform image2D iLightCache;  // 2x2 atlas: outgoing, indirect, snapshot, tile flags
 layout(set=0, binding=71) uniform sampler2D uLightCache;
 // ---- A5 ---- (TAA, reserved range 80-89)
 layout(set=0, binding=80) uniform sampler2D uTaaHistory;    // previous resolved HDR (rgb), a = linear depth

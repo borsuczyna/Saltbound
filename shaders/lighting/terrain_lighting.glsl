@@ -7,6 +7,7 @@
 #define TERRAIN_LIGHTING_GLSL
 
 #include "terrain_common.glsl"
+#include "cache_lookup.glsl"
 
 const vec3 CACHE_SAND_ALBEDO = vec3(0.60, 0.52, 0.41);
 const float CACHE_TEXEL = 1.0 / 256.0;
@@ -20,19 +21,21 @@ vec3 lightCacheAlbedo(float moisture) {
 }
 
 // Wide cross-shaped blur of the cache (about 4 m radius) to approximate a hemisphere integral.
+vec4 outgoingLight(vec2 uv) { return lightPage(uv,0.0); }
+
 vec4 sampleLightCache(vec2 worldXZ) {
 	vec2 uv = worldToUv(worldXZ);
 	vec2 spread = vec2(3.0 * CACHE_TEXEL);
-	vec4 sum = texture(uLightCache, uv) * 2.0;
+	vec4 sum = outgoingLight(uv) * 2.0;
 
-	sum += texture(uLightCache, uv + vec2(spread.x, 0.0));
-	sum += texture(uLightCache, uv - vec2(spread.x, 0.0));
-	sum += texture(uLightCache, uv + vec2(0.0, spread.y));
-	sum += texture(uLightCache, uv - vec2(0.0, spread.y));
-	sum += texture(uLightCache, uv + spread * 2.0) * 0.5;
-	sum += texture(uLightCache, uv - spread * 2.0) * 0.5;
-	sum += texture(uLightCache, uv + vec2(spread.x, -spread.y) * 2.0) * 0.5;
-	sum += texture(uLightCache, uv - vec2(spread.x, -spread.y) * 2.0) * 0.5;
+	sum += outgoingLight(uv + vec2(spread.x, 0.0));
+	sum += outgoingLight(uv - vec2(spread.x, 0.0));
+	sum += outgoingLight(uv + vec2(0.0, spread.y));
+	sum += outgoingLight(uv - vec2(0.0, spread.y));
+	sum += outgoingLight(uv + spread * 2.0) * 0.5;
+	sum += outgoingLight(uv - spread * 2.0) * 0.5;
+	sum += outgoingLight(uv + vec2(spread.x, -spread.y) * 2.0) * 0.5;
+	sum += outgoingLight(uv - vec2(spread.x, -spread.y) * 2.0) * 0.5;
 
 	return sum / 8.0;
 }
@@ -47,6 +50,12 @@ vec3 multiBounceOcclusion(float visibility, vec3 albedo) {
 }
 
 vec3 terrainIndirect(vec3 worldPos, vec3 normal, vec3 albedo, float ao) {
+	if (G.tracing.x > 0.5) {
+		vec4 gi = lightPage(worldToUv(worldPos.xz),1.0);
+		// AO and the traced hemisphere overlap. Avoid counting occlusion twice.
+		float visible = min(ao,gi.a);
+		return albedo * (atmoShIrradiance(normal)*multiBounceOcclusion(visible,albedo) + gi.rgb);
+	}
 	vec4 cache = sampleLightCache(worldPos.xz);
 	float visibility = max(ao * mix(0.75, 1.0, cache.a), MIN_SKY_VISIBILITY);
 

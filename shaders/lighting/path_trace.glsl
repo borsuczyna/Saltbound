@@ -7,14 +7,9 @@
 #include "pbr.glsl"
 #include "sand_noise.glsl"
 
-const float PT_LIMIT = 32.0;
-const int PT_SKY = 0, PT_BED = 1, PT_ROCK = 2, PT_SAND = 3, PT_WATER = 4;
-struct PathHit {
-	float t;
-	int kind;
-	vec3 normal;
-};
-
+#include "rock_geometry.glsl"
+#include "cache_lookup.glsl"
+bool glossyEnabled() { return G.tracing.x > 0.5 && G.tracing.y > 0.5; }
 bool ptEnabled() { return G.tracing.x > 0.5; }
 
 vec2 ptRandom(float dimension) {
@@ -29,33 +24,6 @@ vec3 ptCosine(vec3 n, vec2 xi) {
 	vec3 tangent = normalize(cross(abs(n.y) < 0.98 ? vec3(0,1,0) : vec3(1,0,0), n));
 	float a = 6.2831853 * xi.y;
 	return sqrt(xi.x) * (cos(a)*tangent + sin(a)*cross(n,tangent)) + sqrt(1.0-xi.x)*n;
-}
-
-void ptEllipsoid(inout PathHit h, vec3 o, vec3 d, vec3 centre, vec3 radii, int kind) {
-	vec3 p = (o - centre) / radii;
-	vec3 v = d / radii;
-	float a = dot(v,v), b = dot(p,v);
-	float delta = b*b - a*(dot(p,p) - 1.0);
-	if (delta <= 0.0) return;
-	float t = (-b - sqrt(delta)) / a;
-	if (t <= 0.003 || t >= h.t) return;
-	h = PathHit(t, kind, normalize((p+t*v)/radii));
-}
-
-// Share the exact same silhouette between primary, reflection and shadow rays.
-void ptRock(inout PathHit h, vec3 o, vec3 d) {
-	if (G.rock.w < 0.5) return;
-	vec3 c = G.rock.xyz;
-	ptEllipsoid(h,o,d,c,vec3(0.91,0.66,0.78),PT_ROCK);
-	ptEllipsoid(h,o,d,c+vec3(0.49,-0.10,0.22),vec3(0.67,0.49,0.59),PT_ROCK);
-	ptEllipsoid(h,o,d,c+vec3(-0.31,0.14,-0.19),vec3(0.60,0.61,0.52),PT_ROCK);
-}
-
-float ptRockVisibility(vec3 o, vec3 d) {
-	if (G.rock.w < 0.5) return 1.0;
-	PathHit h = PathHit(PT_LIMIT, PT_SKY, vec3(0));
-	ptRock(h,o,d);
-	return h.kind == PT_SKY ? 1.0 : 0.0;
 }
 
 vec2 ptUV(vec3 p) { return p.xz / G.sim.x + 0.5; }
@@ -152,7 +120,7 @@ vec3 ptRadiance(vec3 o, vec3 d, bool includeWater, float dimension) {
 		float vis = cosine > 0.0 ? ptSunVisibility(next,sun) : 0.0;
 		if (h.kind == PT_WATER) {
 			float f = fresnelSchlickScalar(dot(n,-d),0.02);
-			vec3 bed = textureLod(uLightCache,uv,0.0).rgb;
+			vec3 bed = lightPage(uv,0.0).rgb;
 			vec3 tr = exp(-vec3(0.60,0.22,0.15)*textureLod(uW,uv,0.0).r);
 			result += weight*((1.0-f)*bed*tr + vis*irradiance*specularGgx(n,-d,sun,0.19,0.02));
 			weight *= f;
@@ -197,8 +165,4 @@ vec3 ptStoneSpecular(vec3 p, vec3 geom, vec3 n, vec3 view, float rough) {
 	return (f*g2/g1)*ptRadiance(p+geom*0.014,d,true,6.0);
 }
 
-vec3 ptDiffuse(vec3 p, vec3 n, float dimension) {
-	vec3 d = ptCosine(n,ptRandom(dimension));
-	return ptRadiance(p+n*0.025,d,true,dimension+1.0);
-}
 #endif
