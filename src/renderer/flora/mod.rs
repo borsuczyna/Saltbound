@@ -9,8 +9,9 @@
 //!    (`flora_ground.comp`, `broken`),
 //! 4. every instance is culled for the view and the sun and sorted into the draws of its model
 //!    and level (`flora_cull.comp`),
-//! 5. the plants are drawn into layer 0 of the shadow map, and the rocks into layer 1 when they
-//!    or the projection changed (`sun_shadow_rocks.vert/frag`).
+//! 5. the plants are drawn into layer 0 of the shadow map; the rocks keep layers 1 and 2 with
+//!    their own projection and are only redrawn where one moved, or band by band when that
+//!    projection changed (`rock_shadow.rs`, `sun_shadow_rocks.vert/frag`).
 //!
 //! After the opaque pass (`record_draw`) the plants are drawn into the same targets with two
 //! indexed indirect calls (meshes, grass). See docs/flora.md.
@@ -22,6 +23,7 @@ mod draws;
 pub mod gpu_layout;
 mod pipelines;
 mod resources;
+mod rock_shadow;
 mod shadow_fit;
 
 use ash::vk;
@@ -30,7 +32,8 @@ use glam::{Vec2, Vec3};
 use super::targets::RenderTargets;
 use super::{FrameInput, Renderer};
 use crate::config::FloraSettings;
-use crate::sim::dispatch::{push, Dispatcher};
+use crate::renderer::rocks::RockBounds;
+use crate::sim::dispatch::{push, push_full, Dispatcher};
 use crate::vulkan::commands::{memory_barrier, transition_raw};
 use crate::vulkan::upload::fill_image;
 use crate::vulkan::VulkanContext;
@@ -40,7 +43,8 @@ use broken::BrokenReadback;
 use draws::{DrawLayout, DrawRange};
 use gpu_layout::{gpu_instance, gpu_model, FrameHeader, BEND_CELLS, BEND_CELL_SIZE, MAX_INSTANCES, MAX_MODELS};
 use pipelines::FloraPipelines;
-use shadow_fit::{fit_shadow, frustum_planes, ShadowFit};
+use rock_shadow::{RockShadowJob, RockShadowLayers, ROCK_SNAPPING};
+use shadow_fit::{fit_shadow, frustum_planes, ShadowFit, PLANT_SNAPPING};
 
 pub use resources::FloraResources;
 
@@ -65,8 +69,8 @@ pub struct FloraRenderer {
 	layout: Option<DrawLayout>,
 	instance_count: u32,
 	geometry_uploaded: bool,
-	/// Projection the rock layer was drawn with, None when it must be redrawn.
-	rock_fit: Option<ShadowFit>,
+	/// What the rock layers of the shadow map hold and what to redraw.
+	rock_shadow: RockShadowLayers,
 	previous_feet: Option<Vec3>,
 	gust_drift: f32,
 }
@@ -80,15 +84,20 @@ impl FloraRenderer {
 			layout: None,
 			instance_count: 0,
 			geometry_uploaded: false,
-			rock_fit: None,
+			rock_shadow: RockShadowLayers::default(),
 			previous_feet: None,
 			gust_drift: 0.0,
 		}
 	}
 
-	/// The rocks moved or were replaced: their layer of the shadow map is redrawn.
+	/// The rocks were replaced: their layers of the shadow map are redrawn entirely.
 	pub fn invalidate_rocks(&mut self) {
-		self.rock_fit = None;
+		self.rock_shadow.invalidate();
+	}
+
+	/// Rocks moved: their shadow is redrawn where they were and where they are.
+	pub fn rocks_moved(&mut self, moved: &[RockBounds]) {
+		self.rock_shadow.rocks_moved(moved);
 	}
 
 	/// Uploads the geometry (first call), the instances and the canopy map. Blocking; the device
@@ -118,7 +127,7 @@ impl FloraRenderer {
 			self.resources.resize_shadow(context, pool, resolution);
 			replaced = true;
 		}
-		self.rock_fit = None;
+		self.rock_shadow.invalidate();
 
 		let mut plants = planting.plants.clone();
 		plants.sort_by_key(|plant| plant.model);
@@ -147,6 +156,7 @@ impl FloraRenderer {
 		self.gust_drift = (self.gust_drift + input.dt * GUST_SPEED * force) % 10_000.0;
 		let wind = crate::world::dunes::WIND_DIRECTION.normalize();
 		let camera = input.camera_position;
+		let (rock_layer_index, rock_view_proj) = self.rock_shadow.front().unwrap_or((rock_shadow::ROCK_LAYERS[0], fit.view_proj));
 		let corner = ((Vec2::new(camera.x, camera.z) / BEND_CELL_SIZE).floor() - Vec2::splat(BEND_CELLS as f32 * 0.5)) * BEND_CELL_SIZE;
 		FrameHeader {
 			shadow_view_proj: fit.view_proj.to_cols_array(),
@@ -161,6 +171,8 @@ impl FloraRenderer {
 			player_velocity: [velocity.x, velocity.y, velocity.z, PLAYER_HEIGHT],
 			counts: [self.instance_count as f32, MAX_MODELS as f32, SHADOW_LEVEL_DISTANCE, settings.shadow_level.min(2) as f32],
 			grass: [GRASS_NEAR, settings.grass_distance, if settings.grass_shadows { GRASS_SHADOW_DISTANCE } else { 0.0 }, 0.0],
+			rock_shadow_view_proj: rock_view_proj.to_cols_array(),
+			rock_shadow: [rock_layer_index as f32, 0.0, 0.0, 0.0],
 		}
 	}
 
@@ -177,8 +189,17 @@ impl FloraRenderer {
 		let settings = input.flora;
 		let active = settings.enabled && self.instance_count > 0 && self.layout.is_some();
 		let forward = -input.view.inverse().z_axis.truncate();
-		let fit = fit_shadow(input.camera_position, forward, input.sun_direction, settings.shadow_extent, self.resources.shadow.resolution);
+		let resolution = self.resources.shadow.resolution;
+		let fit = fit_shadow(input.camera_position, forward, input.sun_direction, settings.shadow_extent, resolution, PLANT_SNAPPING);
 		let rock_layer = settings.enabled && settings.shadows && input.rock.is_some();
+		// Decided before the frame state is written: it names the finished rock layer.
+		let rock_jobs = if rock_layer {
+			let rock_fit = fit_shadow(input.camera_position, forward, input.sun_direction, settings.shadow_extent, resolution, ROCK_SNAPPING);
+			self.rock_shadow.plan(rock_fit, resolution)
+		} else {
+			self.rock_shadow.invalidate();
+			Vec::new()
+		};
 		let header = self.header(input, &fit, rock_layer, active, frame_index);
 
 		let mut bytes = bytemuck::bytes_of(&header).to_vec();
@@ -210,16 +231,14 @@ impl FloraRenderer {
 				dispatcher.gpu_mark("plant_shadows");
 			}
 		}
-		if rock_layer && self.rock_fit != Some(fit) {
-			self.record_rock_shadows(dispatcher, variant);
-			dispatcher.gpu_mark("rock_shadows");
-			self.rock_fit = Some(fit);
-		} else if !rock_layer {
-			self.rock_fit = None;
+		for job in &rock_jobs {
+			self.record_rock_shadows(dispatcher, variant, job);
 		}
+		dispatcher.gpu_mark("rock_shadows");
 	}
 
-	fn begin_shadow_layer(&self, context: &VulkanContext, command_buffer: vk::CommandBuffer, layer: usize) {
+	/// Starts depth-only rendering into one layer, cleared (`clear`) or keeping what it holds.
+	fn begin_shadow_layer(&self, context: &VulkanContext, command_buffer: vk::CommandBuffer, layer: usize, clear: bool) {
 		let shadow = &self.resources.shadow;
 		transition_raw(
 			context,
@@ -232,9 +251,9 @@ impl FloraRenderer {
 		let depth = vk::RenderingAttachmentInfo::default()
 			.image_view(shadow.layers[layer])
 			.image_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
-			.load_op(vk::AttachmentLoadOp::CLEAR)
+			.load_op(if clear { vk::AttachmentLoadOp::CLEAR } else { vk::AttachmentLoadOp::LOAD })
 			.store_op(vk::AttachmentStoreOp::STORE)
-			.clear_value(vk::ClearValue { depth_stencil: vk::ClearDepthStencilValue { depth: 1.0, stencil: 0 } });
+			.clear_value(vk::ClearValue { depth_stencil: FAR_DEPTH });
 		let extent = vk::Extent2D { width: shadow.resolution, height: shadow.resolution };
 		let info = vk::RenderingInfo::default()
 			.render_area(vk::Rect2D { offset: vk::Offset2D::default(), extent })
@@ -271,20 +290,39 @@ impl FloraRenderer {
 	fn record_plant_shadows(&self, dispatcher: &Dispatcher, variant: usize) {
 		let Some(layout) = &self.layout else { return };
 		let context = dispatcher.context;
-		self.begin_shadow_layer(context, dispatcher.command_buffer, 0);
+		self.begin_shadow_layer(context, dispatcher.command_buffer, 0, true);
 		self.draw_indirect(dispatcher, variant, self.pipelines.shadow_meshes, layout.shadow_meshes());
 		self.draw_indirect(dispatcher, variant, self.pipelines.shadow_grass, layout.shadow_grass());
 		self.end_shadow_layer(context, dispatcher.command_buffer, 0);
 	}
 
-	fn record_rock_shadows(&self, dispatcher: &Dispatcher, variant: usize) {
+	/// The rocks into the rectangles of one job, each cleared first (scissored draws).
+	fn record_rock_shadows(&self, dispatcher: &Dispatcher, variant: usize, job: &RockShadowJob) {
 		let context = dispatcher.context;
-		self.begin_shadow_layer(context, dispatcher.command_buffer, 1);
-		let none = push([0.0; 4], [0.0; 4]);
-		dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.pipelines.shadow_rocks, variant, &none);
+		let command_buffer = dispatcher.command_buffer;
+		let layer = job.layer as usize;
+		self.begin_shadow_layer(context, command_buffer, layer, false);
+		let [c0, c1, c2, c3] = job.view_proj.to_cols_array_2d();
+		dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.pipelines.shadow_rocks, variant, &push_full(c0, c1, c2, c3));
 		let instances = crate::renderer::rocks::MAX_INSTANCES as u32;
-		unsafe { context.device.cmd_draw(dispatcher.command_buffer, crate::renderer::rocks::PROXY_VERTICES, instances, 0, 0) };
-		self.end_shadow_layer(context, dispatcher.command_buffer, 1);
+		for rect in &job.rects {
+			let area = vk::Rect2D {
+				offset: vk::Offset2D { x: rect.x0 as i32, y: rect.y0 as i32 },
+				extent: vk::Extent2D { width: rect.x1 - rect.x0, height: rect.y1 - rect.y0 },
+			};
+			let clear = vk::ClearAttachment {
+				aspect_mask: vk::ImageAspectFlags::DEPTH,
+				color_attachment: 0,
+				clear_value: vk::ClearValue { depth_stencil: FAR_DEPTH },
+			};
+			let clear_rect = vk::ClearRect { rect: area, base_array_layer: 0, layer_count: 1 };
+			unsafe {
+				context.device.cmd_set_scissor(command_buffer, 0, &[area]);
+				context.device.cmd_clear_attachments(command_buffer, &[clear], &[clear_rect]);
+				context.device.cmd_draw(command_buffer, crate::renderer::rocks::PROXY_VERTICES, instances, 0, 0);
+			}
+		}
+		self.end_shadow_layer(context, command_buffer, layer);
 	}
 
 	/// The plants into the opaque targets, after the opaque pass (depth test against it).
@@ -328,6 +366,9 @@ impl FloraRenderer {
 		self.resources.destroy(context);
 	}
 }
+
+/// Depth of "nothing here": lit.
+const FAR_DEPTH: vk::ClearDepthStencilValue = vk::ClearDepthStencilValue { depth: 1.0, stencil: 0 };
 
 fn layer_range(layer: usize) -> vk::ImageSubresourceRange {
 	vk::ImageSubresourceRange {

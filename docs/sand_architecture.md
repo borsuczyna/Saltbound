@@ -203,7 +203,9 @@ Representation:
 - 8 archetypes (pillow_cross, split_boulder, egg_block, slab, wedge, tafoni, loaf, cobble) built
   from ellipsoid lobes, a rounded random polytope (flat weathered faces), a flat base, lumps,
   pits and joint cracks (`shaders/rocks/rock_shape.glsl`). Each is baked once into a 128^3 tile
-  of an r16f distance atlas (512 x 256 x 128, local box [-1, 1]^3, `rock_bake.comp`).
+  of an r16f distance atlas (512 x 256 x 128, local box [-1, 1]^3, `rock_bake.comp`). Right after,
+  `rock_surface_bake.comp` stores per archetype and wetness texel the local surface point seen from
+  the centre and its normal (binding 215, `rock_surface.glsl`), so no pass marches for them per frame.
 - Up to 64 instances: archetype + quaternion + uniform scale + material parameters
   (`RockInstance`, 64 B). Placement is deterministic (`placement.rs`): composed groups for the
   presets plus a power-law scatter, embedded 10-30 % of their height in the sand.
@@ -213,12 +215,14 @@ Representation:
   traced in `rock_field.frag`, which writes the exact depth.
 
 Frame order (`src/renderer/frame.rs`):
-1. `rocks_prepare` (before the sim): upload of pending instances, one-time bake, world / sun
-   acceleration grids (`rock_grid.comp`, every frame), sim-grid rock height map
-   (`rock_height_map.comp`, only after an upload or a terrain reset).
+1. `rocks_prepare` (before the sim): upload of pending instances, one-time bakes, world / sun
+   acceleration grids (`rock_grid.comp`, every frame), the solid map (`solid_map.comp`) only when
+   a rock moved, started or stopped counting as moving, or after a replacement or terrain reset
+   (`src/renderer/rocks/pose_changes.rs` compares each upload with the previous one).
 2. sim (unchanged).
 3. `rocks_wetness` (after the sim): per-instance octahedral wetness maps follow the water
-   (`rock_wetness.comp`): wet below the water surface plus run-up, drying with tau = 14 s.
+   (`rock_wetness.comp`, from the baked surface points): wet below the water surface plus run-up,
+   drying with tau = 14 s.
 4. opaque pass: rock proxies after the terrain.
 
 Shared GLSL API (`shaders/common/rock_field.glsl`, include it anywhere after `bindings.glsl`):
@@ -237,7 +241,8 @@ Shared GLSL API (`shaders/common/rock_field.glsl`, include it anywhere after `bi
 
 Bindings: 120 field buffer (archetypes + instances), 121 grids, 122 / 123 distance atlas
 (sampler / image), 124 / 125 sim-grid height map (r top, g bottom, b water bed, a coverage),
-126 / 127 wetness atlas. 128-129 are reserved. The Globals UBO is unchanged (`G.rock.w` = enabled).
+126 / 127 wetness atlas, 215 baked surface (local point + normal per archetype and wetness
+texel, `rock_surface.glsl`). 128-129 are reserved. The Globals UBO is unchanged (`G.rock.w` = enabled).
 
 Water hook (NOT applied, the water shaders belong to the water engineer). Rocks become
 obstacles in the shallow-water solver with three one-line edits, proposed in

@@ -71,10 +71,13 @@ pub struct FrameHeader {
 	pub player_velocity: [f32; 4],
 	pub counts: [f32; 4],
 	pub grass: [f32; 4],
+	/// Projection of the finished rock layer (rock_shadow.rs), and its layer in `rock_shadow.x`.
+	pub rock_shadow_view_proj: [f32; 16],
+	pub rock_shadow: [f32; 4],
 }
 
 pub const HEADER_SIZE: u64 = std::mem::size_of::<FrameHeader>() as u64;
-const _: () = assert!(HEADER_SIZE == 320);
+const _: () = assert!(HEADER_SIZE == 400);
 
 pub fn kind_code(kind: PlantKind) -> u32 {
 	match kind {

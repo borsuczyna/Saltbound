@@ -36,6 +36,8 @@ layout(std430, set=0, binding=184) readonly buffer FloraFrameBuffer {
 	vec4 playerVelocity;   // xyz = velocity of the feet (m/s), w = body height (m)
 	vec4 counts;           // x = instances, y = models, z = distance where shadows drop to level 2, w = shadow level nearer
 	vec4 grass;            // x = near tussock distance, y = grass draw distance, z = grass shadow distance, w = unused
+	mat4 rockShadowViewProj; // world -> clip space of the finished rock layer (its own, coarser projection)
+	vec4 rockShadow;       // x = shadow map layer holding the finished rocks (1 or 2), yzw = unused
 	FloraDraw draws[];
 } floraFrame;
 

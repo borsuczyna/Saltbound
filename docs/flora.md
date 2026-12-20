@@ -60,9 +60,9 @@ Bindings (see `shaders/common/bindings.glsl`):
 | 181 | instances: foot + scale, rotation, model, seed (sorted by model) |
 | 182 | models: bounds, crown, height, swing, stiffness, first draw slots, level height |
 | 183 | visible list: (instance, dither band + level + heightfield sun visibility) |
-| 184 | frame state (`flora_frame.glsl`: shadow projection, frustum, levels, wind, bend window, player) followed by the indexed indirect draws |
+| 184 | frame state (`flora_frame.glsl`: shadow projection, frustum, levels, wind, bend window, player, projection and layer of the finished rock shadow) followed by the indexed indirect draws |
 | 185 | bend field, 128 x 128 cells of 25 cm around the camera, toroidal; two springs per cell (wind, feet and rocks; the swash) |
-| 186 | `uSunShadow`, the sun shadow map (D16, layer 0 plants, layer 1 rocks) |
+| 186 | `uSunShadow`, the sun shadow map (D16, layer 0 plants, layers 1 and 2 rocks: one finished, one being rebuilt) |
 | 187 | `uFloraCanopy`, canopy cover and heights over the domain (RGBA8 256^2) |
 | 188 | how each plant stands on the ground (`flora_ground.glsl`): foot now, rooted, uprooted or fallen apart, toppling direction, angle and rate, fall velocity |
 | 189 | free (impostors) |
@@ -87,8 +87,10 @@ Per frame, before the simulation (`FloraRenderer::record_prepare`):
    least 1) and 2 beyond 30 m. Entries are appended with atomics into the range of their draw. The heightfield's
    sun visibility at foot and top is stored in the entry, so dunes shade plants for free;
 5. the plants are drawn into the plant layer of the shadow map (depth only, slope-scaled bias),
-   and the rock proxies into the rock layer (`sun_shadow_rocks.vert/frag` march the distance
-   field along the sunlight) whenever the rocks or the projection changed.
+   and the rock proxies into a rock layer (`sun_shadow_rocks.vert/frag` march the distance field
+   along the sunlight) only where needed (`rock_shadow.rs`): where a rock moved (scissored to its
+   old and new footprint), and when the rocks' own projection steps, one eighth of the rows per
+   frame into the other rock layer, which becomes the sampled one when finished.
 
 After the opaque pass, `record_draw` draws all meshes with one `vkCmdDrawIndexedIndirect` (every
 model and level) and the grass with another, into the HDR and ambient targets with the opaque
@@ -147,8 +149,11 @@ fog.
 One orthographic map along the sun, 64 m across on Ultra (56 / 48 / 40 m on High / Medium / Low;
 2048^2, 2048^2, 1536^2, 1024^2 texels: 3.1 cm per texel on Ultra), centred a third of its size
 ahead of the camera. The centre snaps to 64-texel steps in the light's plane and 8 m along the
-sun, the sun direction is quantised: no shimmering, and the rock layer is redrawn only when the
-projection steps or rocks move. The depth range grows as the sun sinks so that a 16 m palm still
+sun, the sun direction is quantised (1/1024): no shimmering. The rocks use the same size with a
+coarser projection of their own (128-texel steps, sun in 1/512), passed with the frame state
+(`rockShadowViewProj`, layer `rockShadow.x`): resting rocks cost nothing, a thrown rock redraws
+its footprint, and a projection step rebuilds the other rock layer in 8 bands while the finished
+one stays in use. The depth range grows as the sun sinks so that a 16 m palm still
 casts onto the edge of the map. Lookups: normal offset (more at grazing light), five bilinear
 comparisons (about 3 texels of penumbra); beyond the map the canopy map stands in for the plants.
 
@@ -229,7 +234,7 @@ detail (level switch scale), sun shadows, grass shadows, shadow area, wind.
 |---|---|
 | bend (two springs, water lookups) + ground (9 sand lookups per low plant) + cull (~1.5k plants, up to 16k tussocks) | < 0.08 ms |
 | shadow map, plant layer (2048^2, ~40 palms at LOD1 (~7.5k triangles) + shrubs + near grass) | 0.3-0.5 ms |
-| rock layer (only when the projection steps or rocks move) | ~0.1 ms when redrawn |
+| rock layers (footprints of moved rocks; 1/8 of a full redraw per frame while the rock projection steps) | ~0 at rest, ~1 ms per rebuild band |
 | view: meshes (~0.8-1.2 M triangles: ~10-15 palms at LOD0 within 20 m) + grass (~0.15 M) with two-sided leaf shading, scanned bark | 1.0-1.7 ms |
 | shadow lookups added to terrain, water, rocks, GI | ~0.1-0.2 ms |
 

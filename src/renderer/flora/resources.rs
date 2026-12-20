@@ -1,6 +1,6 @@
 //! GPU buffers and images of the vegetation (bindings 180-188, 202-204, 206): plant geometry, instances,
 //! models, the visible list, the frame state with the indirect draws, the bend field, the sun shadow
-//! map (two layers: plants, rocks), the canopy map, how each plant stands on the ground, the
+//! map (three layers: plants, two of rocks), the canopy map, how each plant stands on the ground, the
 //! photographed palm bark and the plants that fell apart this frame.
 
 use ash::vk;
@@ -17,7 +17,8 @@ use crate::vulkan::{Buffer, Image, VulkanContext};
 use crate::world::flora::broken::BROKEN_BYTES;
 
 pub const SHADOW_FORMAT: vk::Format = vk::Format::D16_UNORM;
-pub const SHADOW_LAYERS: u32 = 2;
+/// Plants, then two rock layers (one finished, one rebuilt, see rock_shadow.rs).
+pub const SHADOW_LAYERS: u32 = 3;
 /// Bytes of an empty geometry buffer, before the plants are generated.
 const PLACEHOLDER_SIZE: u64 = 256;
 
