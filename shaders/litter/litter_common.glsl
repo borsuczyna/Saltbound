@@ -18,13 +18,19 @@ layout(set=0, binding=195, rg16f) uniform image2D iLitterWash;
 
 #define LITTER_MAX_PER_MESH 1024u
 #define LITTER_DRIFT_SCALE 10000.0
+// vec4 per drawn item: (position, scale), rotation, (kind, variant, wetness, mode), drape.
+#define LITTER_INSTANCE_VEC4 4u
+// Pieces whose ground was dug away, reported per frame at most (litter_support.glsl).
+#define LITTER_FALL_SLOTS 8u
 
-// Written by the litter passes, read by the indirect draws and the CPU (pick answer).
+// Written by the litter passes, read by the indirect draws and the CPU (pick answer, fallen pieces).
 layout(std430, set=0, binding=197) buffer LitterDraw {
 	uvec4 args[LITTER_MESH_COUNT]; // VkDrawIndirectCommand per mesh
 	uint drift[4];                 // x litter washed off (1e-4 items), y taken up by the wrack this frame
 	vec4 pick[4];                  // litter_pick: (position, scale), rotation, (kind, variant, key bits, found), (distance)
-	vec4 instances[];              // 3 vec4 per drawn item, LITTER_MAX_PER_MESH per mesh
+	uint fallen[4];                // x pieces that lost their ground this frame (zeroed before the cull)
+	vec4 fallenPieces[LITTER_FALL_SLOTS * 3u]; // per piece: (mesh origin, scale), rotation, (kind, variant, key bits, 1)
+	vec4 instances[];              // LITTER_INSTANCE_VEC4 per drawn item, LITTER_MAX_PER_MESH per mesh
 } uLitterDraw;
 
 // The procedural meshes (src/world/ground_cover/litter_mesh.rs).

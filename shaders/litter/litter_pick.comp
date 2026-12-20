@@ -17,8 +17,7 @@ shared uint wBest;
 // Distance along the ray (origin o, unit direction d) to the box of a pose, or -1.
 float litterHit(vec3 o, vec3 d, LitterPose pose) {
 	vec4 inverse = vec4(-pose.q.xyz, pose.q.w);
-	vec3 origin = pose.c.w == LITTER_DRAPED ? vec3(pose.a.x, pose.centre.y - 0.5 * pose.bounds.y, pose.a.z) : pose.a.xyz;
-	vec3 lo = litterRotate(inverse, o - origin);
+	vec3 lo = litterRotate(inverse, o - pose.a.xyz);
 	vec3 ld = litterRotate(inverse, d);
 	// Small and flat pieces are easier to take than their exact box.
 	vec3 pad = vec3(0.03, 0.04, 0.03);
@@ -78,9 +77,7 @@ void main() {
 		return;
 	}
 	if ((wBest & 63u) == index) {
-		// The origin of the mesh in the world, also of a draped piece (whose a.y is an offset).
-		vec3 origin = pose.c.w == LITTER_DRAPED ? vec3(pose.a.x, pose.centre.y - 0.5 * pose.bounds.y, pose.a.z) : pose.a.xyz;
-		uLitterDraw.pick[0] = vec4(origin, pose.a.w);
+		uLitterDraw.pick[0] = pose.a;
 		uLitterDraw.pick[1] = pose.q;
 		uLitterDraw.pick[2] = vec4(float(item.kind), float(item.variant), uintBitsToFloat(item.key), 1.0);
 		uLitterDraw.pick[3] = vec4(t, pose.c.w, pose.c.z, 0.0);

@@ -171,17 +171,34 @@ pieces (curved shells), coconuts (egg with three ridges) and whole fronds (rachi
    ground under the palms fills again over about an hour.
 3. `litter_cull` (layers 0-2 and the loose pieces): items within reach (draw distance x 1, 1.3, 2 for
    the three grids), not taken, not buried under new sand, in the view, appended to the instance list
-   of their mesh; `litter_settle` clamps the indirect counts.
+   of their mesh (four vec4 each); stiff pieces whose ground was dug away are reported (see "Dug from
+   under"); `litter_settle` clamps the indirect counts.
 4. `litter_pick` (one workgroup): the view ray against the boxes of the items around the aimed
    ground point; the nearest within reach is read back two frames later.
 5. `record_draw` (after the opaque pass, LOAD): 26 indirect draws, vertex pulling.
 
-Stiff pieces lie on the plane through the ground under their ends; draped ones (leaflets, fronds)
-follow the surface vertex by vertex. They are lit like the beach: sun through the heightfield and
+Every piece lies on the plane of its supports (`litter_support.glsl`): along each of its axes it
+bridges a dip from end to end, and over a hump it lies on the middle and on the side that tilts it
+least, so a piece whose end lost its ground stays level on the rest. Stiff pieces are rigid on that
+plane. Draped ones (leaflets, fronds) also sag gently into the dips under them, vertex by vertex in
+litter.vert: they follow the ground where it lies close under the plane, never pass through it,
+and sag at most 1.5 cm (leaflets) or 5 cm (fronds) below the plane: a frond over a dug hole keeps
+its shape instead of folding into it. They are lit like the beach: sun through the heightfield and
 rock shadows, `sunShadowVisibility(p, n)` for plants, GI or sky ambient, water above them; thin
 leaves are two-sided with a little translucency. The terrain gets the contact shadow and occlusion
 of the larger pieces (`litterContact`) and, beyond the reach of the meshes, patches of leaf colour
 (`litterPatches`).
+
+### Dug from under
+
+When the ground is dug away from under a stiff piece (chip, twig, husk, branch, coconut) within
+10 m of the camera, `litter_cull` reports it: at one of seven points under it (middle, ends, half
+way, sides) the drawn surface lies more than 3.5 cm below the plane it rests on, where the main
+sand grid is more than 2 cm below the undisturbed beach (a dug hole, not a natural hollow). Up to
+8 pieces a frame go into `LitterDraw.fallenPieces`, read back with the pick answer. The CPU
+(`GroundCover::drop_undermined`) inserts each key into the taken table once and puts a light body
+where the piece lay, exactly like a picked piece but left free: it falls, tips or rolls into the
+hole. Leaves (too light to matter) stay on the plane; leaflets and fronds drape.
 
 ### Picking up
 
@@ -217,6 +234,9 @@ past 75 m. BC compression keeps the cache footprint at 3 bytes per texel. Expect
 - Frozen loose pieces (beyond `max_bodies`) cannot be picked up again.
 - Litter bodies do not print into the sand (the sand body maps follow rocks only).
 - Very light pieces (a single leaflet) get a minimum body mass of 30 g.
+- A piece is reported as undermined only when the hole reaches one of its seven sample points;
+  pieces farther than 10 m from the camera wait until the camera comes near. Pieces that fell into
+  a hole count against `max_bodies` like picked ones (the oldest resting body is frozen).
 - The scans are broadleaf forest floors graded to the island; none shows dry palm leaflets, which
   come only from the litter meshes. The repeat of Ground023 is not published (2 m assumed).
 - The parallax shifts the fetch, not the depth: leaves do not occlude meshes or cast shadows into the
