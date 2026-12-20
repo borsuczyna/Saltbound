@@ -1,0 +1,110 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/sand/detail.wgsl (pick)
+//
+// Which tiles need work in this step: where a tool works, a body moves or was placed, the main
+// grid handed something over (RG32_HIDDEN), the sand still slides, the water runs (every fourth
+// step with four times the time where nothing else happens) or the trail of a stone grows. The
+// list goes to uRelief.jobs, its length to uRelief.args (refine and store run indirect).
+//
+// Dispatch: ceil(tiles / 8) squared.
+
+#include "relief_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// Did the main grid leave something for the fine relief near this tile?
+bool handedOver(vec2 centre, float side) {
+	float span = rDomain() / float(rMainTiles());
+	float reach = 0.5 * side + 2.6 * rCell() + 3.0 * rTexel();
+	ivec2 a = max(ivec2(floor((centre - reach + 0.5 * rDomain()) / span)), ivec2(0));
+	ivec2 b = min(ivec2(floor((centre + reach + 0.5 * rDomain()) / span)), ivec2(rMainTiles() - 1));
+	for (int z = a.y; z <= b.y; z++) {
+		for (int x = a.x; x <= b.x; x++) {
+			if (uSandTiles.hidden[z * rMainTiles() + x] != 0u) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+void main() {
+	ivec2 s = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(s, ivec2(rTiles())))) {
+		return;
+	}
+	uint slot = uint(s.y * rTiles() + s.x);
+	ivec2 tile = reliefTileAt(s);
+	bool stones = atomicExchange(uRelief.marks[slot], 0u) != 0u;
+	atomicAnd(uRelief.state[slot], ~SAND_RELIEF_RUN);
+	uint state = uRelief.state[slot];
+	bool content = (state & SAND_RELIEF_CONTENT) != 0u;
+	float side = float(SAND_RELIEF_SIDE) * rTexel();
+	vec2 centre = reliefTileCentre(tile);
+	uint job = 0u;
+	bool mapped = all(lessThan(abs(centre - rCentre()), vec2(0.5 * rMapped() - side)));
+	if (mapped && (rSettle() || (state & SAND_RELIEF_NEW) != 0u)) {
+		bool near = false;
+		for (int k = 0; k < 64 && rBodies(); k++) {
+			vec2 o = ((vec2(float(k & 7), float(k >> 3)) + 0.5) / 8.0 - 0.5) * 1.5 * side;
+			near = near || reliefLowestUnderside(reliefBodyUv(centre + o)) < 0.5;
+		}
+		if (near) {
+			job |= SAND_JOB_NOW | SAND_JOB_EMBED;
+		}
+		atomicAnd(uRelief.state[slot], ~SAND_RELIEF_NEW);
+	}
+	for (uint k = 0u; k < sandOpCount(); k++) {
+		if (sandOpDistance(k, centre) < sandOpB(k).w + 0.7072 * side + 0.02) {
+			job |= SAND_JOB_NOW | SAND_JOB_TOOL;
+		}
+	}
+	for (uint k = 0u; k < pMoverCount(); k++) {
+		vec4 m = uSimParams.movers[k];
+		if (distance(m.xz, centre) < m.w + 0.7072 * side && m.y - m.w < reliefHeightLinear(reliefUv(centre)) + 0.5) {
+			job |= SAND_JOB_NOW;
+		}
+	}
+	if (handedOver(centre, side)) {
+		job |= SAND_JOB_NOW | SAND_JOB_HIDDEN;
+	}
+	for (int k = 0; k < 9; k++) {
+		ivec2 t = tile + ivec2(k % 3, k / 3) - 1;
+		if (reliefInWindow(t) && (uRelief.state[reliefSlotOf(t)] & SAND_RELIEF_LIVE) != 0u) {
+			job |= SAND_JOB_NOW;
+		}
+	}
+	if (content || stones || job != 0u) {
+		float depth = 0.0;
+		float slid = 0.0;
+		for (int k = 0; k < 5; k++) {
+			vec2 o = k == 4 ? vec2(0.0) : (vec2(float(k & 1), float((k >> 1) & 1)) - 0.5) * side;
+			vec2 uv = reliefUv(centre + o);
+			depth = max(depth, sampleDepth(uv));
+			slid = max(slid, abs(reliefHeightLinear(uv) - reliefHeightOldLinear(uv)));
+		}
+		// Every tile of a trail draws it in this step, with the same trail and time, wet or dry.
+		if (stones) {
+			job |= SAND_JOB_STONES | SAND_JOB_NOW;
+		}
+		if (content && slid > 2.0e-4) {
+			job |= SAND_JOB_NOW;
+		}
+		if (depth > 0.0006) {
+			job |= SAND_JOB_WET;
+			// Slow work is done every fourth step with four times the time.
+			if ((job & SAND_JOB_NOW) == 0u && ((s.x + 2 * s.y + int(rFrame())) & 3) != 0) {
+				return;
+			}
+		}
+	}
+	if ((job & (SAND_JOB_NOW | SAND_JOB_WET)) == 0u) {
+		return;
+	}
+	uint place = atomicAdd(uRelief.args[0], 1u);
+	if (place < rMaxJobs()) {
+		uRelief.jobs[place] = slot | job;
+		atomicOr(uRelief.state[slot], SAND_RELIEF_RUN);
+	}
+}

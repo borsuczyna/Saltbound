@@ -52,6 +52,7 @@ pub fn sources<'a>(
 		taa_output: &targets.taa_output,
 		// ---- /A5 ----
 		sand: &sim.sand,
+		relief: &sim.relief,
 		// ---- Simulation core ----
 		sim_params: &sim.params,
 		sand_tiles: &sim.sand_tiles,

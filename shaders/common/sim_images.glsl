@@ -25,16 +25,18 @@
 #define R32_SEEPAGE 6         // m/s of ground water welling up (+) or soaking in (-)
 
 // ---- rg32f ---- (sampled and storage slots differ: the surface has one storage slot per mip)
-#define SIM_RG32_SAMPLED 4
-#define SIM_RG32_STORAGE 9
+#define SIM_RG32_SAMPLED 5
+#define SIM_RG32_STORAGE 10
 #define RG32_FREE 0           // level and depth of the free water around solids
 #define RG32_BASE 1           // drawn surface before the fronts get their faces
 #define RG32_ORIGIN 2         // undisturbed height, distance to the mean shoreline (positive inland)
 #define RG32_SURFACE 3        // drawn surface (level, depth), SURFACE_MIPS levels
 #define RG32_SURFACE_MIP(m) (3 + (m))
+#define RG32_HIDDEN 4         // sand grid, change in this step: r by tools (the fine relief shows or cancels it), g by sliding
+#define RG32_HIDDEN_STORE 9   // its storage slot
 
 // ---- rgba16f ----
-#define SIM_RGBA16_COUNT 14
+#define SIM_RGBA16_COUNT 15
 #define RGBA16_FOAM 0         // pair: foam, entrained air, turbidity, wet line on solids
 #define RGBA16_ZONE 2         // pair: per front block, where faces go (premultiplied)
 #define RGBA16_ROLLER 4       // pair: per front block, roller velocity, strength, coverage
@@ -46,6 +48,8 @@
 #define RGBA16_SOLIDS 12      // top, resting top, negated moving bottom, bottom
 #define RGBA16_BODIES 13      // body map (sand grid, at most 2048): undersides of resting (r) and moving (g)
                               // bodies above the origin, b origin minus the top of fixed bodies; 1000 = none
+#define RGBA16_BODIES_FINE 14 // fine body map around the visitor, texel for texel like the fine relief at half its
+                              // side: r underside of all bodies above the origin, g origin minus the top of fixed ones
 
 // Pair bits of the parity mask.
 #define PAIR_WATER 0

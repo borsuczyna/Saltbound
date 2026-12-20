@@ -5,8 +5,13 @@ use ash::vk;
 use super::dispatch::{push, Dispatcher};
 use super::images::GridSizes;
 use super::params::{record_params, SimParams};
-use super::sand::{SandFrame, SandSystem};
+use super::sand::footsteps::{Footing, FootstepTracker};
+use super::sand::pour::SandPour;
+use super::sand::{SandFrame, SandResources, SandSystem};
+use super::sand_grid::tools::SandMound;
 use super::sand_grid::{self, SandGrid};
+use super::sand_relief::resources::ReliefResources;
+use super::sand_relief::SandRelief;
 use super::tools::ToolCommand;
 use super::water::{self, SeaInput, Water};
 use crate::config::SimSettings;
@@ -33,15 +38,21 @@ impl Parity {
 	}
 }
 
-/// Scene state the sand system needs besides the tool.
+/// What the visitor and the bodies do to the sand in this frame, besides the tool.
+#[derive(Clone, Copy, Default)]
+pub struct SandPlan<'a> {
+	/// The feet: prints in the sand.
+	pub footing: Footing,
+	/// Heaps laid down and hollows taken out (craters).
+	pub mounds: &'a [SandMound],
+}
+
+/// GPU resources the sand stages record with.
 pub struct SandScene<'a> {
-	pub player_feet: glam::Vec3,
-	/// The player walks on the ground: feet leave prints in the sand.
-	pub player_walking: bool,
-	/// Rocks: resting contacts and imprints of moving rocks.
-	pub rocks: &'a crate::world::rocks::sand_contact::RockSandFrame,
-	pub resources: &'a super::sand::SandResources,
-	pub pour: Option<super::sand::pour::SandPour>,
+	pub resources: &'a SandResources,
+	pub relief: &'a ReliefResources,
+	/// Sand set flying this frame (debug pour, craters).
+	pub launches: &'a [SandPour],
 }
 
 pub struct Simulation {
@@ -49,6 +60,9 @@ pub struct Simulation {
 	pub sand: SandSystem,
 	/// The main sand grid over the whole domain.
 	pub sand_grid: SandGrid,
+	/// The fine relief around the visitor.
+	pub relief: SandRelief,
+	footsteps: FootstepTracker,
 	pub water: Water,
 	pub parity: Parity,
 	pub settings: SimSettings,
@@ -73,8 +87,10 @@ impl Simulation {
 		};
 		Self {
 			pipelines,
-			sand: SandSystem::new(context, descriptors, sizes.sand, domain_size),
+			sand: SandSystem::new(context, descriptors),
 			sand_grid: SandGrid::new(context, descriptors, sizes, domain_size),
+			relief: SandRelief::new(context, descriptors, sizes.sand, domain_size),
+			footsteps: FootstepTracker::default(),
 			water: Water::new(context, descriptors, sizes, domain_size),
 			parity: Parity::default(),
 			settings,
@@ -100,16 +116,37 @@ impl Simulation {
 		self.water.observe(counters);
 	}
 
-	/// Plans the frame: the water's substeps, the sand's tools and movers, and all parameters of the
-	/// simulation core. Call before the globals are written: the drift blend goes there.
-	pub fn plan(&mut self, frame_dt: f32, environment: &crate::environment::Environment, tool: &ToolCommand) {
+	/// Plans the frame: the water's substeps, the window of the fine relief, the sand's tools,
+	/// prints and movers, and all parameters of the simulation core. Call before the globals are
+	/// written: the drift blend and the relief window go there.
+	pub fn plan(&mut self, frame_dt: f32, environment: &crate::environment::Environment, tool: &ToolCommand, sand: &SandPlan) {
 		let sea = SeaInput::new(self.settings, environment);
 		self.water.plan(frame_dt, &sea, &mut self.params);
-		// Inside the sand detail window the detail stamps edit the sand (sand_detail_stamp.comp);
-		// grabbing is handled by the sand clump system (src/sim/sand/clump.rs).
-		let outside_detail = !super::sand::detail_stamps::detail_handles_tool(tool, &self.sand.window);
+		let feet = sand.footing.feet;
+		self.relief.follow(glam::Vec2::new(feet.x, feet.z));
+		self.relief.scroll();
+		// Grabbing is the sand in hand (src/sim/sand/clump.rs); every other tool, the prints and the
+		// heaps are operations of the main grid and the fine relief alike.
+		let tools = &mut self.sand_grid.tools;
+		tools.brush(tool);
+		for print in self.footsteps.update(&sand.footing, frame_dt) {
+			tools.stamp(&print);
+		}
+		for mound in sand.mounds {
+			tools.mound(mound);
+		}
 		let settings = self.settings;
-		self.sand_grid.plan(frame_dt, &settings, water::SEA_LEVEL, tool, outside_detail, &mut self.params);
+		let window = &self.relief.window;
+		let (centre, mapped) = (window.centre(), window.mapped);
+		let settle = self.sand_grid.settling();
+		let bodies = self.sand_grid.plan(frame_dt, &settings, water::SEA_LEVEL, centre, mapped, &mut self.params);
+		let dt = self.params.sand.a[3];
+		self.relief.plan(dt, settle, bodies, &mut self.params);
+	}
+
+	/// `G.detail`: centre and size of the fine relief.
+	pub fn relief_globals(&self) -> [f32; 4] {
+		self.relief.window.globals()
 	}
 
 	/// Takes in new poses of rocks (all of them, or the ones that moved).
@@ -135,26 +172,27 @@ impl Simulation {
 
 		self.water.record(dispatcher, self.parity.variant(), &mut self.parity.sim, mark);
 		// The sand moves after the water: the bed load of this frame's flow, the ground water it
-		// soaks into, and the seepage the water takes in on its next step.
+		// soaks into, and the seepage the water takes in on its next step. Sand the fine relief cut
+		// last step arrives in transit; the half written in this step starts empty.
+		self.relief.record_transit_clear(dispatcher, sand_scene.relief);
 		self.sand_grid.record(dispatcher, self.parity.variant(), &mut self.parity.sim, tiles_buffer, mark);
 		debug_assert_eq!(self.parity.sim, expected, "the frame swapped other pairs than drawn_parity predicts");
 		self.frames_recorded += 1;
 
-		// Detail window, clumps and particles work on the final coarse terrain of the frame.
+		// Held sand and grains work on the main grid of this step; their changes reach the fine
+		// relief, which refines last, as the hand-over of its tiles.
 		let sand_frame = SandFrame {
 			dispatcher,
 			variant: self.parity.variant(),
 			frame_dt,
 			tool,
-			window: &self.sand.window,
-			player_feet: sand_scene.player_feet,
-			player_walking: sand_scene.player_walking,
-			rocks: sand_scene.rocks,
 			resources: sand_scene.resources,
-			pour: sand_scene.pour,
+			launches: sand_scene.launches,
 		};
-		self.sand.stages.record(&sand_frame, mark);
-		self.sand.window.mark_synced();
+		self.sand.record(&sand_frame, mark);
+		self.relief.record(dispatcher, self.parity.variant(), self.parity.sim, sand_scene.relief);
+		mark("sand_relief");
+		self.sand.record_fields(&sand_frame, mark);
 
 		// Caustics are refreshed at half rate; the pattern changes smoothly enough.
 		if self.frames_recorded % 2 == 0 {
@@ -173,11 +211,13 @@ impl Simulation {
 		dispatcher.compute_default(self.pipelines.readback_pack, self.parity.variant(), &constants, [side, side, 1]);
 	}
 
-	/// Rebuilds the sand grid and the detail window from the uploaded heights and starts the water
+	/// Rebuilds the sand grid and the fine relief from the uploaded heights and starts the water
 	/// anew (after the island is replaced).
 	pub fn reset_sand(&mut self) {
 		self.sand.reset();
 		self.sand_grid.reset();
+		self.relief.reset();
+		self.footsteps.reset();
 		self.water.reset();
 	}
 
@@ -193,6 +233,7 @@ impl Simulation {
 	pub fn destroy(&self, context: &VulkanContext) {
 		self.sand.destroy(context);
 		self.sand_grid.destroy(context);
+		self.relief.destroy(context);
 		self.water.destroy(context);
 		let pipelines = &self.pipelines;
 		for pipeline in [pipelines.caustics, pipelines.readback_pack] {

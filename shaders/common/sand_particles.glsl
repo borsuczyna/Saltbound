@@ -69,14 +69,14 @@ layout(std430, set=0, binding=98) readonly buffer SandParticleControl {
 // words[] (byte offset of words[k] = 160 + 4 k; the CPU mirrors these in particle_buffers.rs):
 const uint SAND_WORD_SIMULATE_ARGS = 0u;       // uvec3 dispatch over [0, active)
 const uint SAND_WORD_GATHER_ARGS = 4u;         // uvec3 dispatch over the survivors
-const uint SAND_WORD_DETAIL_DEPOSIT_ARGS = 8u; // uvec3 dispatch over the detail deposit box
-const uint SAND_WORD_COARSE_DEPOSIT_ARGS = 12u;// uvec3 dispatch over the coarse deposit box
+// words 8..11 are free
+const uint SAND_WORD_COARSE_DEPOSIT_ARGS = 12u;// uvec3 dispatch over the box of changed cells
 const uint SAND_WORD_ACTIVE = 16u;             // particles processed this frame
 const uint SAND_WORD_SURVIVORS = 17u;          // particles kept alive this frame
 const uint SAND_WORD_RESIDUE = 18u;            // residue particles kept this frame
 const uint SAND_WORD_RESIDUE_PREVIOUS = 19u;   // residue population of the previous frame
-const uint SAND_WORD_DETAIL_BOX = 20u;         // min x, min y, max x, max y (global detail texels)
-const uint SAND_WORD_COARSE_BOX = 24u;         // min x, min y, max x, max y (sim cells)
+const uint SAND_WORD_APPLY_BOX = 20u;          // the box of changed cells the deposit apply pass of this frame works on
+const uint SAND_WORD_COARSE_BOX = 24u;         // min x, min y, max x, max y (cells of the main grid changed, sand_deposit.glsl)
 const uint SAND_WORD_SUN_BOUNDS = 28u;         // ordered floats: min u, max u, min v, max v, min d, max d
 const uint SAND_WORD_EMITTED_VOLUME = 36u;     // statistics, fixed point 1e-9 m^3 (wraps)
 const uint SAND_WORD_DEPOSITED_VOLUME = 37u;

@@ -1,0 +1,49 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/sand/detail.wgsl (save)
+//
+// The window moves: a tile that leaves it is kept in the bank, 16 bit per texel, if anything is in
+// it, together with how much the waves had wiped there when it left (restore takes off what they
+// did meanwhile). A full bank overwrites the oldest tile.
+//
+// Dispatch: one workgroup per move (uRelief.moves).
+
+#include "relief_common.glsl"
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+shared uint wPlace;
+
+void main() {
+	uint index = gl_LocalInvocationIndex;
+	ivec2 tile = uRelief.moves[gl_WorkGroupID.x].xy;
+	if (index == 0u) {
+		wPlace = 0u;
+		int page = reliefPage(tile);
+		uint state = uRelief.state[reliefSlotOf(tile)];
+		if (page >= 0 && (state & SAND_RELIEF_CONTENT) != 0u) {
+			uint place = atomicAdd(uBank.head, 1u) % rBankSize();
+			uint before = uint(uBank.owner[place].x);
+			if (before > 0u && uBank.pages[before - 1u] == place + 1u) {
+				uBank.pages[before - 1u] = 0u;
+			}
+			uBank.pages[page] = place + 1u;
+			vec2 centre = reliefTileCentre(tile);
+			float wiped = sampleGround(reliefUv(centre)).z;
+			uBank.owner[place] = vec2(float(page + 1) + ((state & SAND_RELIEF_NEW) != 0u ? 0.5 : 0.0), wiped);
+			wPlace = place + 1u;
+		}
+	}
+	barrier();
+	uint place = wPlace;
+	if (place == 0u) {
+		return;
+	}
+	ivec2 first = (tile & ivec2(rTiles() - 1)) * SAND_RELIEF_SIDE;
+	for (uint k = index; k < 512u; k += 256u) {
+		ivec2 t = first + ivec2(int(k % 16u) * 2, int(k / 16u));
+		int a = int(round(clamp(imageLoad(iSandRelief[0], t).x / SAND_RELIEF_QUANTUM, -32767.0, 32767.0)));
+		int b = int(round(clamp(imageLoad(iSandRelief[0], t + ivec2(1, 0)).x / SAND_RELIEF_QUANTUM, -32767.0, 32767.0)));
+		uBank.bank[(place - 1u) * 512u + k] = (uint(a) & 0xffffu) | (uint(b) << 16u);
+	}
+}

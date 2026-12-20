@@ -74,15 +74,13 @@ pub struct FrameInput {
 	pub show_hud: bool,
 	/// World XZ position the CPU terrain mirror window should be centred on.
 	pub window_center: Vec2,
-	/// Player feet position (world), drives footprints and the sand detail window.
-	pub player_feet: Vec3,
-	/// The player walks on the ground (not flying, swimming or in the air): feet leave prints.
-	pub player_walking: bool,
+	/// The visitor's feet: prints in the sand, and where the fine relief lies.
+	pub footing: crate::sim::sand::footsteps::Footing,
 	pub surface_height: f32,
-	/// Debug pour of sand particles released this frame.
-	pub sand_pour: Option<crate::sim::sand::pour::SandPour>,
-	/// Rocks: resting contacts and imprints of moving rocks for the sand detail editing.
-	pub rock_sand: crate::world::rocks::sand_contact::RockSandFrame,
+	/// Sand set flying this frame: the debug pour and the sand thrown out of craters.
+	pub sand_launches: Vec<crate::sim::sand::pour::SandPour>,
+	/// Heaps laid down and hollows taken out of the sand (craters).
+	pub sand_mounds: Vec<crate::sim::sand_grid::tools::SandMound>,
 	/// Body physics: questions about sand and water for the GPU probes.
 	pub probe_questions: crate::physics::probe_port::ProbeQuestions,
 }

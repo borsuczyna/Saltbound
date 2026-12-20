@@ -8,17 +8,17 @@
 //!   volume into a hashed XZ grid; the layer thickness gives a pressure gradient (spreading,
 //!   piling at the angle of repose) and the landing height for flying sand. No neighbour
 //!   search, no tunnelling, stable at the frame step.
-//! - Sand at rest on the sand joins the heightfield through the deposit images, which this
-//!   system applies (and clears) before the detail RESOLVE. Sand at rest on the rock stays as a
-//!   capped residue layer.
+//! - Sand at rest on the sand joins the main grid and the fine relief through the change images
+//!   (`shaders/common/sand_deposit.glsl`), which this system applies (and clears) before the fine
+//!   relief works. Sand at rest on the rock stays as a capped residue layer.
 //!
-//! Frame: clear grids -> [debug pour] -> prepare -> splat layer -> simulate (+ compaction)
-//! -> finalize -> gather (+ shadow map) -> light -> apply deposits (detail, coarse).
+//! Frame: clear grids -> [launches] -> prepare -> splat layer -> simulate (+ compaction)
+//! -> finalize -> gather (+ shadow map) -> light -> apply the changes of the sand.
 
 use ash::vk;
 
 use super::particle_buffers::{
-	COARSE_DEPOSIT_ARGS_OFFSET, DETAIL_DEPOSIT_ARGS_OFFSET, GATHER_ARGS_OFFSET, SIMULATE_ARGS_OFFSET,
+	COARSE_DEPOSIT_ARGS_OFFSET, GATHER_ARGS_OFFSET, SIMULATE_ARGS_OFFSET,
 };
 use super::pour::SandPour;
 use super::SandFrame;
@@ -87,8 +87,8 @@ impl ParticleSystem {
 		resources.particle_buffers.record_clear(context, dispatcher.command_buffer);
 		memory_barrier(context, dispatcher.command_buffer);
 
-		if let Some(pour) = &frame.pour {
-			self.record_pour(frame, pour);
+		for launch in frame.launches {
+			self.record_pour(frame, launch);
 		}
 
 		let none = push([0.0; 4], [0.0; 4]);
@@ -107,8 +107,7 @@ impl ParticleSystem {
 		self.dispatch_indirect(frame, pipelines.gather, &push([SHADOW_DENSITY, 0.0, 0.0, 0.0], [0.0; 4]), GATHER_ARGS_OFFSET);
 		self.dispatch_indirect(frame, pipelines.light, &none, GATHER_ARGS_OFFSET);
 
-		self.dispatch_indirect(frame, pipelines.deposit, &push([0.0; 4], [0.0; 4]), DETAIL_DEPOSIT_ARGS_OFFSET);
-		self.dispatch_indirect(frame, pipelines.deposit, &push([1.0, 0.0, 0.0, 0.0], [0.0; 4]), COARSE_DEPOSIT_ARGS_OFFSET);
+		self.dispatch_indirect(frame, pipelines.deposit, &none, COARSE_DEPOSIT_ARGS_OFFSET);
 	}
 
 	fn record_pour(&self, frame: &SandFrame, pour: &SandPour) {

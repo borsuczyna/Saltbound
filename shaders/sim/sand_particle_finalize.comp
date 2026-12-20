@@ -2,7 +2,8 @@
 // Closes the simulation of the frame (one invocation): publishes the survivor count (alive
 // particles now live in slots [0, alive) once gathered), the indirect draw and the indirect
 // dispatches of the gather / light and deposit-apply passes, and the frame of the sun-space
-// shadow map fitted around the survivors.
+// shadow map fitted around the survivors. The box of cells changed since the last finalize (by
+// grains and by held sand cut out before the particles) goes to the apply pass and starts anew.
 //
 // Push constants: p0 = (typical particle radius (m), 0, 0, 0)
 // Dispatch: 1 x 1 x 1.
@@ -48,8 +49,14 @@ void main() {
 	sandParticleControl.emitHead = alive;
 	sandParticleControl.drawIndirect = uvec4(alive * 6u, 1u, 0u, 0u);
 	writeArgs(SAND_WORD_GATHER_ARGS, uvec3((alive + GATHER_GROUP_SIZE - 1u) / GATHER_GROUP_SIZE, 1u, 1u));
-	writeBoxArgs(SAND_WORD_DETAIL_DEPOSIT_ARGS, SAND_WORD_DETAIL_BOX);
-	writeBoxArgs(SAND_WORD_COARSE_DEPOSIT_ARGS, SAND_WORD_COARSE_BOX);
+	for (uint index = 0u; index < 4u; index++) {
+		sandParticleControl.words[SAND_WORD_APPLY_BOX + index] = sandParticleControl.words[SAND_WORD_COARSE_BOX + index];
+	}
+	writeBoxArgs(SAND_WORD_COARSE_DEPOSIT_ARGS, SAND_WORD_APPLY_BOX);
+	sandParticleControl.words[SAND_WORD_COARSE_BOX + 0u] = 0xFFFFFFFFu;
+	sandParticleControl.words[SAND_WORD_COARSE_BOX + 1u] = 0xFFFFFFFFu;
+	sandParticleControl.words[SAND_WORD_COARSE_BOX + 2u] = 0u;
+	sandParticleControl.words[SAND_WORD_COARSE_BOX + 3u] = 0u;
 
 	if (alive == 0u) {
 		sandParticleControl.bounds[0] = vec4(0.0);

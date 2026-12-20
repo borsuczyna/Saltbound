@@ -1,0 +1,52 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/sand/detail.wgsl (store)
+//
+// Writes finished tiles from the fresh buffer into the relief texture and its mips. The height
+// changes of grains and held sand in the tile (iSandFineChange) are in it now.
+//
+// Dispatch: one workgroup per job, after relief_restore.comp (one per move) or indirect from
+// uRelief.args after relief_refine.comp.
+
+#include "relief_common.glsl"
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+void main() {
+	uint index = gl_LocalInvocationIndex;
+	uint group = gl_WorkGroupID.x;
+	if (group >= rMaxJobs()) {
+		return;
+	}
+	int slot = int(uRelief.jobs[group] & 0xffffu);
+	ivec2 first = ivec2(slot % rTiles(), slot / rTiles()) * SAND_RELIEF_SIDE;
+	uint base = group * SAND_RELIEF_AREA;
+	for (uint k = index; k < SAND_RELIEF_AREA; k += 256u) {
+		ivec2 at = first + ivec2(int(k % 32u), int(k / 32u));
+		imageStore(iSandRelief[0], at, vec4(uFresh.fresh[base + k], 0.0, 0.0, 0.0));
+		imageStore(iSandFineChange, at, ivec4(0));
+	}
+	for (uint level = 1u; level < 4u; level++) {
+		uint side = 32u >> level;
+		if (index >= side * side) {
+			break;
+		}
+		uint step_ = 1u << level;
+		uvec2 t = uvec2(index % side, index / side);
+		float sum = 0.0;
+		for (uint j = 0u; j < step_; j++) {
+			for (uint i = 0u; i < step_; i++) {
+				sum += uFresh.fresh[base + (t.y * step_ + j) * 32u + t.x * step_ + i];
+			}
+		}
+		vec4 v = vec4(sum / float(step_ * step_), 0.0, 0.0, 0.0);
+		ivec2 at = (first >> ivec2(level)) + ivec2(t);
+		if (level == 1u) {
+			imageStore(iSandRelief[1], at, v);
+		} else if (level == 2u) {
+			imageStore(iSandRelief[2], at, v);
+		} else {
+			imageStore(iSandRelief[3], at, v);
+		}
+	}
+}

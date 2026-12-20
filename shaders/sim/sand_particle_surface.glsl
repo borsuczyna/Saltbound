@@ -1,11 +1,12 @@
 // Surfaces the sand particles move on: the rock field (rock_field.glsl, every instance) and the
 // sand heightfield (sandSurfaceHeight / sandSurfaceNormal), plus the procedural relief of the
 // rock that channels sliding sand into rivulets and holds a speckled residue in rough patches.
-// Requires: sand_detail.glsl.
+// Requires: sand_relief.glsl.
 #ifndef SAND_PARTICLE_SURFACE_GLSL
 #define SAND_PARTICLE_SURFACE_GLSL
 
-#include "sand_detail.glsl"
+#include "sand_relief.glsl"
+#include "terrain_height.glsl"
 #include "rock_field.glsl"
 
 // Rivulet channels: valleys of a noise stretched along the vertical, so on the flanks of the rock

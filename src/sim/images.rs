@@ -42,8 +42,9 @@ pub mod slot {
 	pub const RG32_BASE: usize = 1;
 	pub const RG32_ORIGIN: usize = 2;
 	pub const RG32_SURFACE: usize = 3;
-	pub const RG32_SAMPLED: usize = 4;
-	pub const RG32_STORAGE: usize = 9;
+	pub const RG32_HIDDEN: usize = 4;
+	pub const RG32_SAMPLED: usize = 5;
+	pub const RG32_STORAGE: usize = 10;
 
 	pub const RGBA16_FOAM: usize = 0;
 	pub const RGBA16_ZONE: usize = 2;
@@ -55,7 +56,8 @@ pub mod slot {
 	pub const RGBA16_RAFT: usize = 11;
 	pub const RGBA16_SOLIDS: usize = 12;
 	pub const RGBA16_BODIES: usize = 13;
-	pub const RGBA16_COUNT: usize = 14;
+	pub const RGBA16_BODIES_FINE: usize = 14;
+	pub const RGBA16_COUNT: usize = 15;
 }
 
 /// Bits of the parity mask, one per ping-pong pair (`PAIR_*` in `sim_images.glsl`).
@@ -128,7 +130,8 @@ fn usage() -> vk::ImageUsageFlags {
 }
 
 impl SimImages {
-	pub fn new(context: &VulkanContext, pool: vk::CommandPool, sizes: GridSizes) -> Self {
+	/// `fine_bodies`: texels per side of the fine body map (half the fine relief).
+	pub fn new(context: &VulkanContext, pool: vk::CommandPool, sizes: GridSizes, fine_bodies: u32) -> Self {
 		let make = |side: u32, format: vk::Format, mips: u32| {
 			let image = Image::new(context, &ImageDesc::new_2d(side, side, format, usage()).with_mips(mips));
 			let mip_views = (1..mips).map(|mip| mip_view(context, &image, mip)).collect();
@@ -167,6 +170,7 @@ impl SimImages {
 				make(water, rg32, 1),
 				make(ORIGIN_CELLS, rg32, 1),
 				make(water, rg32, SURFACE_MIPS),
+				make(sand, rg32, 1),
 			],
 			rgba16: vec![
 				make(water, rgba16, 1),
@@ -183,6 +187,7 @@ impl SimImages {
 				make(sizes.raft_blocks(), rgba16, 1),
 				make(water, rgba16, 1),
 				make(sand.min(BODY_CELLS), rgba16, 1),
+				make(fine_bodies, rgba16, 1),
 			],
 		};
 		debug_assert_eq!(images.rgba32.len(), slot::RGBA32_COUNT);
@@ -221,6 +226,8 @@ impl SimImages {
 			// An empty body map: no underside and no fixed top anywhere (swash BodyMaps clear value).
 			let no_bodies = vk::ClearColorValue { float32: [1000.0, 1000.0, 1000.0, 0.0] };
 			let bodies = &self.rgba16[slot::RGBA16_BODIES].image;
+			let fine = &self.rgba16[slot::RGBA16_BODIES_FINE].image;
+			let no_fine_bodies = vk::ClearColorValue { float32: [1000.0, 1000.0, 0.0, 0.0] };
 			unsafe {
 				context.device.cmd_clear_color_image(
 					command_buffer,
@@ -235,6 +242,13 @@ impl SimImages {
 					vk::ImageLayout::GENERAL,
 					&no_bodies,
 					&[bodies.subresource_range()],
+				);
+				context.device.cmd_clear_color_image(
+					command_buffer,
+					fine.image,
+					vk::ImageLayout::GENERAL,
+					&no_fine_bodies,
+					&[fine.subresource_range()],
 				);
 			}
 		});
@@ -282,7 +296,7 @@ impl SimImages {
 }
 
 /// A storage view of one mip level.
-fn mip_view(context: &VulkanContext, image: &Image, mip: u32) -> vk::ImageView {
+pub fn mip_view(context: &VulkanContext, image: &Image, mip: u32) -> vk::ImageView {
 	let info = vk::ImageViewCreateInfo::default()
 		.image(image.image)
 		.view_type(vk::ImageViewType::TYPE_2D)

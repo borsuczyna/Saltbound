@@ -6,13 +6,14 @@
 // writes its own cells: the result equals four passes over the whole grid. Both sides of a face
 // evaluate the same flux, so sand is neither made nor lost.
 //
-// Bodies: sand pressed below a body pushes out towards the edges of its print: the excess above its
-// underside (plus the bearing) supplies that pressure. Fixed bodies print nothing: the sand they
-// stand in is frozen (sandFrozen in sand_law.glsl).
-//
-// swash also keeps the sand a body displaces near the visitor in transit and hands it to its fine
-// relief; here the fine relief is the sand detail window (shaders/sim/sand_detail_*), which follows
-// this grid, so every body squeezes its sand out through the grid itself.
+// Bodies: sand pressed below a body pushes out towards the edges of its print. On the main grid the
+// excess above its underside (plus the bearing) supplies that pressure. Near the visitor, what
+// remains after the slides of a step stays in transit (uTransit), out of sight, and is put down
+// around the body over the next steps, ahead of a body that moves and beside it, never into the
+// furrow it leaves (sandAhead, sandOnward). It leaves the body only as transit and lands on open sand
+// no steeper than the angle of repose (sandLands). The fine relief cuts the exact print (see
+// shaders/sim/sand_relief) and hands what it cuts back to this grid through the same transit. Fixed
+// bodies print nothing: the sand they stand in is frozen (sandFrozen in sand_law.glsl).
 //
 // Shared by sand_init, sand_touch, sand_scan, sand_list and sand_evolve. Push constants: p3.w =
 // parity mask.
@@ -47,6 +48,30 @@ bool pWakeAll() { return uSimParams.sand.d.z > 0.5; }
 bool pSettle() { return uSimParams.sand.d.w > 0.5; }
 bool pBodies() { return uSimParams.sand.e.x > 0.5; }
 uint pMoverCount() { return uint(uSimParams.sand.e.y + 0.5); }
+vec2 pMap() { return uSimParams.sand.f.xy; }
+float pMapHalf() { return uSimParams.sand.f.z; }
+int pExcessWide() { return int(uSimParams.sand.f.w + 0.5); }
+// Half of the transit grid this step reads (the other one it writes).
+int pTransitIn() { return int(uSimParams.sand.g.x + 0.5); }
+bool pRelief() { return uSimParams.sand.g.y > 0.5; }
+
+// ---- Sand in transit ----
+
+// Two halves of a toroidal grid of excessWide^2 cells around the fine body map, in steps of
+// 1 / SAND_EXCESS metres over one cell (integer atomics, nothing is lost by rounding).
+layout(std430, set=0, binding=165) buffer SandTransit {
+	int excess[];
+} uTransit;
+
+const float SAND_EXCESS = 16777216.0;
+
+int sandExcessSlot(ivec2 c) {
+	int m = pExcessWide() - 1;
+	return (c.y & m) * pExcessWide() + (c.x & m);
+}
+
+int sandExcessIn(ivec2 c) { return uTransit.excess[pTransitIn() * pExcessWide() * pExcessWide() + sandExcessSlot(c)]; }
+int sandExcessOut(ivec2 c) { return (1 - pTransitIn()) * pExcessWide() * pExcessWide() + sandExcessSlot(c); }
 
 // ---- The grid ----
 
@@ -112,7 +137,14 @@ vec2 sandBodyAt(ivec2 c, vec2 uv) {
 	return vec2(low + beach + SAND_BEARING, beach - body.z);
 }
 
+// Is this the area where bodies cut exact prints? Sand below a body is kept in transit only here. It
+// is picked up again in a wider area, so that none is lost when the area moves on by up to a few
+// metres in one step.
+bool sandOnMap(vec2 p) { return pRelief() && pBodies() && all(lessThan(abs(p - pMap()), vec2(pMapHalf()))); }
+bool sandInTransit(vec2 p) { return pRelief() && all(lessThan(abs(p - pMap()), vec2(0.49 * float(pExcessWide()) * pDx()))); }
+
 // Nearest moving body that reaches p: its velocity over the ground (m/s) and reach (m), zero where none.
+// A body that has just been put down or is still sinking counts as moving for a moment (AFTERMATH).
 vec3 sandMoverAt(vec2 p) {
 	float best = 1.0e9;
 	vec3 found = vec3(0.0);
@@ -127,6 +159,9 @@ vec3 sandMoverAt(vec2 p) {
 	return found;
 }
 
+vec2 sandMotionAt(vec2 p) { return sandMoverAt(p).xy; }
+float sandReachAt(vec2 p) { return sandMoverAt(p).z; }
+
 // The one deliberate exception to "neither made nor lost". Sand that a body presses down packs in
 // part below it instead of being pushed out. Vesic (1973) sorts the failure of sand under a footing
 // by its density: dense sand heaves up beside it, loose sand fails by punching, where the footing
@@ -135,6 +170,28 @@ vec3 sandMoverAt(vec2 p) {
 // stamped. A unit of w takes SAND_PACKING times the reach of the body in metres of sinking.
 float sandPacks(float w) { return smoothstep(-0.8, 0.4, w); }
 const float SAND_PACKING = 0.12;
+
+// A body that is dragged through the sand pushes it ahead and aside, as a plough does (Sumner et al.,
+// "Animating sand, mud, and snow", 1999, move what a body displaces to the edge of its print; here
+// only to the edges it moves towards). Sand in transit that would land in the furrow behind a moving
+// body goes on with it: the direction it goes on in, zero where it lands here.
+vec2 sandOnward(vec2 p) {
+	for (uint k = 0u; k < pMoverCount(); k++) {
+		vec2 v = uSimParams.motions[k].xy;
+		float speed = length(v);
+		if (speed < 0.03) {
+			continue;
+		}
+		vec4 m = uSimParams.movers[k];
+		vec2 dir = v / speed;
+		vec2 d = p - m.xz;
+		float along = dot(d, dir);
+		if (along < 0.0 && along > -1.5 * m.w - 2.0 * pDx() && abs(d.x * dir.y - d.y * dir.x) < 0.8 * m.w) {
+			return dir;
+		}
+	}
+	return vec2(0.0);
+}
 
 // Slope of repose (tan) of the sand a body pushes out: loose, sheared through, 31 degrees.
 const float SAND_SPILL = 0.6;
@@ -193,6 +250,38 @@ SandAround sandAround(ivec2 c) {
 // lowest neighbour, including the flank of a body (Sumner et al., "Animating sand, mud, and snow", 1999).
 float sandSpillHeight(SandAround a) {
 	return min(a.low, a.top) + SAND_SPILL * pDx();
+}
+
+// How much of the transit lands on open sand. What cannot stand on the flank runs on to the lowest
+// open neighbour unless that lies higher still. In a blind pocket none lands, and a.step sends the
+// load back under the stone (end of sand_evolve.comp). Taken (negative) transit lands.
+int sandLandsWith(SandAround a, float h, int given) {
+	if (given <= 0) {
+		return given;
+	}
+	if (a.low > 1.0e8) {
+		return 0;
+	}
+	float room = max(sandSpillHeight(a), a.low) - h;
+	return min(int(floor(clamp(room, 0.0, float(given) / SAND_EXCESS) * SAND_EXCESS)), given);
+}
+
+int sandLands(ivec2 c, float h, int given) { return sandLandsWith(sandAround(c), h, given); }
+
+// Books `amount` (in units of SAND_EXCESS) as transit at cell c, the share `go` (0..1 per axis, signed
+// by direction) one cell further along each axis.
+void sandCarry(ivec2 c, int amount, vec2 go) {
+	int ax = int(float(amount) * min(abs(go.x), 1.0));
+	int az = int(float(amount) * min(abs(go.y), 1.0 - min(abs(go.x), 1.0)));
+	if (ax != 0) {
+		atomicAdd(uTransit.excess[sandExcessOut(c + ivec2(go.x > 0.0 ? 1 : -1, 0))], ax);
+	}
+	if (az != 0) {
+		atomicAdd(uTransit.excess[sandExcessOut(c + ivec2(0, go.y > 0.0 ? 1 : -1))], az);
+	}
+	if (amount - ax - az != 0) {
+		atomicAdd(uTransit.excess[sandExcessOut(c)], amount - ax - az);
+	}
 }
 
 #endif

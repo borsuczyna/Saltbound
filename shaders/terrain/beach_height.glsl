@@ -11,7 +11,7 @@ float sandDisplacement(vec2 worldXZ, vec2 cameraXZ) {
 	}
 
 	SandField field = sampleSandField(worldXZ);
-	float relief = detailReliefScale(sandDetailAux(worldXZ));
+	float relief = sandReliefScale(worldXZ);
 	field.reliefScale = relief;
 	field.rippleAmplitude *= relief;
 	float fadeOut = 1.0 - smoothstep(25.0, 45.0, cameraDistance);

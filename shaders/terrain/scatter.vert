@@ -1,6 +1,6 @@
 #version 450
 #include "sand_meso.glsl"
-#include "sand_detail_surface.glsl"
+#include "sand_relief_surface.glsl"
 #include "beach_height.glsl"
 #include "scatter.glsl"
 layout(location=0) flat out vec3 centre;

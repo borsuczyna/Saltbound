@@ -3,9 +3,13 @@
 // Source: src/sim/sand/grid.wgsl (evolve)
 //
 // One step of the sand in one awake tile: the tools, the transport by water, three steps of sliding
-// (Culmann strength of damp, packed or loose sand; sand squeezed out from below bodies), the beach
-// recovering its profile under running water, and the state: moisture from the water, the ground
-// water and drying, the water film, ripples and packing.
+// (Culmann strength of damp, packed or loose sand; sand squeezed out from below bodies), sand in
+// transit around bodies near the visitor, the beach recovering its profile under running water, and
+// the state: moisture from the water, the ground water and drying, the water film, ripples and
+// packing.
+//
+// Writes what the tools did to each cell into RG32_HIDDEN (r; g: what slid), which the fine relief
+// shows at its exact shape or cancels (shaders/sim/sand_relief/relief_refine.comp).
 //
 // The sand that tools cut or add is booked into uCnt.c[0] / c[1] (1e-6 m3), exactly as stored.
 //
@@ -90,6 +94,17 @@ void main() {
 		if (pSettle()) {
 			h = min(h, roof);
 		}
+		// Transit that would fall into the furrow behind a moving body goes on with it, and so does
+		// what the fine relief took back below a moving body (negative), see the end of evolve.
+		if (sandInTransit(p)) {
+			int land = sandExcessIn(c);
+			if (!sandTravels(p, roof, land)) {
+				if (roof > 900.0 && roof < SAND_FROZEN) {
+					land = sandLands(c, h, land);
+				}
+				h += float(land) / SAND_EXCESS;
+			}
+		}
 		if (h > roof) {
 			atomicOr(wSqueeze, 1u);
 		}
@@ -115,7 +130,7 @@ void main() {
 		wLoad[k] = packHalf2x16(clamp(q, vec2(-most), vec2(most)) * 1024.0);
 		// Below a body there is no bed load: the slot keeps the velocity of the body for sandAhead.
 		if (roof < 900.0) {
-			wLoad[k] = packHalf2x16(sandMoverAt(p).xy);
+			wLoad[k] = packHalf2x16(sandMotionAt(p));
 		}
 	}
 	barrier();
@@ -193,16 +208,108 @@ void main() {
 	bool frozen = wRoof[k] >= SAND_FROZEN;
 	vec4 painted = old;
 	if (frozen) {
-		sandPaint(k, done, c, sandBodyAt(c, uv), h, painted);
+		ivec2 nearest = sandPaint(k, done, c, sandBodyAt(c, uv), h, painted);
+		// What the fine relief hands to this cell from around the stone goes on to the open sand
+		// nearest to it.
+		if (sandInTransit(p) && nearest.x < 9) {
+			int given = sandExcessIn(c);
+			if (given != 0) {
+				atomicAdd(uTransit.excess[sandExcessOut(c + nearest)], given);
+				atomicOr(wNote, SAND_CHANGED);
+			}
+		}
 	}
-	// What the tools did here, booked as cut or added sand.
+	// What the tools did here, booked as cut or added sand, and handed to the fine relief.
+	float tool = 0.0;
 	if (touched && !frozen) {
-		float tool = sandToolAt(p, oldHeight);
+		tool = sandToolAt(p, oldHeight);
 		uint volume = uint(abs(tool) * pDx() * pDx() * 1.0e9 + 0.5);
 		if (tool < 0.0) {
 			atomicAdd(wCut, volume);
 		} else if (tool > 0.0) {
 			atomicAdd(wPut, volume);
+		}
+	}
+	imageStore(iSimRg32[RG32_HIDDEN_STORE], c, vec4(tool, slid, 0.0, 0.0));
+	if (tool != 0.0) {
+		atomicOr(wNote, SAND_HIDDEN | SAND_CHANGED);
+	}
+	vec2 along = clamp(2.0 * pDt() / pDx() * unpackHalf2x16(wLoad[k]) * (wRoof[k] < 900.0 ? 1.0 : 0.0), vec2(-0.45), vec2(0.45));
+	// Taken back below a moving body and not added above: it settles with what is still to go out.
+	int owed = 0;
+	if (sandInTransit(p) && wRoof[k] < 900.0 && sandTravels(p, wRoof[k], sandExcessIn(c))) {
+		owed = sandExcessIn(c);
+	}
+	// Change of packing below a sinking body in this step, see sandPacks.
+	float packing = 0.0;
+	if (h > wRoof[k] && sandOnMap(p)) {
+		// Still below a body: the sand stays in transit and out of sight. Below a moving one it
+		// travels along, twice as fast, so that it comes out in front of the body and beside it. Below
+		// one that only sinks or rests it goes the shortest way out, a cell a step (sandOutward).
+		int over = int(round((h - wRoof[k]) * SAND_EXCESS));
+		vec2 v = unpackHalf2x16(wLoad[k]);
+		// What the body pressed down here in this step: the cell's own sand of the last step above the
+		// roof of this one, not what passes below the body as transit. It packs as far as the body
+		// moves down rather than over the ground (the square of the cosine of its way from the
+		// vertical: what a dragged body meets it pushes ahead).
+		float reach = sandReachAt(p);
+		float own = clamp(oldHeight - wRoof[k], 0.0, float(over) / SAND_EXCESS);
+		if (reach > 0.0 && own > 0.0) {
+			float down = own / max(pDt(), 1e-4);
+			float packed = own * sandPacks(old.w) * down * down / (down * down + dot(v, v));
+			packing = packed / (SAND_PACKING * reach);
+			over -= int(round(packed * SAND_EXCESS));
+			h -= packed;
+		}
+		// At the edge of the body it goes out onto the lowest open sand beside it, but not into the
+		// furrow behind a moving body; inside it travels along.
+		SandAround out_ = sandAround(c);
+		if (out_.low < 1.0e8 && dot(out_.step, v) >= -0.25 * max(length(v), 0.03)) {
+			sandCarry(c, over, out_.step);
+			sandCarry(c, owed, along);
+		} else if (length(v) < 0.03) {
+			sandCarry(c, over, sandOutward(k));
+			sandCarry(c, owed, along);
+		} else {
+			sandCarry(c, over + owed, along);
+		}
+		h -= float(over) / SAND_EXCESS;
+		atomicOr(wNote, SAND_CHANGED);
+	} else if (owed != 0) {
+		sandCarry(c, owed, along);
+		atomicOr(wNote, SAND_CHANGED);
+	}
+	bool open = wRoof[k] > 900.0 && wRoof[k] < SAND_FROZEN;
+	bool mapped = sandOnMap(p);
+	if (open && (mapped || sandInTransit(p))) {
+		SandAround a = sandAround(c);
+		if (sandInTransit(p)) {
+			// Transit that would have landed in the furrow (not added at the start of evolve) goes on
+			// a cell.
+			int given = sandExcessIn(c);
+			if (given != 0) {
+				vec2 on = sandOnward(p);
+				if (any(notEqual(on, vec2(0.0)))) {
+					sandCarry(c, given, on / (abs(on.x) + abs(on.y)));
+					atomicOr(wNote, SAND_CHANGED);
+				} else if (given > 0) {
+					// What did not land at the start (sandLands, with the same height) runs on downhill.
+					int rest = given - sandLandsWith(a, oldHeight + tool, given);
+					if (rest > 0) {
+						sandCarry(c, rest, a.step);
+						atomicOr(wNote, SAND_CHANGED);
+					}
+				}
+			}
+		}
+		// Sand beside a body that stands steeper over its surface than it can, heaped there by a tool
+		// (the sand a crater throws out comes down as heaps) or slid in from the sand around, slides
+		// off it (sandOffFlank).
+		int off = mapped ? int(floor(min(sandOffFlank(k, a, h), 1.0) * SAND_EXCESS)) : 0;
+		if (off > 0) {
+			sandCarry(c, off, a.step);
+			h -= float(off) / SAND_EXCESS;
+			atomicOr(wNote, SAND_CHANGED);
 		}
 	}
 
@@ -230,9 +337,9 @@ void main() {
 	} else {
 		s.w = min(s.w + arrived / 0.01, 0.0);
 	}
-	// Below a body the sand loosens no more.
+	// Below a body the sand loosens no more, and what the body pressed down packs it (sandPacks).
 	if (wRoof[k] < 900.0) {
-		s.w = max(min(s.w, old.w), -1.0);
+		s.w = max(min(s.w, old.w) - packing, -1.0);
 	}
 	if (touched && !frozen) {
 		s = sandMark(s, p, sandBareAt(uv, h), oldHeight);
@@ -307,6 +414,7 @@ void main() {
 		int count = sandSize() / SAND_TILE;
 		ivec2 tile = (corner + SAND_A) / SAND_TILE;
 		atomicOr(uSandTiles.flags[tile.y * count + tile.x], wNote & SAND_CHANGED);
+		uSandTiles.hidden[tile.y * count + tile.x] = wNote & SAND_HIDDEN;
 		if (wCut > 0u) {
 			atomicAdd(uCnt.c[0], (wCut + 500u) / 1000u);
 		}

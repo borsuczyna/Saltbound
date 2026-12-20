@@ -1,0 +1,54 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/sand/detail.wgsl (restore)
+//
+// The window moves: a tile that enters it comes back from the bank as it left, apart from what the
+// waves did to it meanwhile, or flat. Its values go to the fresh buffer of job `group`, which
+// relief_store.comp writes into the texture.
+//
+// Dispatch: one workgroup per move (uRelief.moves).
+
+#include "relief_common.glsl"
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+shared uint wPlace;
+
+void main() {
+	uint index = gl_LocalInvocationIndex;
+	uint group = gl_WorkGroupID.x;
+	ivec2 tile = uRelief.moves[group].zw;
+	uint slot = reliefSlotOf(tile);
+	int page = reliefPage(tile);
+	if (index == 0u) {
+		wPlace = 0u;
+		if (page >= 0) {
+			wPlace = uBank.pages[page];
+			uBank.pages[page] = 0u;
+		}
+		uint state = SAND_RELIEF_NEW;
+		if (wPlace != 0u) {
+			state = SAND_RELIEF_CONTENT | SAND_RELIEF_LIVE | (fract(uBank.owner[wPlace - 1u].x) > 0.25 ? SAND_RELIEF_NEW : 0u);
+		}
+		uRelief.state[slot] = state;
+		uRelief.jobs[group] = slot;
+	}
+	barrier();
+	uint place = wPlace;
+	float keep = 0.0;
+	if (place != 0u) {
+		// Waves that ran over the tile meanwhile have done their work.
+		vec2 centre = reliefTileCentre(tile);
+		keep = exp(-max(sampleGround(reliefUv(centre)).z - uBank.owner[place - 1u].y, 0.0));
+	}
+	for (uint k = index; k < 512u; k += 256u) {
+		vec2 v = vec2(0.0);
+		if (place != 0u) {
+			int w = int(uBank.bank[(place - 1u) * 512u + k]);
+			v = vec2(float(bitfieldExtract(w, 0, 16)), float(bitfieldExtract(w, 16, 16))) * SAND_RELIEF_QUANTUM * keep;
+		}
+		uint at = group * SAND_RELIEF_AREA + (k / 16u) * 32u + (k % 16u) * 2u;
+		uFresh.fresh[at] = v.x;
+		uFresh.fresh[at + 1u] = v.y;
+	}
+}

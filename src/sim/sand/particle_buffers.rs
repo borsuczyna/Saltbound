@@ -17,7 +17,6 @@ const fn control_word(index: u64) -> u64 {
 /// Indirect dispatch arguments (uvec3) inside the control block.
 pub const SIMULATE_ARGS_OFFSET: u64 = control_word(0);
 pub const GATHER_ARGS_OFFSET: u64 = control_word(4);
-pub const DETAIL_DEPOSIT_ARGS_OFFSET: u64 = control_word(8);
 pub const COARSE_DEPOSIT_ARGS_OFFSET: u64 = control_word(12);
 /// `drawIndirect` (vertexCount, instanceCount, firstVertex, firstInstance).
 pub const DRAW_ARGS_OFFSET: u64 = 16;

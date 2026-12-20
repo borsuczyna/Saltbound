@@ -23,7 +23,7 @@
 #define SAND_CLUMP_WRITABLE
 #define SAND_PARTICLES_WRITABLE
 #include "sand_particles.glsl"
-#include "sand_detail.glsl"
+#include "sand_relief.glsl"
 #include "sand_clump.glsl"
 
 layout(local_size_x = 256) in;

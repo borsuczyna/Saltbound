@@ -1,10 +1,9 @@
-//! GPU images and buffers of the sand system (detail window, deposits, particles, clumps).
+//! GPU images and buffers of the grains and the sand in hand (particles, clumps). The fine relief
+//! and the height changes the grains hand to the ground live in `sim::sand_relief::resources`.
 
 use ash::vk;
 
-use super::detail_resources::DetailEditingResources;
 use super::particle_buffers::ParticleBuffers;
-use super::window::{detail_resolution_for, TEXELS_PER_CELL};
 use crate::vulkan::commands::{submit_once, transition_image};
 use crate::vulkan::image::ImageDesc;
 use crate::vulkan::{Buffer, Image, VulkanContext};
@@ -40,19 +39,11 @@ pub fn particle_capacity_for(sim_resolution: u32) -> u32 {
 }
 
 pub struct SandResources {
-	pub detail_resolution: u32,
 	pub particle_capacity: u32,
-	pub detail: Image,
-	pub detail_aux: Image,
-	pub detail_sync: Image,
-	pub detail_deposit: Image,
-	pub coarse_deposit: Image,
 	pub clump_surface: Image,
 	pub particles: Buffer,
 	pub particle_control: Buffer,
 	pub clumps: Buffer,
-	/// Detail editing: activity tiles and work buffer (bindings 102-103).
-	pub editing: DetailEditingResources,
 	/// Private buffers of the particle system (bindings 106-109).
 	pub particle_buffers: ParticleBuffers,
 	/// Density grids of the clump field slots (binding 104).
@@ -61,14 +52,11 @@ pub struct SandResources {
 
 impl SandResources {
 	pub fn new(context: &VulkanContext, pool: vk::CommandPool, sim_resolution: u32) -> Self {
-		let detail_resolution = detail_resolution_for(sim_resolution);
-		let window_cells = detail_resolution / TEXELS_PER_CELL;
 		let particle_capacity = particle_capacity_for(sim_resolution);
 		let usage = vk::ImageUsageFlags::STORAGE
 			| vk::ImageUsageFlags::SAMPLED
 			| vk::ImageUsageFlags::TRANSFER_SRC
 			| vk::ImageUsageFlags::TRANSFER_DST;
-		let square = |size: u32, format: vk::Format| Image::new(context, &ImageDesc::new_2d(size, size, format, usage));
 		let storage_buffer = |size: u64| {
 			Buffer::device_local(
 				context,
@@ -81,13 +69,7 @@ impl SandResources {
 		};
 
 		let resources = Self {
-			detail_resolution,
 			particle_capacity,
-			detail: square(detail_resolution, vk::Format::R32_SFLOAT),
-			detail_aux: square(detail_resolution, vk::Format::R8G8B8A8_UNORM),
-			detail_sync: square(window_cells, vk::Format::R32G32B32A32_SFLOAT),
-			detail_deposit: square(detail_resolution, vk::Format::R32_UINT),
-			coarse_deposit: square(sim_resolution, vk::Format::R32_UINT),
 			clump_surface: Image::new(
 				context,
 				&ImageDesc::new_2d_array(
@@ -101,7 +83,6 @@ impl SandResources {
 			particles: storage_buffer(particle_capacity as u64 * PARTICLE_STRIDE),
 			particle_control: storage_buffer(PARTICLE_CONTROL_SIZE),
 			clumps: storage_buffer(CLUMP_BUFFER_SIZE),
-			editing: DetailEditingResources::new(context, detail_resolution),
 			particle_buffers: ParticleBuffers::new(context, particle_capacity),
 			clump_field: storage_buffer(
 				CLUMP_FIELD_SLOTS as u64 * CLUMP_FIELD_SLOT_BYTES,
@@ -111,15 +92,8 @@ impl SandResources {
 		resources
 	}
 
-	fn images(&self) -> [&Image; 6] {
-		[
-			&self.detail,
-			&self.detail_aux,
-			&self.detail_sync,
-			&self.detail_deposit,
-			&self.coarse_deposit,
-			&self.clump_surface,
-		]
+	fn images(&self) -> [&Image; 1] {
+		[&self.clump_surface]
 	}
 
 	/// Clears every image and buffer and writes the particle capacity into the control block.
@@ -141,7 +115,6 @@ impl SandResources {
 				device.cmd_fill_buffer(command_buffer, buffer.buffer, 0, vk::WHOLE_SIZE, 0);
 			}
 			device.cmd_fill_buffer(command_buffer, self.particle_control.buffer, 0, 4, self.particle_capacity);
-			self.editing.record_initialise(context, command_buffer);
 		});
 	}
 
@@ -152,7 +125,6 @@ impl SandResources {
 		self.particles.destroy(context);
 		self.particle_control.destroy(context);
 		self.clumps.destroy(context);
-		self.editing.destroy(context);
 		self.particle_buffers.destroy(context);
 		self.clump_field.destroy(context);
 	}

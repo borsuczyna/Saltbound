@@ -20,7 +20,7 @@
 // Dispatch: 1 x 1 x 1.
 
 #define SAND_CLUMP_WRITABLE
-#include "sand_detail.glsl"
+#include "sand_relief.glsl"
 #include "sand_clump.glsl"
 
 layout(local_size_x = 1) in;

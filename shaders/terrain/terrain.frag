@@ -14,7 +14,7 @@
 #include "sand_particles.glsl"
 #include "gi_debug.glsl"
 #include "scene_ambient.glsl"
-#include "sand_detail_surface.glsl"
+#include "sand_relief_surface.glsl"
 #include "scatter.glsl"
 
 layout(location = 0) in vec3 inWorldPos;
@@ -50,10 +50,10 @@ void main() {
 	float sediment = simSediment(uv);
 
 	SandField field = sampleSandField(worldPos.xz);
-	// ---- Sand detail window: detail normals, edited-surface relief and moisture ----
+	// ---- Fine sand relief: its normals, edited-surface relief and moisture ----
 	SandDetailSurface detail = sampleSandDetailSurface(worldPos.xz, field.baseSlope, footprint);
 	applySandDetailToField(field, detail);
-	// ---- /Sand detail window ----
+	// ---- /Fine sand relief ----
 	SandSurface surface = buildSandSurface(field, worldPos.xz, footprint, fineFootprint,
 		mat2(dFdx(worldPos.xz),dFdy(worldPos.xz)), simFoam(uv).x);
 	surface.occlusion *= detail.occlusion;

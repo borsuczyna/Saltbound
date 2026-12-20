@@ -4,12 +4,13 @@
 //! Collects what a frame of physics means for ears and eyes: sounds, pushes on the water, spray.
 //!
 //! Only stones live on this beach, so the beach ball, the pail and the balls of sand of swash are
-//! left out. Craters (sand thrown out by a heavy impact) are not ported: bodies never edit sand
-//! here, the prints come from the body maps of the sand simulation (docs/swash_port.md).
+//! left out. Prints come from the body maps of the sand simulation; a heavy impact also throws
+//! sand out of its crater (`craters`), which the sand simulation takes out of the ground and lets
+//! fly (`sim::sand::craters`).
 //!
-//! Nothing in Saltbound consumes these lists yet: the water solver has no impulse input and the
-//! audio has no impact sounds. They are filled exactly as in swash so that either can pick them
-//! up from `Engine::events` without touching the physics.
+//! The other lists have no consumer yet: the water solver has no impulse input and the audio has
+//! no impact sounds. They are filled exactly as in swash so that either can pick them up from
+//! `Engine::events` without touching the physics.
 
 #![allow(dead_code)]
 
@@ -88,6 +89,30 @@ pub struct SprayBurst {
 	pub size: f64,
 }
 
+/// A heavy body hit the sand hard enough to throw sand out of its crater: `volume` m³ leave from
+/// around its print at (x, z), `radius` the body's mean radius, with `velocity`.
+#[derive(Clone, Copy, Debug)]
+pub struct Crater {
+	pub body: usize,
+	pub x: f64,
+	pub z: f64,
+	pub radius: f64,
+	pub volume: f64,
+	pub moisture: f64,
+	pub velocity: DVec3,
+}
+
+/// Share of the energy of an impact on sand that throws sand out of the crater, lifting it by about
+/// the radius of the body: granular impacts spend most of their energy in friction and compaction,
+/// about one per cent on that (Uehara et al., PRL 90, 194301, 2003: the crater grows with the
+/// energy to the power 1/4, its volume to 3/4). Below MIN_CRATER m³ the spray of grains alone
+/// shows it: pebbles and ordinary throws stay as they were.
+const EJECTA: f64 = 0.01;
+const MIN_CRATER: f64 = 0.01;
+/// Density of the sand thrown out, kg/m³ (swash MATERIALS.sand).
+const SAND_THROWN: f64 = 1700.0;
+const MAX_CRATERS: usize = 8;
+
 /// Slots of `Rigid::sounded`.
 const SOUND_SAND: usize = 0;
 const SOUND_SOLID: usize = 1;
@@ -109,6 +134,7 @@ pub struct PhysicsEvents {
 	pub impulses: Vec<Impulse>,
 	pub sprays: Vec<SprayBurst>,
 	pub entries: Vec<WaterEntry>,
+	pub craters: Vec<Crater>,
 }
 
 struct Sound {
@@ -127,6 +153,7 @@ impl PhysicsEvents {
 		self.impulses.clear();
 		self.sprays.clear();
 		self.entries.clear();
+		self.craters.clear();
 	}
 
 	fn sound(&mut self, b: &mut Rigid, slot: usize, time: f64, gap: f64, s: Sound) {
@@ -189,6 +216,12 @@ impl PhysicsEvents {
 				size: 0.0012 + 0.0016 * moisture,
 				radius: 0.9 * r,
 			});
+			let volume = (EJECTA * joule / (SAND_THROWN * super::GRAVITY * r)).min(std::f64::consts::PI * r * r * r);
+			if volume > MIN_CRATER && self.craters.len() < MAX_CRATERS {
+				let up = clamp(0.35 * speed, 1.0, 5.0);
+				let velocity = DVec3::new(0.5 * b.v.x, up, 0.5 * b.v.z);
+				self.craters.push(Crater { body: b.id, x: p.x, z: p.z, radius: r, volume, moisture, velocity });
+			}
 		}
 	}
 

@@ -1,4 +1,4 @@
-// Held sand: a round piece of ground cut out of the detail window whose grains ARE particles of
+// Held sand: a round piece of ground cut out of the beach whose grains ARE particles of
 // the shared particle system (sand_particles.glsl). The grains are emitted once, at the cut, in
 // state HELD and tagged with the clump (SandParticle.tag). While held, sand_clump_grains.comp
 // pulls them towards their home positions in a lumpy ball around the hold point; releasing only
@@ -16,8 +16,9 @@
 //
 // Life of a clump in slot s (slots 0 .. SAND_CLUMP_FIELD_SLOTS - 1 have a density grid):
 //   cut       sand_clump_cut.comp copies the ground surface of the round footprint into layer
-//             `emission.z` of iClumpSurface, lowers the detail heights by the cut thickness (flat
-//             bottom parallel to the local ground, vertical walls), stores the exact removed
+//             `emission.z` of iClumpSurface, lowers the sand by the cut thickness through the change
+//             images (sand_deposit.glsl; flat bottom parallel to the local ground, vertical walls,
+//             cut texel for texel in the fine relief), stores the exact removed
 //             volume in velocity.w and reserves one particle slot per grain.
 //   emitted   sand_clump_grains.comp EMIT fills the cut volume with the grains (HELD particles,
 //             volume = cut volume / count each, material anchor = the world XZ they came from).

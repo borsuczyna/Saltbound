@@ -8,7 +8,7 @@
 #ifndef SAND_CLUMP_PLAN_GLSL
 #define SAND_CLUMP_PLAN_GLSL
 
-#include "sand_detail.glsl"
+#include "sand_relief.glsl"
 #include "sand_field.glsl"
 #include "sand_clump.glsl"
 
@@ -32,19 +32,12 @@ struct ClumpCutPlan {
 };
 
 float clumpCutMoisture(vec2 worldXZ) {
-	return max(sampleSandField(worldXZ).moisture, sandDetailAux(worldXZ).r);
+	return sampleSandField(worldXZ).moisture;
 }
 
-// The detail grid must cover the whole captured square (no fade to the coarse field).
-bool clumpCutInsideWindow(vec2 centre, float reach) {
-	for (int corner = 0; corner < 4; corner++) {
-		vec2 offset = vec2(corner & 1, corner >> 1) * 2.0 - 1.0;
-		if (detailWeight(centre + offset * reach) < 0.999) {
-			return false;
-		}
-	}
-
-	return true;
+// The captured square must lie on the simulated beach.
+bool clumpCutInsideDomain(vec2 centre, float reach) {
+	return all(lessThan(abs(centre) + reach, vec2(0.5 * G.sim.x - G.sim.z)));
 }
 
 ClumpCutPlan planClumpCut(vec2 centre, float radius, float yaw) {
@@ -58,7 +51,7 @@ ClumpCutPlan planClumpCut(vec2 centre, float radius, float yaw) {
 	float thickness = mix(CLUMP_DRY_THICKNESS_RATIO, CLUMP_WET_THICKNESS_RATIO, wetness) * radius;
 	plan.shape = vec4(radius, radius, thickness, SAND_CLUMP_KIND_DISC);
 	plan.extent = CLUMP_SURFACE_MARGIN * max(plan.shape.x, plan.shape.y);
-	plan.valid = clumpCutInsideWindow(centre, plan.extent * 1.42);
+	plan.valid = clumpCutInsideDomain(centre, plan.extent * 1.42);
 
 	// Least-squares plane through the centre and a ring of eight samples.
 	float ringRadius = CLUMP_PLANE_RING * max(plan.shape.x, plan.shape.y);
