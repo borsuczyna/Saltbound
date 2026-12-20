@@ -79,6 +79,8 @@ pub mod binding {
 	pub const SAND_CLUMPS: u32 = 99;
 	pub const CLUMP_SURFACE_STORE: u32 = 100;
 	pub const CLUMP_SURFACE: u32 = 101;
+	// ---- Audio (130-139) ----
+	pub const ACOUSTIC_BINS: u32 = 130;
 }
 
 /// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
@@ -118,6 +120,8 @@ pub struct BindingSources<'a> {
 	pub taa_output: &'a Image,
 	// ---- /A5 ----
 	pub sand: &'a crate::sim::sand::SandResources,
+	// ---- Audio ----
+	pub acoustic_bins: &'a Buffer,
 }
 
 pub struct Samplers {
@@ -219,6 +223,8 @@ impl GlobalDescriptors {
 		for index in [SAND_PARTICLES, SAND_PARTICLE_CONTROL, SAND_CLUMPS] {
 			add(index, Kind::STORAGE_BUFFER);
 		}
+		// ---- Audio ----
+		add(ACOUSTIC_BINS, Kind::STORAGE_BUFFER);
 
 		unsafe {
 			let layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&layout_bindings);
@@ -240,7 +246,7 @@ impl GlobalDescriptors {
 				vk::DescriptorPoolSize::default().ty(Kind::UNIFORM_BUFFER_DYNAMIC).descriptor_count(count),
 				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 36),
 				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 48),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 8),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 12),
 			];
 			let pool_info = vk::DescriptorPoolCreateInfo::default()
 				.max_sets(count)
@@ -434,6 +440,8 @@ impl GlobalDescriptors {
 		list.push(buffer(SAND_PARTICLES, Kind::STORAGE_BUFFER, &sand.particles, vk::WHOLE_SIZE));
 		list.push(buffer(SAND_PARTICLE_CONTROL, Kind::STORAGE_BUFFER, &sand.particle_control, vk::WHOLE_SIZE));
 		list.push(buffer(SAND_CLUMPS, Kind::STORAGE_BUFFER, &sand.clumps, vk::WHOLE_SIZE));
+		// ---- Audio ----
+		list.push(buffer(ACOUSTIC_BINS, Kind::STORAGE_BUFFER, sources.acoustic_bins, vk::WHOLE_SIZE));
 		list
 	}
 

@@ -16,6 +16,7 @@ pub fn sources<'a>(
 	ocean: &'a OceanResources,
 	sim: &'a SimResources,
 	targets: &'a RenderTargets,
+	acoustic_bins: &'a Buffer,
 ) -> BindingSources<'a> {
 	BindingSources {
 		globals,
@@ -53,5 +54,7 @@ pub fn sources<'a>(
 		taa_output: &targets.taa_output,
 		// ---- /A5 ----
 		sand: &sim.sand,
+		// ---- Audio ----
+		acoustic_bins,
 	}
 }

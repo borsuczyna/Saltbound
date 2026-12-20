@@ -39,7 +39,7 @@ impl Panel {
 		io.add_mouse_button_event(imgui::MouseButton::Middle,false);
 	}
 
-	pub fn build(&mut self, size: [f32;2], dt: f32, game: &mut Game, sim: &mut SimSettings) -> bool {
+	pub fn build(&mut self, size: [f32;2], dt: f32, game: &mut Game, sim: &mut SimSettings, audio: &crate::audio::AudioMeters) -> bool {
 		let io = self.context.io_mut();
 		io.display_size = size;
 		io.delta_time = dt.max(0.0001);
@@ -127,6 +127,10 @@ impl Panel {
 						if ui.button("Cancel") { self.confirm=false; }
 					} else if ui.button("New island...") { self.confirm=true; }
 				}
+				// ---- Audio ----
+				if let Some(_tab) = ui.tab_item("Audio") {
+					Self::audio_tab(ui, &mut game.audio, audio);
+				}
 				if let Some(_tab) = ui.tab_item("View") {
 					ui.checkbox("Fly mode",&mut game.player.fly_mode);
 					ui.checkbox("Show HUD",&mut e.hud);
@@ -146,5 +150,29 @@ impl Panel {
 			}
 		});
 		regenerate
+	}
+}
+
+// ---- Audio ----
+impl Panel {
+	/// Master volume, mute and live meters of every water sound layer.
+	fn audio_tab(ui: &imgui::Ui, settings: &mut crate::audio::AudioSettings, audio: &crate::audio::AudioMeters) {
+		ui.checkbox("Mute", &mut settings.muted);
+		ui.slider("Volume", 0.0, 1.5, &mut settings.volume);
+		if !audio.active {
+			ui.text_disabled("No audio output (disabled or no device).");
+			return;
+		}
+
+		let decibels = |level: f32| 20.0 * level.max(1.0e-6).log10();
+		ui.text(format!("Output peak {:+.1} dBFS    limiter {:+.1} dB", decibels(audio.peak), decibels(audio.limiter_gain)));
+		ui.separator();
+		ui.text_disabled("Water sound layers (RMS)");
+		for (name, &level) in crate::audio::LAYER_NAMES.iter().zip(audio.layers.iter()) {
+			let fraction = ((decibels(level) + 60.0) / 60.0).clamp(0.0, 1.0);
+			imgui::ProgressBar::new(fraction)
+				.overlay_text(format!("{name}  {:.0} dB", decibels(level)))
+				.build(ui);
+		}
 	}
 }

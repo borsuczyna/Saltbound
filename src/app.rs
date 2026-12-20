@@ -44,6 +44,8 @@ struct Running {
 	mouse_captured: bool,
 	/// Index of the preset currently being rendered in `--shoot-all` mode.
 	shoot_index: usize,
+	// ---- Audio ----
+	audio: crate::audio::AudioSystem,
 }
 
 pub struct App {
@@ -87,7 +89,9 @@ impl App {
 		if self.args.shoot_all.is_some() {
 			game_args.preset = Some(crate::preset::PRESETS[0].name.to_string());
 		}
-		let game = Game::new(&island, field, &game_args);
+		let mut game = Game::new(&island, field, &game_args);
+		Self::apply_sea_state(&mut renderer, &mut game, game_args.preset.as_deref());
+		let audio = crate::audio::AudioSystem::new(self.audio_mode());
 		let mut panel = crate::panel::Panel::new(window.scale_factor() as f32);
 		renderer.init_overlay(&mut panel.context);
 		Running {
@@ -101,7 +105,38 @@ impl App {
 			stats_frames: 0,
 			mouse_captured: false,
 			shoot_index: 0,
+			audio,
 		}
+	}
+
+	// ---- Audio ----
+	fn audio_mode(&self) -> crate::audio::AudioMode {
+		if let Some(path) = &self.args.audio_capture {
+			return crate::audio::AudioMode::Capture {
+				path: path.clone(),
+				seconds: self.args.audio_seconds,
+				start_seconds: self.args.audio_start,
+			};
+		}
+		if self.args.no_audio || self.args.screenshot.is_some() || self.args.shoot_all.is_some() {
+			return crate::audio::AudioMode::Off;
+		}
+		crate::audio::AudioMode::Device
+	}
+
+	/// Audio scenario presets run on a calm sea; every other preset uses the default swell.
+	fn apply_sea_state(renderer: &mut Renderer, game: &mut Game, preset: Option<&str>) {
+		let Some(name) = preset else { return };
+		let defaults = crate::config::SimSettings::default();
+		let state = crate::preset::sea_state(name).unwrap_or(crate::preset::SeaState {
+			swell_amplitude: defaults.swell_amplitude,
+			swell_period: defaults.swell_period,
+			cross_sea: 1.0,
+		});
+		let settings = &mut renderer.simulation.settings;
+		settings.swell_amplitude = state.swell_amplitude;
+		settings.swell_period = state.swell_period;
+		game.environment.cross_sea = state.cross_sea;
 	}
 
 	fn set_capture(running: &mut Running, capture: bool) {
@@ -130,7 +165,7 @@ impl App {
 		}
 		let elapsed = (now - running.last_frame).as_secs_f32().min(0.25);
 		let mut dt = elapsed.min(1.0 / 30.0);
-		if self.args.screenshot.is_some() || self.args.shoot_all.is_some() {
+		if self.args.screenshot.is_some() || self.args.shoot_all.is_some() || self.args.audio_capture.is_some() {
 			// Deterministic simulation for comparable screenshots.
 			dt = 1.0 / 60.0;
 		}
@@ -143,8 +178,9 @@ impl App {
 				self.exit_requested = true;
 			}
 		}
+		let audio_meters = running.audio.meters();
 		let regenerate = running.panel.open && running.panel.build(
-			[size.width as f32,size.height as f32], elapsed, &mut running.game, &mut running.renderer.simulation.settings,
+			[size.width as f32,size.height as f32], elapsed, &mut running.game, &mut running.renderer.simulation.settings, &audio_meters,
 		);
 		if regenerate {
 			let seed = running.game.frame.wrapping_add(self.args.seed).wrapping_mul(2654435761);
@@ -155,6 +191,13 @@ impl App {
 			running.game.field = HeightField::new(running.renderer.resolution as usize, DOMAIN_SIZE, terrain);
 		}
 
+		// ---- Audio scenarios ---- some presets change the sea while running.
+		if let Some(preset) = self.args.preset.as_deref() {
+			let default_amplitude = crate::config::SimSettings::default().swell_amplitude;
+			if let Some(amplitude) = crate::preset::scheduled_swell(preset, running.game.time, default_amplitude) {
+				running.renderer.simulation.settings.swell_amplitude = amplitude;
+			}
+		}
 		running.game.environment.advance(elapsed);
 		running.game.update(&self.input, dt, running.mouse_captured);
 		let aspect = size.width as f32 / size.height as f32;
@@ -162,6 +205,18 @@ impl App {
 		let gui = if running.panel.open { Some(running.panel.context.render()) } else { None };
 		let feedback = running.renderer.render(&frame_input,gui);
 		running.game.apply_feedback(&feedback);
+		// ---- Audio ----
+		let forward = running.game.camera.forward();
+		running.audio.update(
+			feedback.acoustics.as_ref(),
+			glam::Vec2::new(forward.x, forward.z),
+			frame_input.underwater,
+			dt,
+			&running.game.audio,
+		);
+		if running.audio.capture_finished() {
+			self.exit_requested = true;
+		}
 		self.input.end_frame();
 
 		running.stats_timer += dt;
@@ -194,7 +249,8 @@ impl App {
 			});
 			if running.game.frame == target_frame {
 				running.renderer.save_screenshot(path);
-				self.exit_requested = true;
+				// An audio capture keeps running until its own length is reached.
+				self.exit_requested = self.args.audio_capture.is_none();
 			}
 		}
 	}
@@ -227,6 +283,7 @@ impl App {
 		let mut game_args = self.args.clone();
 		game_args.preset = Some(next.name.to_string());
 		running.game = Game::new(&running.island, field, &game_args);
+		Self::apply_sea_state(&mut running.renderer, &mut running.game, game_args.preset.as_deref());
 	}
 }
 

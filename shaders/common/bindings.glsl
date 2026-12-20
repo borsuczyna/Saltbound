@@ -112,4 +112,9 @@ layout(set=0, binding=101) uniform sampler2DArray uClumpSurface;
 // Storage buffers 97 (particles), 98 (particle control) and 99 (clumps) are declared in
 // sand_particles.glsl and sand_clump.glsl.
 
+// ---- Audio (130-139): acoustic analysis of the water, see docs/audio.md ----
+// Fixed-point received intensity per (ring, sector, feature); layout in shaders/audio/acoustic_layout.glsl.
+layout(set=0, binding=130, std430) buffer AcousticBins { uint bins[]; } uAcoustic;
+// ---- /Audio ----
+
 #endif

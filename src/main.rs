@@ -1,6 +1,8 @@
 //! Saltbound: interactive physical tropical island simulation on native Vulkan.
 
 mod app;
+mod audio;
+mod excavation;
 mod environment;
 mod panel;
 mod camera;

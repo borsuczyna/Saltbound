@@ -41,6 +41,10 @@ pub struct Game {
 	pub script_tool: Option<String>,
 	pub frame: u32,
 	domain_size: f32,
+	// ---- Audio ----
+	pub audio: crate::audio::AudioSettings,
+	/// Scripted pit-and-channel excavation of the audio scenarios.
+	excavation: Option<crate::excavation::ExcavationScript>,
 }
 
 impl Game {
@@ -74,6 +78,16 @@ impl Game {
 			preset_sun = Some(preset.sun_degrees);
 			script_tool = preset.tool.map(str::to_string).or(script_tool);
 		}
+		// ---- Audio scenarios ---- a scripted excavation also places the camera beside it.
+		let excavation = script_tool
+			.as_deref()
+			.and_then(|kind| crate::excavation::ExcavationScript::plan(kind, &field, spawn, seaward));
+		if let Some(viewpoint) = excavation.as_ref().map(|script| script.viewpoint()) {
+			player.fly_mode = true;
+			player.feet = viewpoint.eye - Vec3::Y * 1.75;
+			camera.yaw = viewpoint.yaw;
+			camera.pitch = viewpoint.pitch;
+		}
 		let sun_degrees = args.sun_elevation_deg.or(preset_sun).unwrap_or(10.0);
 		// Sun sits ahead of the player, slightly to the side, over the sea.
 		let rotation = 0.45f32;
@@ -102,6 +116,8 @@ impl Game {
 			script_tool,
 			frame: 0,
 			domain_size: 160.0,
+			audio: crate::audio::AudioSettings::default(),
+			excavation,
 		}
 	}
 
@@ -186,6 +202,10 @@ impl Game {
 	}
 
 	fn build_tool(&mut self, input: &Input, dt: f32, mouse_captured: bool) -> ToolCommand {
+		// ---- Audio scenarios ----
+		if let Some(script) = self.excavation.as_mut() {
+			return script.next(&self.field, self.frame, dt);
+		}
 		let scripted = |name: &str| {
 			self.script_tool.as_deref() == Some(name) && self.frame > 5
 		};

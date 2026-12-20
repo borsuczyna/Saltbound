@@ -1,0 +1,134 @@
+//! Real-time output through cpal on a dedicated thread.
+//!
+//! The owner thread opens the default output device, builds the stream and then just waits for
+//! the shutdown signal; cpal runs the data callback on its own high-priority thread. The callback
+//! picks up the newest `SoundScene` from the triple buffer and renders with `WaterSynth`. It never
+//! locks, allocates or blocks, and a panic inside it is caught and turned into silence, so audio
+//! can never stall or crash the renderer. Without a usable device the game simply runs silently.
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::sync::Arc;
+use std::thread::JoinHandle;
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
+
+use super::engine::{WaterSynth, PREFERRED_SAMPLE_RATE};
+use super::handoff::{SharedControls, TripleReader};
+use super::scene::SoundScene;
+
+/// Largest callback rendered in one go; bigger requests are split.
+const SCRATCH_SAMPLES: usize = 16_384;
+
+pub struct OutputDevice {
+	shutdown: Option<mpsc::Sender<()>>,
+	thread: Option<JoinHandle<()>>,
+}
+
+impl OutputDevice {
+	/// Starts the audio thread. Returns `None` only if the thread itself cannot be spawned.
+	pub fn start(reader: TripleReader<SoundScene>, controls: Arc<SharedControls>) -> Option<Self> {
+		let (sender, receiver) = mpsc::channel::<()>();
+		let thread = std::thread::Builder::new()
+			.name("saltbound-audio".into())
+			.spawn(move || {
+				let stream = match open_stream(reader, controls) {
+					Ok(stream) => stream,
+					Err(message) => {
+						eprintln!("audio disabled: {message}");
+						return;
+					}
+				};
+				// Park until the game shuts the audio down (or drops the sender).
+				let _ = receiver.recv();
+				drop(stream);
+			})
+			.ok()?;
+
+		Some(Self { shutdown: Some(sender), thread: Some(thread) })
+	}
+}
+
+impl Drop for OutputDevice {
+	fn drop(&mut self) {
+		if let Some(sender) = self.shutdown.take() {
+			let _ = sender.send(());
+		}
+		if let Some(thread) = self.thread.take() {
+			let _ = thread.join();
+		}
+	}
+}
+
+/// Picks 48 kHz floating point stereo when the device offers it, else the device default.
+fn choose_config(device: &cpal::Device) -> Result<(StreamConfig, SampleFormat), String> {
+	if let Ok(configurations) = device.supported_output_configs() {
+		for range in configurations {
+			let rate_fits = range.min_sample_rate() <= PREFERRED_SAMPLE_RATE && range.max_sample_rate() >= PREFERRED_SAMPLE_RATE;
+			if rate_fits && range.channels() >= 2 && range.sample_format() == SampleFormat::F32 {
+				let supported = range.with_sample_rate(PREFERRED_SAMPLE_RATE);
+				return Ok((supported.config(), SampleFormat::F32));
+			}
+		}
+	}
+	let default = device.default_output_config().map_err(|error| error.to_string())?;
+	Ok((default.config(), default.sample_format()))
+}
+
+fn open_stream(reader: TripleReader<SoundScene>, controls: Arc<SharedControls>) -> Result<cpal::Stream, String> {
+	let host = cpal::default_host();
+	let device = host.default_output_device().ok_or("no output device")?;
+	let (config, format) = choose_config(&device)?;
+	println!("audio: {} Hz, {} channels, {format:?}", config.sample_rate, config.channels);
+	let stream = match format {
+		SampleFormat::F32 => build::<f32>(&device, config, reader, controls),
+		SampleFormat::I16 => build::<i16>(&device, config, reader, controls),
+		SampleFormat::I32 => build::<i32>(&device, config, reader, controls),
+		SampleFormat::U16 => build::<u16>(&device, config, reader, controls),
+		other => return Err(format!("unsupported sample format {other:?}")),
+	}?;
+	stream.play().map_err(|error| error.to_string())?;
+	Ok(stream)
+}
+
+fn build<T>(
+	device: &cpal::Device,
+	config: StreamConfig,
+	mut reader: TripleReader<SoundScene>,
+	controls: Arc<SharedControls>,
+) -> Result<cpal::Stream, String>
+where
+	T: SizedSample + FromSample<f32>,
+{
+	let channels = config.channels as usize;
+	let mut synth = WaterSynth::new(config.sample_rate as f32);
+	let mut scratch = vec![0.0f32; SCRATCH_SAMPLES - SCRATCH_SAMPLES % channels.max(1)];
+	let failed = AtomicBool::new(false);
+
+	let callback = move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+		if failed.load(Ordering::Relaxed) {
+			data.iter_mut().for_each(|sample| *sample = T::from_sample(0.0));
+			return;
+		}
+		let result = catch_unwind(AssertUnwindSafe(|| {
+			if let Some(scene) = reader.latest() {
+				synth.set_scene(scene);
+			}
+			for chunk in data.chunks_mut(scratch.len()) {
+				let rendered = &mut scratch[..chunk.len()];
+				synth.render(rendered, channels, &controls);
+				for (target, &value) in chunk.iter_mut().zip(rendered.iter()) {
+					*target = T::from_sample(value);
+				}
+			}
+		}));
+		if result.is_err() {
+			failed.store(true, Ordering::Relaxed);
+			data.iter_mut().for_each(|sample| *sample = T::from_sample(0.0));
+		}
+	};
+	let errors = |error: cpal::Error| eprintln!("audio stream error: {error}");
+	device.build_output_stream(config, callback, errors, None).map_err(|error| error.to_string())
+}

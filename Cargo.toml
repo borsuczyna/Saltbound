@@ -14,6 +14,7 @@ bytemuck = { version = "1", features = ["derive"] }
 rayon = "1"
 imgui = "0.12"
 imgui-rs-vulkan-renderer = { version = "1.16", features = ["dynamic-rendering"] }
+cpal = "0.18"
 
 [profile.release]
 opt-level = 3
