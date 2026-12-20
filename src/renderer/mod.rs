@@ -3,6 +3,7 @@
 mod atmosphere;
 mod bindings;
 mod frame;
+mod lighting;
 pub mod frame_sync;
 pub mod globals;
 mod ocean;
@@ -10,7 +11,9 @@ mod post;
 mod readback;
 mod scene;
 mod screenshot;
+mod taa; // ---- A5 ----
 mod targets;
+mod terrain_clipmap;
 
 use ash::vk;
 use glam::{Mat4, Vec2, Vec3};
@@ -27,6 +30,7 @@ use crate::vulkan::swapchain::Swapchain;
 use crate::vulkan::VulkanContext;
 
 use atmosphere::AtmosphereResources;
+use lighting::LightingResources;
 use frame_sync::{FrameSync, FRAMES_IN_FLIGHT};
 use globals::{Globals, GlobalsInput, GLOBALS_STRIDE};
 use ocean::OceanResources;
@@ -34,6 +38,7 @@ use post::PostPipelines;
 pub use readback::WINDOW_SIZE;
 use readback::ReadbackSlot;
 use scene::ScenePipelines;
+use taa::Taa; // ---- A5 ----
 use targets::RenderTargets;
 
 /// Everything the application hands to the renderer for one frame.
@@ -84,9 +89,11 @@ pub struct Renderer {
 	sim_resources: SimResources,
 	ocean: OceanResources,
 	atmosphere: AtmosphereResources,
+	lighting: LightingResources,
 	targets: RenderTargets,
 	scene: ScenePipelines,
 	post: PostPipelines,
+	taa: Taa, // ---- A5 ----
 	globals_buffer: Buffer,
 	frames: Vec<FrameSync>,
 	readbacks: Vec<ReadbackSlot>,
@@ -115,12 +122,14 @@ impl Renderer {
 		let targets = RenderTargets::new(&context, pool, size.width, size.height);
 
 		let atmosphere = AtmosphereResources::new(&context, pool, &descriptors);
+		let lighting = LightingResources::new(&context, pool, &descriptors);
 		let ocean = OceanResources::new(&context, pool, &descriptors, OceanSettings::default(), seed);
 		let sim_resources = SimResources::new(&context, pool, resolution, terrain);
 		let simulation =
 			Simulation::new(&context, &descriptors, SimSettings::default(), resolution, domain_size);
 		let scene = ScenePipelines::new(&context, &descriptors);
 		let post = PostPipelines::new(&context, &descriptors);
+		let taa = Taa::new(&context, descriptors.pipeline_layout); // ---- A5 ----
 
 		let globals_buffer = Buffer::host(
 			&context,
@@ -143,9 +152,11 @@ impl Renderer {
 			sim_resources,
 			ocean,
 			atmosphere,
+			lighting,
 			targets,
 			scene,
 			post,
+			taa,
 			globals_buffer,
 			frames,
 			readbacks,
@@ -172,6 +183,7 @@ impl Renderer {
 		let sources = bindings::sources(
 			&self.globals_buffer,
 			&self.atmosphere,
+			&self.lighting,
 			&self.ocean,
 			&self.sim_resources,
 			&self.targets,
@@ -199,6 +211,7 @@ impl Renderer {
 			ocean_time_scale: 1.0,
 			debug_mode: 0,
 			surface_height_at_camera: 0.0,
+			jitter_ndc: [0.0, 0.0], // ---- A5 ----
 		});
 		self.globals_buffer.write(0, bytemuck::bytes_of(&globals));
 		submit_once(&self.context, self.pool, |command_buffer| {
@@ -225,6 +238,7 @@ impl Renderer {
 		self.render_finished = Self::create_semaphores(&self.context, self.swapchain.images.len());
 		self.targets.destroy(&self.context);
 		self.targets = RenderTargets::new(&self.context, self.pool, width, height);
+		self.taa.invalidate_history(); // ---- A5 ----
 		self.write_descriptors();
 	}
 
@@ -253,10 +267,12 @@ impl Drop for Renderer {
 		self.globals_buffer.destroy(context);
 		self.scene.destroy(context);
 		self.post.destroy(context);
+		self.taa.destroy(context); // ---- A5 ----
 		self.simulation.destroy(context);
 		self.sim_resources.destroy(context);
 		self.ocean.destroy(context);
 		self.atmosphere.destroy(context);
+		self.lighting.destroy(context);
 		self.targets.destroy(context);
 		self.swapchain.destroy(context);
 		self.descriptors.destroy(context);

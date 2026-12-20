@@ -56,6 +56,12 @@ pub struct SimSettings {
 	pub foam_decay: f32,
 	pub dig_speed: f32,
 	pub deposit_speed: f32,
+	pub advection_strength: f32,
+	pub swell_amplitude: f32,
+	pub swell_period: f32,
+	pub seep_rate: f32,
+	pub water_table_level: f32,
+	pub moisture_drain_down: f32,
 }
 
 impl Default for SimSettings {
@@ -83,6 +89,12 @@ impl Default for SimSettings {
 			foam_decay: 0.3,
 			dig_speed: 1.6,
 			deposit_speed: 0.012,
+			advection_strength: 1.0,
+			swell_amplitude: 0.34,
+			swell_period: 5.5,
+			seep_rate: 0.08,
+			water_table_level: 0.0,
+			moisture_drain_down: 0.12,
 		}
 	}
 }
@@ -116,3 +128,4 @@ impl Default for OceanSettings {
 		}
 	}
 }
+

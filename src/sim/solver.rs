@@ -2,12 +2,17 @@
 
 use ash::vk;
 
-use super::dispatch::{push, Dispatcher};
+use super::dispatch::{push, push_wide, Dispatcher};
 use super::tools::{ToolCommand, ToolMode};
 use crate::config::SimSettings;
 use crate::vulkan::descriptors::GlobalDescriptors;
 use crate::vulkan::pipeline::create_compute_pipeline;
 use crate::vulkan::VulkanContext;
+
+/// Extra solver sub-steps per frame during the first frames, so swell has crossed the domain at start-up.
+const SPIN_UP_FRAMES: u32 = 150;
+const SPIN_UP_EXTRA_SUBSTEPS: u32 = 20;
+const SPIN_UP_SECONDS: f32 = 20.0;
 
 struct Pipelines {
 	avalanche: vk::Pipeline,
@@ -40,6 +45,9 @@ pub struct Simulation {
 	pub settings: SimSettings,
 	resolution: u32,
 	cell_size: f32,
+	/// Simulation clock (s); starts negative so the wave-maker has already filled the domain with swell.
+	sim_time: f32,
+	frames_recorded: u32,
 }
 
 impl Simulation {
@@ -67,6 +75,8 @@ impl Simulation {
 			settings,
 			resolution,
 			cell_size: domain_size / resolution as f32,
+			sim_time: -SPIN_UP_SECONDS,
+			frames_recorded: 0,
 		}
 	}
 
@@ -101,17 +111,23 @@ impl Simulation {
 
 		let substeps = ((frame_dt / settings.max_substep).ceil() as u32).clamp(1, settings.max_substeps);
 		let substep_dt = (frame_dt / substeps as f32).min(settings.max_substep);
-		for _ in 0..substeps {
+		let spin_up = if self.frames_recorded < SPIN_UP_FRAMES { SPIN_UP_EXTRA_SUBSTEPS } else { 0 };
+		self.frames_recorded += 1;
+		for _ in 0..substeps + spin_up {
 			let flux = push(
 				[substep_dt, settings.manning_roughness, settings.water_viscosity, settings.water_drag],
-				[settings.water_roughness_damping, 0.0, 0.0, 0.0],
+				[settings.water_roughness_damping, settings.advection_strength, 0.0, 0.0],
 			);
 			dispatcher.compute_default(pipelines.flux, self.parity.variant(), &flux, groups);
-			let update = push([substep_dt, settings.boundary_strength, 0.0, 0.0], [0.0; 4]);
+			let update = push(
+				[substep_dt, settings.boundary_strength, settings.swell_amplitude, settings.swell_period],
+				[self.sim_time, 0.0, 0.0, 0.0],
+			);
 			dispatcher.compute_default(pipelines.water_update, self.parity.variant(), &update, groups);
+			self.sim_time += substep_dt;
 		}
 
-		let erosion = push(
+		let erosion = push_wide(
 			[frame_dt, settings.erode_rate, settings.deposit_rate, settings.capacity_factor],
 			[
 				settings.infiltration_rate,
@@ -119,6 +135,7 @@ impl Simulation {
 				settings.wet_rate,
 				settings.evaporation_rate,
 			],
+			[settings.seep_rate, settings.water_table_level, settings.moisture_drain_down, 0.0],
 		);
 		dispatcher.compute_default(pipelines.erosion, self.parity.variant(), &erosion, groups);
 

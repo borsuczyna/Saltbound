@@ -20,6 +20,16 @@ pub struct RenderTargets {
 	pub scene_depth: Image,
 	pub post_a: Image,
 	pub post_b: Image,
+	// ---- A5 ---- temporal anti-aliasing resources
+	/// Previous resolved HDR colour (rgb) and linear depth (a).
+	pub taa_history: Image,
+	/// Resolve output that becomes the next frame's history.
+	pub taa_history_next: Image,
+	/// Sampled copy of `depth` taken after the water pass.
+	pub taa_depth: Image,
+	/// Sharpened resolve copied back into `scene_color`.
+	pub taa_output: Image,
+	// ---- /A5 ----
 }
 
 impl RenderTargets {
@@ -64,10 +74,25 @@ impl RenderTargets {
 		let post_a = Image::new(context, &ImageDesc::new_2d(width, height, HDR_FORMAT, post_usage));
 		let post_b = Image::new(context, &ImageDesc::new_2d(width, height, HDR_FORMAT, post_usage));
 
+		// ---- A5 ----
+		let taa_history = Image::new(context, &ImageDesc::new_2d(width, height, HDR_FORMAT, post_usage));
+		let taa_history_next = Image::new(context, &ImageDesc::new_2d(width, height, HDR_FORMAT, post_usage));
+		let taa_output = Image::new(context, &ImageDesc::new_2d(width, height, HDR_FORMAT, post_usage));
+		let taa_depth = Image::new(
+			context,
+			&ImageDesc::new_2d(
+				width,
+				height,
+				DEPTH_FORMAT,
+				vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
+			),
+		);
+		// ---- /A5 ----
+
 		submit_once(context, pool, |command_buffer| {
 			let general = vk::ImageLayout::GENERAL;
 			let undefined = vk::ImageLayout::UNDEFINED;
-			for image in [&scene_color, &post_a, &post_b] {
+			for image in [&scene_color, &post_a, &post_b, &taa_history, &taa_history_next, &taa_output] {
 				transition_image(context, command_buffer, image, undefined, general);
 			}
 			transition_image(context, command_buffer, &hdr, undefined, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
@@ -85,8 +110,28 @@ impl RenderTargets {
 				undefined,
 				vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
 			);
+			transition_image(
+				context,
+				command_buffer,
+				&taa_depth,
+				undefined,
+				vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+			);
 		});
-		Self { width, height, hdr, depth, scene_color, scene_depth, post_a, post_b }
+		Self {
+			width,
+			height,
+			hdr,
+			depth,
+			scene_color,
+			scene_depth,
+			post_a,
+			post_b,
+			taa_history,
+			taa_history_next,
+			taa_depth,
+			taa_output,
+		}
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {
@@ -97,6 +142,10 @@ impl RenderTargets {
 			&self.scene_depth,
 			&self.post_a,
 			&self.post_b,
+			&self.taa_history,
+			&self.taa_history_next,
+			&self.taa_depth,
+			&self.taa_output,
 		] {
 			image.destroy(context);
 		}

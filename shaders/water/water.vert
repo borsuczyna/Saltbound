@@ -7,6 +7,7 @@
 
 layout(location = 0) out vec3 outWorldPos;
 layout(location = 1) out vec2 outSimUV;
+layout(location = 2) out float outOceanHeight;
 
 const vec2 CORNER_OFFSETS[6] = vec2[6](
 	vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0),
@@ -42,12 +43,10 @@ vec3 oceanSurfacePosition(vec2 xz, float distanceToCamera) {
 	return vec3(xz.x, 0.0, xz.y) + displacement;
 }
 
-// Simulated surface height; dry cells are pushed below the bed (fragment shader discards them).
+// Simulated surface height, exactly bed + depth (dry cells lie on the bed; the fragment shader
+// reconstructs the per-pixel height and discards dry pixels, so there is no artificial depression).
 float simSurfaceHeight(vec2 uv) {
-	float bed = waterBedHeight(uv);
-	float depth = waterSimDepth(uv);
-	float dryness = 1.0 - smoothstep(0.0, 0.02, depth);
-	return bed + depth - 0.15 * dryness;
+	return waterBedHeight(uv) + waterSimDepth(uv);
 }
 
 void main() {
@@ -55,6 +54,7 @@ void main() {
 	float distanceToCamera = distance(xz, G.camPos.xz);
 
 	vec3 position = oceanSurfacePosition(xz, distanceToCamera);
+	outOceanHeight = position.y;
 	vec2 uv = waterSimUV(xz);
 	float simWeight = waterSimWeight(xz);
 

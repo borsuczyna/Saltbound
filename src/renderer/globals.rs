@@ -44,6 +44,8 @@ pub struct GlobalsInput {
 	pub ocean_time_scale: f32,
 	pub debug_mode: u32,
 	pub surface_height_at_camera: f32,
+	/// ---- A5 ---- sub-pixel TAA jitter in NDC units (0 when TAA is off).
+	pub jitter_ndc: [f32; 2],
 }
 
 impl Globals {
@@ -80,7 +82,12 @@ impl Globals {
 				input.ocean_time_scale,
 			],
 			atmosphere: [6360.0, 6460.0, 16000.0, 0.3],
-			misc: [input.debug_mode as f32, 0.0, 0.0, input.surface_height_at_camera],
+			misc: [
+				input.debug_mode as f32,
+				input.jitter_ndc[0],
+				input.jitter_ndc[1],
+				input.surface_height_at_camera,
+			],
 		}
 	}
 }

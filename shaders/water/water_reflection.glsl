@@ -4,6 +4,7 @@
 #define WATER_REFLECTION_GLSL
 
 #include "water_common.glsl"
+#include "ocean_filter.glsl"
 
 const int SSR_LINEAR_STEPS = 24;
 const int SSR_BINARY_STEPS = 5;
@@ -13,11 +14,23 @@ float waterFresnel(float cosTheta) {
 	return WATER_F0 + (1.0 - WATER_F0) * fresnel;
 }
 
-// Roughness (GGX alpha) grows with distance because sub-pixel wave slope variance is unresolved.
+// Roughness (GGX alpha) = analytic floor + the unresolved slope variance read from the mip chain
+// (gOceanSlopeVariance, written by waterOceanFiltered; GGX alpha^2 ~ slope variance).
 float waterGlitterRoughness(float distanceToCamera, float depth) {
-	float distanceTerm = 0.025 + distanceToCamera * 0.00004;
+	float distanceTerm = 0.03 + distanceToCamera * 0.00002;
 	float shallowTerm = 0.03 * (1.0 - smoothstep(0.02, 0.4, depth));
-	return clamp(distanceTerm + shallowTerm, 0.025, 0.28);
+	float baseAlpha = distanceTerm + shallowTerm;
+	float alphaSquared = baseAlpha * baseAlpha + gOceanSlopeVariance;
+	return clamp(sqrt(alphaSquared), 0.025, 0.45);
+}
+
+// Specular anti-aliasing: widen the lobe by the screen-space variation of the shading normal.
+float waterFilterRoughness(float alpha, vec3 normal) {
+	vec2 slope = -normal.xz / max(normal.y, 1e-3);
+	vec2 slopeDx = dFdx(slope);
+	vec2 slopeDy = dFdy(slope);
+	float filterVariance = min(0.25 * (dot(slopeDx, slopeDx) + dot(slopeDy, slopeDy)), 0.18);
+	return sqrt(alpha * alpha + filterVariance);
 }
 
 float waterGgxDistribution(float normalDotHalf, float alpha) {
@@ -36,6 +49,7 @@ float waterSmithVisibility(float normalDotLight, float normalDotView, float alph
 
 // Specular sun reflection (radiance) off a water facet with normal normal.
 vec3 waterSunGlitter(vec3 normal, vec3 viewDir, float alpha) {
+	alpha = waterFilterRoughness(alpha, normal);
 	vec3 lightDir = G.sunDir.xyz;
 	vec3 halfVector = normalize(lightDir + viewDir);
 
@@ -50,7 +64,7 @@ vec3 waterSunGlitter(vec3 normal, vec3 viewDir, float alpha) {
 
 	vec3 sunIlluminance = atmoSunIlluminanceAtGround(G.sunDir.y);
 	vec3 glitter = sunIlluminance * (distribution * visibility * fresnel * normalDotLight);
-	return min(glitter, vec3(2000.0));
+	return min(glitter, vec3(400.0)) * 0.8;
 }
 
 // Distance from the camera, used to compare ray and scene depth in a projection-agnostic way.
@@ -75,8 +89,12 @@ float waterSsrEdgeFade(vec2 uv) {
 }
 
 // Returns rgb = reflected scene colour, a = confidence (0 -> fall back to sky).
-vec4 waterScreenSpaceReflection(vec3 origin, vec3 direction, float jitter) {
+vec4 waterScreenSpaceReflection(vec3 origin, vec3 direction, float frameJitter) {
 	if (direction.y < 0.01) return vec4(0.0);
+
+	// Static per-pixel offset (interleaved gradient noise): there is no temporal resolve, so no per-frame noise.
+	vec2 pixel = gl_FragCoord.xy;
+	float jitter = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
 
 	float rayLength = clamp(distance(origin, G.camPos.xyz) * 0.6, 15.0, 500.0);
 	float previousT = 0.0;
@@ -106,5 +124,7 @@ vec4 waterScreenSpaceReflection(vec3 origin, vec3 direction, float jitter) {
 	}
 	return vec4(0.0);
 }
+
+#include "ocean_debug.glsl"
 
 #endif

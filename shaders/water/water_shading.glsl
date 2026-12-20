@@ -6,6 +6,7 @@
 #include "water_surface.glsl"
 #include "water_reflection.glsl"
 #include "water_refraction.glsl"
+#include "water_underwater.glsl"
 
 struct WaterSurfaceInput {
 	vec3 position;
@@ -57,38 +58,48 @@ vec3 waterShadeFromAbove(WaterSurfaceInput surface, out vec3 bedTerm) {
 	return nonBed;
 }
 
-// Underwater fog colour: scattered light fading with the camera depth.
-vec3 waterUnderwaterFogColor() {
-	float cameraDepth = max(-G.camPos.y, 0.0);
-	vec3 light = waterSubsurfaceLight() * exp(-WATER_ABSORPTION * cameraDepth * 0.6);
-	return WATER_SCATTER_ALBEDO * light * 1.6;
+// Unpolarised Fresnel reflectance for light travelling from water (n = 1.333) towards air.
+// Reaches exactly 1 at and beyond the critical angle, so total internal reflection fades in smoothly.
+float waterFresnelFromBelow(float cosIncident) {
+	float sinIncident = sqrt(max(1.0 - cosIncident * cosIncident, 0.0));
+	float sinTransmitted = WATER_IOR * sinIncident;
+	if (sinTransmitted >= 1.0) {
+		return 1.0;
+	}
+
+	float cosTransmitted = sqrt(1.0 - sinTransmitted * sinTransmitted);
+	float perpendicular = (WATER_IOR * cosIncident - cosTransmitted) / (WATER_IOR * cosIncident + cosTransmitted);
+	float parallel = (cosIncident - WATER_IOR * cosTransmitted) / (cosIncident + WATER_IOR * cosTransmitted);
+	return 0.5 * (perpendicular * perpendicular + parallel * parallel);
 }
 
-// Surface seen from below: refracted sky inside Snell's window, total internal reflection outside it.
+// Surface seen from below: refracted sky inside Snell's window, a mirror of the underwater
+// scene (in-scattered fog, brighter towards the horizon) outside it, joined by the exact Fresnel curve.
 vec3 waterShadeFromBelow(WaterSurfaceInput surface) {
 	vec3 incident = -surface.viewDir;
 	vec3 downNormal = -surface.normal;
-	vec3 refractedDir = refract(incident, downNormal, WATER_IOR);
 	vec3 fogColor = waterUnderwaterFogColor();
 
-	float cosIncident = max(dot(downNormal, -incident), 0.0);
-	float sinIncident = sqrt(max(1.0 - cosIncident * cosIncident, 0.0));
-	float criticalSin = 1.0 / WATER_IOR;
+	float cosIncident = clamp(dot(downNormal, surface.viewDir), 0.0, 1.0);
+	float reflectance = waterFresnelFromBelow(cosIncident);
 
-	vec3 color = fogColor;
+	// Mirror: rays that bounce back down see the water column; near-horizontal ones see far, brighter water.
+	vec3 mirrorDir = reflect(incident, downNormal);
+	float horizonGlow = smoothstep(-0.95, -0.02, mirrorDir.y);
+	float shimmer = 0.88 + 0.24 * waterValueNoise(surface.position.xz * 0.9 + vec2(G.camPos.w * 0.15));
+	vec3 mirror = fogColor * mix(0.55, 1.55, horizonGlow) * shimmer;
+
+	vec3 color = mirror;
+	vec3 refractedDir = refract(incident, downNormal, WATER_IOR);
 	if (dot(refractedDir, refractedDir) > 0.0) {
-		float cosRefracted = max(dot(normalize(refractedDir), surface.normal), 0.0);
-		float fresnel = waterFresnel(cosRefracted);
-		vec3 sky = atmoSkyRadiance(normalize(refractedDir)) + atmoSunDisk(normalize(refractedDir));
-		sky *= exp(-WATER_ABSORPTION * surface.distanceToCamera * 0.5);
-		color = mix(sky, fogColor, fresnel);
+		vec3 skyDir = normalize(refractedDir);
+		vec3 sky = atmoSkyRadiance(skyDir) + atmoSunDisk(skyDir);
+		sky *= exp(-WATER_ABSORPTION * min(surface.distanceToCamera, 40.0) * 0.5);
+		color = mix(sky, mirror, reflectance);
 	}
 
-	float rimAngle = (sinIncident - criticalSin) * 18.0;
-	float rim = exp(-rimAngle * rimAngle) * 0.5;
-	color += atmoSkyRadiance(vec3(0.0, 0.05, 1.0)) * rim * 0.35 * length(fogColor);
-
-	vec3 distanceTransmittance = exp(-WATER_ABSORPTION * surface.distanceToCamera * 0.25);
+	// Far away the surface dissolves into the water fog.
+	vec3 distanceTransmittance = exp(-WATER_ABSORPTION * surface.distanceToCamera * 0.08);
 	return mix(fogColor, color, distanceTransmittance);
 }
 

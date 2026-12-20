@@ -1,8 +1,12 @@
 #version 450
 // Foam field: iFoamSrc (sampled as uFoam) -> iFoamDst, every cell.
-// Foam is advected by the water velocity and generated only from flow: breaking foam from the
-// Froude number in shallow-to-moderate water, plus a swash front near the wet/dry edge
-// (shallow and fast). It decays over time, much faster once the cell is almost dry.
+// Foam is advected by the water velocity and generated from the flow itself:
+//   - breaking: high Froude number in shallow-to-moderate water,
+//   - compression: converging flow (negative divergence) at bore fronts and where swash meets backwash,
+//   - bore: steep surface gradient moving fast over a thin layer,
+//   - turbulence: strong velocity shear (vorticity) in shallow water.
+// It decays gradually, much faster on nearly dry cells, and spreads slightly (diffusion) so
+// bubbles drift into clusters. The renderer shapes the final streaks with advected noise.
 //
 // Requires uFoam to use a linear, clamp-to-edge sampler.
 // Push constants: p0 = (dt, gain (1/s), decayRate (1/s), 0)
@@ -17,6 +21,7 @@ const float SWASH_MAX_DEPTH = 0.08;
 const float SWASH_MIN_SPEED = 0.5;
 const float DRY_DECAY_DEPTH = 0.002;
 const float DRY_DECAY_FACTOR = 4.0;
+const float MAX_FOAM_DEPTH = 1.2;
 
 float breakingFoam(float depth, float speed) {
 	float froude = speed / sqrt(GRAV * max(depth, MIN_FROUDE_DEPTH));
@@ -30,6 +35,45 @@ float swashFoam(float depth, float speed) {
 	}
 
 	return smoothstep(SWASH_MIN_SPEED, 1.5, speed) * (1.0 - smoothstep(0.02, SWASH_MAX_DEPTH, depth));
+}
+
+// Divergence and vorticity of the velocity field (central differences).
+void velocityDerivatives(ivec2 cell, out float divergence, out float vorticity) {
+	vec2 east = loadW(cell + ivec2(1, 0)).gb;
+	vec2 west = loadW(cell - ivec2(1, 0)).gb;
+	vec2 north = loadW(cell + ivec2(0, 1)).gb;
+	vec2 south = loadW(cell - ivec2(0, 1)).gb;
+	float inverseSpan = 0.5 / cellSize();
+
+	divergence = ((east.x - west.x) + (north.y - south.y)) * inverseSpan;
+	vorticity = ((east.y - west.y) - (north.x - south.x)) * inverseSpan;
+}
+
+// Magnitude of the water-surface gradient (m/m).
+float surfaceGradient(ivec2 cell) {
+	float east = loadT(cell + ivec2(1, 0)).r + loadW(cell + ivec2(1, 0)).r;
+	float west = loadT(cell - ivec2(1, 0)).r + loadW(cell - ivec2(1, 0)).r;
+	float north = loadT(cell + ivec2(0, 1)).r + loadW(cell + ivec2(0, 1)).r;
+	float south = loadT(cell - ivec2(0, 1)).r + loadW(cell - ivec2(0, 1)).r;
+
+	return length(vec2(east - west, north - south)) * 0.5 / cellSize();
+}
+
+float compressionFoam(float divergence, float depth, float speed) {
+	float converging = smoothstep(0.6, 3.0, -divergence);
+
+	return converging * smoothstep(0.02, 0.1, depth) * (1.0 - smoothstep(0.6, MAX_FOAM_DEPTH, depth))
+			* smoothstep(0.15, 0.6, speed);
+}
+
+float boreFoam(float gradient, float depth, float speed) {
+	return smoothstep(0.12, 0.4, gradient) * smoothstep(0.3, 1.0, speed) * smoothstep(0.01, 0.06, depth)
+			* (1.0 - smoothstep(0.5, MAX_FOAM_DEPTH, depth));
+}
+
+float turbulenceFoam(float vorticity, float depth, float speed) {
+	return smoothstep(2.0, 8.0, abs(vorticity)) * smoothstep(0.3, 0.9, speed)
+			* (1.0 - smoothstep(0.15, 0.8, depth)) * 0.6;
 }
 
 void main() {
@@ -49,10 +93,25 @@ void main() {
 	vec2 sourceUv = cellToUv(cell) - water.gb * dt / G.sim.x;
 	float foam = textureLod(uFoam, sourceUv, 0.0).r;
 
+	// Light diffusion towards the 4-neighbour mean (clusters bleed into their surroundings).
+	vec2 texel = vec2(1.0 / G.sim.y);
+	float mean = 0.25 * (textureLod(uFoam, sourceUv + vec2(texel.x, 0.0), 0.0).r
+			+ textureLod(uFoam, sourceUv - vec2(texel.x, 0.0), 0.0).r
+			+ textureLod(uFoam, sourceUv + vec2(0.0, texel.y), 0.0).r
+			+ textureLod(uFoam, sourceUv - vec2(0.0, texel.y), 0.0).r);
+	foam = mix(foam, mean, 0.25);
+
+	float divergence;
+	float vorticity;
+	velocityDerivatives(cell, divergence, vorticity);
+
 	float decay = decayRate * (depth < DRY_DECAY_DEPTH ? DRY_DECAY_FACTOR : 1.0);
 	foam *= exp(-decay * dt);
 
-	foam += gain * dt * (breakingFoam(depth, speed) + swashFoam(depth, speed));
+	float source = breakingFoam(depth, speed) + swashFoam(depth, speed)
+			+ compressionFoam(divergence, depth, speed) + boreFoam(surfaceGradient(cell), depth, speed)
+			+ turbulenceFoam(vorticity, depth, speed);
+	foam += gain * dt * min(source, 1.5);
 
 	imageStore(iFoamDst, cell, vec4(clamp(foam, 0.0, 1.0)));
 }

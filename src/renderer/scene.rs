@@ -2,6 +2,7 @@
 
 use ash::vk;
 
+use super::terrain_clipmap::{clipmap_constants, record_clipmap_draw};
 use super::targets::{RenderTargets, DEPTH_FORMAT, HDR_FORMAT};
 use crate::sim::dispatch::{push, Dispatcher};
 use crate::vulkan::pipeline::{create_graphics_pipeline, GraphicsDesc};
@@ -92,7 +93,7 @@ fn begin_rendering(
 }
 
 impl ScenePipelines {
-	/// Opaque pass: sky background followed by the full-grid terrain mesh.
+	/// Opaque pass: sky background followed by the terrain clipmap.
 	pub fn record_opaque(
 		&self,
 		dispatcher: &Dispatcher,
@@ -107,9 +108,11 @@ impl ScenePipelines {
 		dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.sky, variant, &none);
 		unsafe { context.device.cmd_draw(command_buffer, 3, 1, 0, 0) };
 
-		let quads = resolution - 1;
-		dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.terrain, variant, &none);
-		unsafe { context.device.cmd_draw(command_buffer, quads * quads * 6, 1, 0, 0) };
+		// Terrain: geometry clipmap, one instanced draw for all levels.
+		let _ = resolution;
+		let clipmap = clipmap_constants();
+		dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.terrain, variant, &clipmap);
+		record_clipmap_draw(context, command_buffer);
 		unsafe { context.device.cmd_end_rendering(command_buffer) };
 	}
 

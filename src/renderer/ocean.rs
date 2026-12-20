@@ -8,6 +8,7 @@ use crate::sim::dispatch::{push, Dispatcher};
 use crate::vulkan::commands::{submit_once, transition_image};
 use crate::vulkan::descriptors::GlobalDescriptors;
 use crate::vulkan::image::ImageDesc;
+use crate::vulkan::mipmap::{full_mip_count, generate_mips};
 use crate::vulkan::pipeline::create_compute_pipeline;
 use crate::vulkan::upload::device_buffer_with_data;
 use crate::vulkan::{Buffer, Image, VulkanContext};
@@ -58,12 +59,16 @@ impl OceanResources {
 				vk::ImageUsageFlags::STORAGE,
 			),
 		);
-		let usage =
-			vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
+		// Mip chains (blit-generated every frame) give trilinear / anisotropic filtering of the far ocean.
+		let usage = vk::ImageUsageFlags::STORAGE
+			| vk::ImageUsageFlags::SAMPLED
+			| vk::ImageUsageFlags::TRANSFER_SRC
+			| vk::ImageUsageFlags::TRANSFER_DST;
 		let make_half = || {
 			Image::new(
 				context,
-				&ImageDesc::new_2d_array(size, size, CASCADES, vk::Format::R16G16B16A16_SFLOAT, usage),
+				&ImageDesc::new_2d_array(size, size, CASCADES, vk::Format::R16G16B16A16_SFLOAT, usage)
+					.with_mips(full_mip_count(size, size)),
 			)
 		};
 		let displacement = make_half();
@@ -130,6 +135,9 @@ impl OceanResources {
 			),
 			[tiles, tiles, CASCADES],
 		);
+		// Displacement (xyz) and slope / foam / slope-energy (xyzw) mip chains for filtered sampling.
+		generate_mips(dispatcher.context, dispatcher.command_buffer, &self.displacement);
+		generate_mips(dispatcher.context, dispatcher.command_buffer, &self.normal);
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {

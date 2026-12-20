@@ -11,11 +11,19 @@ pub struct ImageDesc {
 	pub layers: u32,
 	pub format: vk::Format,
 	pub usage: vk::ImageUsageFlags,
+	/// Number of mip levels (1 = no mip chain).
+	pub mip_levels: u32,
 }
 
 impl ImageDesc {
+	/// Returns the description with a full or partial mip chain of `mip_levels` levels.
+	pub fn with_mips(mut self, mip_levels: u32) -> Self {
+		self.mip_levels = mip_levels;
+		self
+	}
+
 	pub fn new_2d(width: u32, height: u32, format: vk::Format, usage: vk::ImageUsageFlags) -> Self {
-		Self { width, height, depth: 1, layers: 1, format, usage }
+		Self { width, height, depth: 1, layers: 1, format, usage, mip_levels: 1 }
 	}
 
 	pub fn new_2d_array(
@@ -25,23 +33,27 @@ impl ImageDesc {
 		format: vk::Format,
 		usage: vk::ImageUsageFlags,
 	) -> Self {
-		Self { width, height, depth: 1, layers, format, usage }
+		Self { width, height, depth: 1, layers, format, usage, mip_levels: 1 }
 	}
 
 	pub fn new_3d(size: u32, format: vk::Format, usage: vk::ImageUsageFlags) -> Self {
-		Self { width: size, height: size, depth: size, layers: 1, format, usage }
+		Self { width: size, height: size, depth: size, layers: 1, format, usage, mip_levels: 1 }
 	}
 }
 
 pub struct Image {
 	pub image: vk::Image,
+	/// Mip level 0 only: used for storage images and single-level sampling.
 	pub view: vk::ImageView,
+	/// Whole mip chain: used for trilinear / anisotropic sampling (equals `view` without mips).
+	pub sampled_view: vk::ImageView,
 	pub memory: vk::DeviceMemory,
 	pub format: vk::Format,
 	pub width: u32,
 	pub height: u32,
 	pub depth: u32,
 	pub layers: u32,
+	pub mip_levels: u32,
 	pub aspect: vk::ImageAspectFlags,
 }
 
@@ -55,7 +67,7 @@ impl Image {
 				.image_type(if is_3d { vk::ImageType::TYPE_3D } else { vk::ImageType::TYPE_2D })
 				.format(desc.format)
 				.extent(vk::Extent3D { width: desc.width, height: desc.height, depth: desc.depth })
-				.mip_levels(1)
+				.mip_levels(desc.mip_levels)
 				.array_layers(desc.layers)
 				.samples(vk::SampleCountFlags::TYPE_1)
 				.tiling(vk::ImageTiling::OPTIMAL)
@@ -91,15 +103,24 @@ impl Image {
 					layer_count: desc.layers,
 				});
 			let view = context.device.create_image_view(&view_info, None).unwrap();
+			let sampled_view = if desc.mip_levels > 1 {
+				let mut full_info = view_info;
+				full_info.subresource_range.level_count = desc.mip_levels;
+				context.device.create_image_view(&full_info, None).unwrap()
+			} else {
+				view
+			};
 			Self {
 				image,
 				view,
+				sampled_view,
 				memory,
 				format: desc.format,
 				width: desc.width,
 				height: desc.height,
 				depth: desc.depth,
 				layers: desc.layers,
+				mip_levels: desc.mip_levels,
 				aspect,
 			}
 		}
@@ -109,7 +130,7 @@ impl Image {
 		vk::ImageSubresourceRange {
 			aspect_mask: self.aspect,
 			base_mip_level: 0,
-			level_count: 1,
+			level_count: self.mip_levels,
 			base_array_layer: 0,
 			layer_count: self.layers,
 		}
@@ -117,6 +138,9 @@ impl Image {
 
 	pub fn destroy(&self, context: &VulkanContext) {
 		unsafe {
+			if self.sampled_view != self.view {
+				context.device.destroy_image_view(self.sampled_view, None);
+			}
 			context.device.destroy_image_view(self.view, None);
 			context.device.destroy_image(self.image, None);
 			context.device.free_memory(self.memory, None);

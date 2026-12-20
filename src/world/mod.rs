@@ -3,3 +3,8 @@
 pub mod heightfield;
 pub mod island;
 pub mod noise;
+
+pub mod coast;
+pub mod dunes;
+pub mod seabed;
+mod dump;

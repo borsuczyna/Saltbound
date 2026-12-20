@@ -32,8 +32,8 @@ const float AGX_MAX_EV = 4.026069;
 
 // Look: mild "punchy-neutral" (between Troy's Base and Punchy).
 const float AGX_LOOK_SLOPE = 1.0;
-const float AGX_LOOK_POWER = 1.08;
-const float AGX_LOOK_SATURATION = 0.95;
+const float AGX_LOOK_POWER = 1.3;
+const float AGX_LOOK_SATURATION = 1.4;
 
 vec3 agxContrastCurve(vec3 x)
 {

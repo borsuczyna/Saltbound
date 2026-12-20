@@ -1,9 +1,15 @@
 //! Procedural generation of the sandy tropical island (deterministic per seed).
+//!
+//! Layering (all C1-continuous, no creased noise): signed shore distance -> beach berm ->
+//! wind-shaped dunes -> soft undulation -> faint grain; offshore a sloping shelf with bars.
 
 use glam::Vec2;
 use rayon::prelude::*;
 
+use super::coast::Coast;
+use super::dunes::DuneField;
 use super::noise::Noise;
+use super::seabed::Seabed;
 
 /// Parameters of the generated island, all in meters.
 #[derive(Clone, Copy)]
@@ -17,16 +23,17 @@ pub struct IslandParams {
 
 impl Default for IslandParams {
 	fn default() -> Self {
-		Self { seed: 7, domain_size: 160.0, radius: 31.0, max_height: 4.2, sand_depth: 3.0 }
+		Self { seed: 7, domain_size: 160.0, radius: 34.0, max_height: 4.2, sand_depth: 3.0 }
 	}
 }
 
 pub struct Island {
 	pub params: IslandParams,
-	noise: Noise,
-	warp_noise: Noise,
-	dune_noise: Noise,
-	bar_noise: Noise,
+	coast: Coast,
+	dunes: DuneField,
+	seabed: Seabed,
+	undulation_noise: Noise,
+	grain_noise: Noise,
 }
 
 fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
@@ -34,59 +41,47 @@ fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
 	t * t * (3.0 - 2.0 * t)
 }
 
-/// Smooth maximum with blend width `k` (metres).
-fn smooth_max(a: f32, b: f32, k: f32) -> f32 {
-	let h = ((a - b) / k * 0.5 + 0.5).clamp(0.0, 1.0);
-	b + (a - b) * h + k * h * (1.0 - h) * 0.5
-}
+/// Sand height at which the spawn point sits: a few metres above the waterline.
+const SPAWN_HEIGHT: f32 = 0.21;
 
 impl Island {
 	pub fn new(params: IslandParams) -> Self {
 		let seed = params.seed;
+		let coast = Coast::new(seed, params.radius);
+		let dunes = DuneField::new(seed, &coast, params.radius, params.max_height);
 		Self {
 			params,
-			noise: Noise::new(seed),
-			warp_noise: Noise::new(seed ^ 0x1111),
-			dune_noise: Noise::new(seed ^ 0x2222),
-			bar_noise: Noise::new(seed ^ 0x3333),
+			coast,
+			dunes,
+			seabed: Seabed::new(seed),
+			undulation_noise: Noise::new(seed ^ 0x9999),
+			grain_noise: Noise::new(seed ^ 0xaaaa),
 		}
-	}
-
-	/// Signed distance to the shoreline in metres (positive inland), warped for an organic outline.
-	fn shore_distance(&self, point: Vec2) -> f32 {
-		let warp = Vec2::new(
-			self.warp_noise.fbm(point * 0.022, 4),
-			self.warp_noise.fbm(point * 0.022 + Vec2::splat(41.0), 4),
-		) * 14.0;
-		let warped = point + warp;
-		let stretch = Vec2::new(1.0, 0.72);
-		let outline = 1.0 + 0.28 * self.noise.fbm(warped * 0.035, 3);
-		let radial = (warped * stretch).length();
-		(self.params.radius * outline - radial) * 0.8
 	}
 
 	/// Sand surface height in metres at a world position.
 	pub fn height(&self, point: Vec2) -> f32 {
-		let distance = self.shore_distance(point);
-		let params = &self.params;
+		let distance = self.coast.shore_distance(point);
+		let slope = self.coast.beach_slope(point);
 
 		if distance <= 0.0 {
-			let offshore = -distance;
-			let bars = self.bar_noise.fbm(point * 0.18, 3) * 0.12 * smoothstep(0.0, 12.0, offshore);
-			return -(0.075 * offshore + 0.0013 * offshore * offshore) + bars;
+			return self.seabed.height(point, -distance, slope);
 		}
 
-		let inland = (distance / 17.0).clamp(0.0, 1.0);
-		let beach = 0.078 * distance;
-		let ridges = self.dune_noise.ridged(point * 0.03 + Vec2::splat(9.0), 3);
-		let rolling = self.dune_noise.fbm(point * 0.035 + Vec2::splat(3.0), 4) * 0.5 + 0.5;
-		let dune_field = 0.3 * ridges + 0.7 * rolling;
-		let dune_mask = smoothstep(0.25, 0.85, inland);
-		let broad = self.dune_noise.fbm(point * 0.02, 3) * 0.5 + 0.5;
-		let dunes = params.max_height * dune_mask * (0.3 + 0.55 * dune_field) * (0.6 + 0.4 * broad);
-		let mut elevation = smooth_max(beach.min(1.1), dunes, 1.4);
-		elevation = elevation.min(params.max_height);
-		elevation + 0.06 * self.dune_noise.fbm(point * 0.5, 2) * smoothstep(0.2, 3.0, elevation)
+		// Beach berm: starts at the beach slope and saturates smoothly towards the backshore.
+		let berm_limit = 1.15;
+		let berm = berm_limit * (1.0 - (-slope * distance / berm_limit).exp());
+
+		let inland = smoothstep(7.0, 22.0, distance);
+		let dunes = self.dunes.height(point) * inland;
+
+		// Broad natural variation of the back-beach and subtle small hollows.
+		let broad = self.undulation_noise.fbm(point * 0.045, 3);
+		let calm = smoothstep(0.25, 0.9, berm);
+		let undulation = 0.22 * broad * calm;
+
+		let grain = 0.025 * self.grain_noise.fbm(point * 0.35, 2) * smoothstep(0.1, 0.6, berm);
+		(berm + dunes + undulation + grain).min(self.params.max_height)
 	}
 
 	/// Initial terrain texels: r = height, g = moisture, b = disturbance, a = bedrock.
@@ -115,11 +110,11 @@ impl Island {
 
 	/// A spawn point on the shore plus the direction facing the open sea.
 	pub fn find_spawn(&self) -> (Vec2, Vec2) {
-		let direction = Vec2::new(-0.8, 0.6).normalize();
+		let direction = super::coast::SPAWN_DIRECTION.normalize();
 		let mut radius = 70.0;
 		while radius > 0.0 {
 			let point = direction * radius;
-			if self.height(point) > 0.35 {
+			if self.height(point) > SPAWN_HEIGHT {
 				return (point, direction);
 			}
 			radius -= 0.25;

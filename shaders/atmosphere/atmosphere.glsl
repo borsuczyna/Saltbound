@@ -16,11 +16,13 @@ const float ATMO_PI = 3.14159265358979;
 // ---- Medium parameters (per km) ----
 const vec3  ATMO_RAYLEIGH_SCAT   = vec3(5.802e-3, 13.558e-3, 33.1e-3);
 const float ATMO_RAYLEIGH_H      = 8.0;
-const float ATMO_MIE_SCAT        = 3.996e-3;
-const float ATMO_MIE_EXT         = 4.44e-3;
-const float ATMO_MIE_H           = 1.2;
+const float ATMO_MIE_SCAT        = 25.0e-3;
+const float ATMO_MIE_EXT         = 27.5e-3;
+const float ATMO_MIE_H           = 3.0;
 const float ATMO_MIE_G           = 0.8;
-const vec3  ATMO_OZONE_ABS       = vec3(0.650e-3, 1.881e-3, 0.085e-3);
+const float ATMO_MIE_G_BROAD     = 0.3;
+const float ATMO_MIE_BROAD_WEIGHT = 0.5;
+const vec3  ATMO_OZONE_ABS       = vec3(0.325e-3, 0.94e-3, 0.043e-3);
 
 // ---- LUT resolutions ----
 const vec2  ATMO_TRANSMITTANCE_RES = vec2(256.0, 64.0);
@@ -90,10 +92,12 @@ void atmoMedium(float alt, out vec3 scatR, out float scatM, out vec3 ext) {
 }
 
 float atmoRayleighPhase(float c) { return 3.0 / (16.0 * ATMO_PI) * (1.0 + c * c); }
+float atmoHenyeyGreenstein(float c, float g) {
+    return (1.0 - g * g) / (4.0 * ATMO_PI * pow(max(1.0 + g * g - 2.0 * g * c, 1e-4), 1.5));
+}
+// Hazy tropical aerosol: narrow forward lobe (sun glow) plus a broad lobe that spreads warm light over the sky.
 float atmoMiePhase(float c) {
-    const float g = ATMO_MIE_G;
-    float k = 3.0 / (8.0 * ATMO_PI) * (1.0 - g * g) / (2.0 + g * g);
-    return k * (1.0 + c * c) / pow(max(1.0 + g * g - 2.0 * g * c, 1e-4), 1.5);
+    return mix(atmoHenyeyGreenstein(c, ATMO_MIE_G), atmoHenyeyGreenstein(c, ATMO_MIE_G_BROAD), ATMO_MIE_BROAD_WEIGHT);
 }
 
 // ---------------------------------------------------------------------------------------------

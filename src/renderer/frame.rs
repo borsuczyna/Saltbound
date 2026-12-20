@@ -98,8 +98,9 @@ impl Renderer {
 	}
 
 	fn upload_globals(&mut self, slot: usize, input: &FrameInput) {
+		let view = super::taa::swayed_view(input.view, self.frame_counter); // ---- A5 ----
 		let globals = Globals::new(&GlobalsInput {
-			view: input.view,
+			view,
 			proj: input.proj,
 			prev_view_proj: self.previous_view_proj,
 			camera_position: input.camera_position,
@@ -116,9 +117,11 @@ impl Renderer {
 			ocean_time_scale: self.ocean_settings.time_scale,
 			debug_mode: input.debug_mode,
 			surface_height_at_camera: input.surface_height,
+			// ---- A5 ----
+			jitter_ndc: self.taa.jitter_ndc(self.frame_counter, self.targets.width, self.targets.height),
 		});
 		self.globals_buffer.write(slot * GLOBALS_STRIDE as usize, bytemuck::bytes_of(&globals));
-		self.previous_view_proj = input.proj * input.view;
+		self.previous_view_proj = input.proj * view;
 	}
 
 	fn record(&mut self, slot: usize, image_index: usize, input: &FrameInput) {
@@ -150,11 +153,14 @@ impl Renderer {
 		self.atmosphere.record_frame(&dispatcher, neutral_variant);
 		self.simulation.record(&dispatcher, dt, &input.tool);
 		let variant = self.simulation.parity.variant();
+		self.lighting.record_frame(&dispatcher, variant);
 
 		self.scene.record_opaque(&dispatcher, &self.targets, variant, self.resolution);
 		self.copy_scene_for_water(command_buffer);
 		self.scene.record_water(&dispatcher, &self.targets, variant);
 		self.copy_color_for_post(command_buffer);
+		// ---- A5 ---- temporal resolve in HDR, before bloom / tone mapping
+		self.taa.record(&dispatcher, variant, &self.targets);
 
 		let post_settings = PostSettings {
 			bloom_intensity: 0.05,

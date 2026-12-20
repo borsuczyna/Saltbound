@@ -25,6 +25,13 @@ pub fn push(p0: [f32; 4], p1: [f32; 4]) -> Push {
 	data
 }
 
+/// Push constants using the third vec4 as well.
+pub fn push_wide(p0: [f32; 4], p1: [f32; 4], p2: [f32; 4]) -> Push {
+	let mut data = push(p0, p1);
+	data[8..12].copy_from_slice(&p2);
+	data
+}
+
 impl<'a> Dispatcher<'a> {
 	/// Binds descriptor set variant `variant`, pushes constants, dispatches, then barriers.
 	pub fn compute(

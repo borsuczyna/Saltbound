@@ -117,8 +117,10 @@ impl Game {
 			);
 		}
 		if let (Some(log_luminance), false) = (feedback.average_log_luminance, self.fixed_exposure) {
-			let target = (0.22 / log_luminance.exp().max(1.0e-4)).clamp(0.03, 4.0);
-			self.exposure += (target - self.exposure) * 0.03;
+			let target = (0.32 / log_luminance.exp().max(1.0e-4)).clamp(0.03, 4.0);
+			// Fast adaptation right after start so fixed-frame screenshots are converged and deterministic.
+			let adaptation = if self.frame < 90 { 0.15 } else { 0.03 };
+			self.exposure += (target - self.exposure) * adaptation;
 		}
 	}
 

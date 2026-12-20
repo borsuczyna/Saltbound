@@ -5,6 +5,7 @@ pub mod commands;
 pub mod context;
 pub mod descriptors;
 pub mod image;
+pub mod mipmap;
 pub mod pipeline;
 pub mod swapchain;
 pub mod upload;

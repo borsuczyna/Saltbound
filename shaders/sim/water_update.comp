@@ -3,12 +3,15 @@
 // In place on iW (only the own cell's W is read/written; neighbours are read via iFlux).
 // Near the domain edge, depth relaxes toward the FFT ocean surface and velocity is damped.
 //
-// Push constants: p0 = (dt, boundaryStrength, 0, 0)
+// The boundary acts as a wave-maker: depth relaxes to FFT chop plus the periodic swell (water_swell.glsl).
+//
+// Push constants: p0 = (dt, boundaryStrength, swellAmplitude, swellPeriod), p1 = (simTime, 0, 0, 0)
 // Dispatch: ceil(N/8) x ceil(N/8) x 1. Run after water_flux.
 // Flux order per cell: (-x, +x, -z, +z).
 
 #include "sim_common.glsl"
 #include "ocean.glsl"
+#include "water_swell.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -52,6 +55,9 @@ void main() {
 
 	float dt = pc.p0.x;
 	float boundaryStrength = pc.p0.y;
+	float swellAmplitude = pc.p0.z;
+	float swellPeriod = pc.p0.w;
+	float simTime = pc.p1.x;
 	float dx = cellSize();
 
 	vec4 water = imageLoad(iW, cell);
@@ -68,7 +74,8 @@ void main() {
 	float relaxation = clamp(boundaryStrength * boundaryWeight(worldXZ) * dt, 0.0, 1.0);
 	if (relaxation > 0.0) {
 		float bedHeight = imageLoad(iTsrc, cell).r;
-		float targetDepth = max(oceanHeight(worldXZ) - bedHeight, 0.0);
+		float targetSurface = 0.4 * oceanHeight(worldXZ) + swellElevation(worldXZ, swellAmplitude, swellPeriod, simTime);
+		float targetDepth = max(targetSurface - bedHeight, 0.0);
 
 		depth += (targetDepth - depth) * relaxation;
 		velocity *= 1.0 - relaxation;

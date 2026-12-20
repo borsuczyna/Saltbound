@@ -64,4 +64,21 @@ layout(set=0, binding=38) uniform sampler2D uPostB;
 layout(set=0, binding=39, rgba16f) uniform image2D iPostA;
 layout(set=0, binding=40, rgba16f) uniform image2D iPostB;
 
+// ---- A1 ----
+// Ocean image channel layout (supersedes the comments of bindings 12/13); both arrays carry full mip chains:
+//   iOceanDisp / uOceanDisp : xyz = displacement (x,y,z) m, w = unused (0)
+//   iOceanNorm / uOceanNorm : xy = slope dh/dx, dh/dz ; z = FOAM ; w = slope energy dh/dx^2 + dh/dz^2
+// Sampled with a trilinear + anisotropic repeat sampler. Debug views via G.misc.x 10..15 (see shaders/ocean/ocean_debug.glsl).
+// (bindings 41-49 reserved for A1, none used)
+
+// ---- A4 ----
+layout(set=0, binding=70, rgba16f) uniform image2D iLightCache;  // terrain irradiance cache: rgb = outgoing radiance, a = wide sky visibility
+layout(set=0, binding=71) uniform sampler2D uLightCache;
+// ---- A5 ---- (TAA, reserved range 80-89)
+layout(set=0, binding=80) uniform sampler2D uTaaHistory;    // previous resolved HDR (rgb), a = linear depth
+layout(set=0, binding=81, rgba16f) uniform image2D iTaaHistoryNext;
+layout(set=0, binding=82) uniform sampler2D uTaaDepth;      // copy of depth AFTER the water pass
+layout(set=0, binding=83, rgba16f) uniform image2D iTaaOutput;  // sharpened resolve, copied back to scene colour
+// ---- /A5 ----
+
 #endif

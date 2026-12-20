@@ -60,6 +60,8 @@ impl Args {
 				"--exposure" => args.exposure = value().parse().ok(),
 				"--fly" => args.fly = true,
 				"--tool" => args.script_tool = Some(value()),
+				// ---- A5 ----
+				"--no-taa" => {}
 				"--debug" => args.debug_mode = value().parse().unwrap_or(0),
 				other => eprintln!("unknown argument: {other}"),
 			}

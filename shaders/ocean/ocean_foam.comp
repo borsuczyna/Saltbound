@@ -3,11 +3,13 @@
 #include "bindings.glsl"
 // Step 2 of 2 (after ocean_assemble.comp + barrier). Dispatch (32,32,3).
 // push constants: p0.y = foam gain, p0.z = foam decay rate (1/s), p0.w = bias, p1.x = dt (s). (p0.x unused)
-// Reads displacement (already scaled by lambda) of this cascade with wrap-around neighbours:
+// READS iOceanDisp (displacement, already scaled by lambda) of this cascade with wrap-around neighbours:
 //   J = (1+dDx/dx)(1+dDz/dz) - (dDx/dz)(dDz/dx)   ; J<1 -> compression, J<0 -> overturning crest.
-// Writes iOceanNorm.xy = (dh/dx, dh/dz) (central differences, texel = L/256) and
-//        iOceanDisp.w  = max(prevFoam*exp(-dt*decay), clamp(gain*(1-J)-bias, 0, 1)).
-// Only .w of iOceanDisp is changed (xyz rewritten with identical values; no neighbour reads of .w -> race free).
+// WRITES only iOceanNorm (a different image, so there is no read/write hazard between neighbouring threads;
+// each thread only reads its own previous foam value from iOceanNorm):
+//   iOceanNorm = (dh/dx, dh/dz, foam, dh/dx^2 + dh/dz^2)
+//   foam  = max(prevFoam*exp(-dt*decay), clamp(gain*(1-J)-bias, 0, 1))
+//   .w    = slope energy, so mip averaging yields the sub-texel slope variance E[s^2] - E[s]^2 (LEAN / Toksvig).
 layout(local_size_x = 8, local_size_y = 8) in;
 
 vec4 D(ivec2 p, int c) { return imageLoad(iOceanDisp, ivec3(p & 255, c)); }
@@ -17,7 +19,6 @@ void main() {
     if (id.x >= 256 || id.y >= 256 || id.z >= 3) return;
     int c = id.z;
     float texel = G.oceanCfg[c] / 256.0;
-    vec4 d0 = D(id.xy, c);
     vec4 xp = D(id.xy + ivec2(1, 0), c), xm = D(id.xy - ivec2(1, 0), c);
     vec4 zp = D(id.xy + ivec2(0, 1), c), zm = D(id.xy - ivec2(0, 1), c);
     float inv2 = 0.5 / texel;
@@ -26,8 +27,9 @@ void main() {
 
     float J = (1.0 + ddx.x) * (1.0 + ddz.z) - ddz.x * ddx.z;
     float foamNew = clamp(pc.p0.y * (1.0 - J) - pc.p0.w, 0.0, 1.0);
-    float foam = max(d0.w * exp(-pc.p1.x * pc.p0.z), foamNew);
+    float previousFoam = imageLoad(iOceanNorm, id).z;
+    float foam = max(previousFoam * exp(-pc.p1.x * pc.p0.z), foamNew);
 
-    imageStore(iOceanDisp, id, vec4(d0.xyz, foam));
-    imageStore(iOceanNorm, id, vec4(ddx.y, ddz.y, 0.0, 0.0));
+    vec2 slope = vec2(ddx.y, ddz.y);
+    imageStore(iOceanNorm, id, vec4(slope, foam, dot(slope, slope)));
 }

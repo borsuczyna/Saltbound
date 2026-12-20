@@ -1,95 +1,102 @@
-// Procedural sand detail: wind ripples, micro grain normals, mineral colour and
-// sparkle. Every high-frequency term is faded by the pixel footprint (metres per
-// pixel) so nothing shimmers at distance.
+// Sand surface model: stitches the macro / meso / micro layers and the layered wet-sand
+// model (dry -> damp -> saturated -> thin reflective film over visible grains) into the
+// inputs of the lighting code. High-frequency layers are all pixel-footprint filtered.
 #ifndef SAND_MATERIAL_GLSL
 #define SAND_MATERIAL_GLSL
 
-#include "terrain_common.glsl"
+#include "sand_meso.glsl"
+#include "sand_micro.glsl"
 
-const vec3 SAND_ALBEDO_PALE = vec3(0.64, 0.58, 0.47);
-const vec3 SAND_ALBEDO_WARM = vec3(0.56, 0.47, 0.35);
-const vec3 SAND_MINERAL_DARK = vec3(0.16, 0.13, 0.11);
+const vec3 SAND_ALBEDO_PALE = vec3(0.66, 0.545, 0.455);   // pale pink-cream
+const vec3 SAND_ALBEDO_WARM = vec3(0.57, 0.455, 0.365);   // mineral-rich, slightly darker
+const vec3 SAND_ALBEDO_SHELL = vec3(0.74, 0.655, 0.575);  // shell / quartz rich lighter patches
+const vec3 SAND_MINERAL_TINT = vec3(0.62, 0.78, 0.9);     // heavy minerals are cooler, not orange
 
-const float RIPPLE_WAVELENGTH = 0.32;
-const float RIPPLE_AMPLITUDE = 0.0022;
-const float GRAIN_SCALE = 380.0;           // noise cells per metre
-const float SPECK_CELL = 0.003;
-const float SPARKLE_CELL = 0.004;
-const float SPARKLE_MAX = 1.5;
+const float DRY_ROUGHNESS = 0.88;
+const float DAMP_ROUGHNESS = 0.6;
+const float SATURATED_ROUGHNESS = 0.45;
 
-// 1 when the feature is resolved by the pixel, 0 when it should be averaged out.
-float footprintFade(float featureSize, float footprint) {
-	return 1.0 - smoothstep(0.25 * featureSize, 0.8 * featureSize, footprint);
+struct SandSurface {
+	vec3 normal;            // shading normal with all relief
+	vec3 specularNormal;    // smoother normal seen by the water film
+	vec3 albedo;
+	float roughness;
+	float filmWeight;       // 0 = no water film, 1 = glossy film
+	float wetness;          // overall darkening / gloss factor
+	float occlusion;        // micro cavity occlusion
+	float glintMask;
+	vec2 glintTilt;
+	float dryness;          // 1 = dry untouched sand (glints allowed)
+};
+
+// Dry colour: pale pink-cream with large sediment regions; wet transforms are applied later.
+vec3 dryBaseColor(SandField field, vec2 worldXZ) {
+	vec3 color = mix(SAND_ALBEDO_PALE, SAND_ALBEDO_WARM, field.sedimentTint * 0.8);
+	float shellPatch = smoothstep(0.25, 0.75, sandBandNoise(worldXZ, 2.4, 0.0, 6.0) + 0.5 * sandBandNoise(worldXZ, 0.7, 0.0, 7.0));
+	color = mix(color, SAND_ALBEDO_SHELL, shellPatch * 0.55);
+	color *= 1.0 - 0.07 * field.compaction;
+
+	// Broad mottling: darker / lighter patches 0.2 - 4 m across, as in the reference footage.
+	float mottle = 0.5 * sandGradientNoise(worldXZ / 0.28 + 50.0) + 0.7 * sandGradientNoise(worldXZ / 1.3 + 80.0) + 0.5 * sandGradientNoise(worldXZ / 4.5 + 20.0);
+	color *= exp(0.1 * mottle);
+	color = mix(color, color * SAND_MINERAL_TINT * 1.35, field.mineralRichness * 0.12);
+
+	return color;
 }
 
-// How much wind ripples survive on this fragment.
-float rippleStrength(float moisture, float disturbance, float film, float slope, float viewDistance) {
-	float dryness = 1.0 - smoothstep(0.08, 0.55, moisture);
-	float untouched = 1.0 - smoothstep(0.1, 0.7, disturbance);
-	float levelGround = 1.0 - smoothstep(0.25, 0.65, slope);
-	float nearField = 1.0 - smoothstep(60.0, 160.0, viewDistance);
+SandSurface buildSandSurface(SandField field, vec2 worldXZ, float footprint, float fineFootprint) {
+	float damp = smoothstep(0.08, 0.5, field.moisture);
+	float saturated = smoothstep(0.6, 0.95, field.moisture);
 
-	return dryness * untouched * levelGround * nearField * (1.0 - film);
+	float mesoHeight;
+	vec2 mesoSlope = sandMesoSlope(field, worldXZ, footprint, mesoHeight);
+	SandMicro micro = sandMicro(worldXZ, fineFootprint, field.mineralRichness);
+
+	// Water film: thin, patchy; grains standing proud break through it.
+	float thickness = field.waterDepth + 0.0008 * (micro.filmBreak - 0.5);
+	float film = smoothstep(0.0002, 0.0016, thickness);
+	float sheen = 0.7 * smoothstep(0.82, 1.0, field.moisture);
+	film = max(film, sheen);
+
+	float microAmount = (1.0 - 0.55 * saturated) * (1.0 - 0.85 * film);
+	vec2 detailSlope = mesoSlope * (1.0 - 0.8 * film) + micro.slope * microAmount;
+	vec2 totalSlope = field.baseSlope + detailSlope;
+	vec2 smoothSlope = field.baseSlope + 0.25 * mesoSlope * (1.0 - film) + 0.3 * micro.slope * film;
+
+	SandSurface surface;
+	surface.normal = normalize(vec3(-totalSlope.x, 1.0, -totalSlope.y));
+	surface.specularNormal = normalize(vec3(-smoothSlope.x, 1.0, -smoothSlope.y));
+	surface.filmWeight = film;
+	surface.wetness = max(max(damp * 0.35, saturated), film);
+	surface.occlusion = mix(1.0, micro.occlusion, 1.0 - 0.5 * film);
+
+	// Wet sand is darker AND more saturated (albedo raised to a power); grain contrast softens a little.
+	vec3 dry = dryBaseColor(field, worldXZ);
+	vec3 wet = pow(dry, vec3(1.0 + 0.55 * damp + 0.4 * saturated));
+	float contrastKeep = mix(1.0, 0.9, damp);
+	float shade = 1.0 + (micro.shade - 1.0) * contrastKeep;
+	surface.albedo = wet * shade;
+
+	float roughness = mix(DRY_ROUGHNESS, DAMP_ROUGHNESS, damp);
+	roughness = mix(roughness, SATURATED_ROUGHNESS, saturated);
+	roughness = mix(roughness, 0.7, 0.2 * field.disturbance * (1.0 - damp));
+	roughness += 0.04 * (micro.shade - 1.0) * (1.0 - film);
+	float filmRoughness = mix(0.03, 0.15, smoothstep(0.35, 0.95, micro.filmBreak));
+	surface.roughness = mix(clamp(roughness, 0.4, 0.95), filmRoughness, film);
+
+	surface.dryness = (1.0 - damp) * (1.0 - field.disturbance) * (1.0 - film);
+	surface.glintMask = micro.glintMask;
+	surface.glintTilt = micro.glintTilt;
+
+	return surface;
 }
 
-// Slope (dh/dx, dh/dz) of two crossed ripple trains with warped phase.
-vec2 rippleSlope(vec2 worldXZ, float footprint) {
-	vec2 windDirection = normalize(vec2(0.82, 0.57));
-	vec2 crossDirection = vec2(-windDirection.y, windDirection.x);
-	float warp = valueNoise(worldXZ * 0.45) * 7.0 + valueNoise(worldXZ * 1.7) * 0.8;
-	float patchiness = 0.45 + 0.55 * valueNoise(worldXZ * 0.12 + 17.0);
+// Sparse stable glints from flake grains. Clamped so they never bloom.
+float sandGlint(SandSurface surface, vec3 viewDir, vec3 sunDir) {
+	vec3 flakeNormal = normalize(surface.normal + vec3(surface.glintTilt.x, 0.0, surface.glintTilt.y));
+	float alignment = max(dot(flakeNormal, normalize(viewDir + sunDir)), 0.0);
 
-	float mainWaveNumber = 6.2831853 / RIPPLE_WAVELENGTH;
-	float mainPhase = dot(worldXZ, windDirection) * mainWaveNumber + warp;
-	vec2 mainSlope = windDirection * cos(mainPhase) * RIPPLE_AMPLITUDE * mainWaveNumber;
-
-	float fineWaveNumber = mainWaveNumber * 2.3;
-	float finePhase = dot(worldXZ, normalize(windDirection + 0.35 * crossDirection)) * fineWaveNumber + warp * 1.7;
-	vec2 fineSlope = windDirection * cos(finePhase) * RIPPLE_AMPLITUDE * 0.18 * fineWaveNumber;
-
-	float mainFade = footprintFade(RIPPLE_WAVELENGTH, footprint);
-	float fineFade = footprintFade(RIPPLE_WAVELENGTH / 2.3, footprint);
-
-	return patchiness * (mainSlope * mainFade + fineSlope * fineFade);
-}
-
-// Micro grain relief from the gradient of value noise.
-vec2 grainSlope(vec2 worldXZ, float footprint) {
-	float fade = footprintFade(1.0 / GRAIN_SCALE * 4.0, footprint);
-	vec2 coordinate = worldXZ * GRAIN_SCALE;
-	float epsilon = 0.5;
-	float gradientX = valueNoise(coordinate + vec2(epsilon, 0.0)) - valueNoise(coordinate - vec2(epsilon, 0.0));
-	float gradientZ = valueNoise(coordinate + vec2(0.0, epsilon)) - valueNoise(coordinate - vec2(0.0, epsilon));
-
-	return vec2(gradientX, gradientZ) * 0.22 * fade;
-}
-
-// Dry sand colour: pale cream with large-scale warm patches and sparse dark minerals.
-vec3 dryAlbedo(vec2 worldXZ, float footprint) {
-	float patches = valueNoise(worldXZ * 0.35) * 0.6 + valueNoise(worldXZ * 2.3) * 0.4;
-	vec3 base = mix(SAND_ALBEDO_PALE, SAND_ALBEDO_WARM, smoothstep(0.35, 0.75, patches) * 0.6);
-	float grain = 0.88 + 0.24 * valueNoise(worldXZ * 140.0);
-	grain = mix(1.0, grain, footprintFade(0.02, footprint));
-
-	float speckHash = hash12(floor(worldXZ / SPECK_CELL));
-	float speck = step(0.965, speckHash);
-	float speckFade = footprintFade(SPECK_CELL, footprint);
-	float speckAverage = 0.035 * 0.5;
-	float speckAmount = mix(speckAverage, speck * 0.5, speckFade);
-
-	return mix(base * grain, SAND_MINERAL_DARK, speckAmount);
-}
-
-// Sparse, stable glints from randomly oriented grains. Strictly clamped.
-float sandSparkle(vec2 worldXZ, vec3 viewDir, vec3 sunDir, vec3 normal, float footprint) {
-	vec2 cellId = floor(worldXZ / SPARKLE_CELL);
-	float present = step(0.9985, hash12(cellId));
-	vec2 tilt = (hash22(cellId + 11.0) - 0.5) * 1.2;
-	vec3 grainNormal = normalize(normal + vec3(tilt.x, 0.0, tilt.y));
-	float alignment = max(dot(grainNormal, normalize(viewDir + sunDir)), 0.0);
-	float glint = pow(alignment, 600.0);
-
-	return min(present * glint * 40.0, SPARKLE_MAX) * footprintFade(SPARKLE_CELL * 1.5, footprint);
+	return min(surface.glintMask * pow(alignment, 700.0) * 60.0, 2.0) * surface.dryness;
 }
 
 #endif

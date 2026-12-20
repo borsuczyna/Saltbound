@@ -2,19 +2,21 @@
 // Water surface fragment shader: simulated + FFT ocean shading, shoreline blending, aerial perspective.
 
 #include "water_shading.glsl"
+#include "water_shore.glsl"
 
 layout(location = 0) in vec3 inWorldPos;
 layout(location = 1) in vec2 inSimUV;
+layout(location = 2) in float inOceanHeight;
 
 layout(location = 0) out vec4 outColor;
 
 const float OUTSIDE_DOMAIN_DEPTH = 1000.0;
 
-WaterSurfaceInput buildSurfaceInput(vec2 screenUV, float depth, float simWeight) {
+WaterSurfaceInput buildSurfaceInput(vec3 position, vec2 screenUV, float depth, float simWeight) {
 	WaterSurfaceInput surface;
-	vec3 toCamera = G.camPos.xyz - inWorldPos;
+	vec3 toCamera = G.camPos.xyz - position;
 
-	surface.position = inWorldPos;
+	surface.position = position;
 	surface.distanceToCamera = length(toCamera);
 	surface.viewDir = toCamera / max(surface.distanceToCamera, 1e-4);
 	surface.screenUV = screenUV;
@@ -22,8 +24,8 @@ WaterSurfaceInput buildSurfaceInput(vec2 screenUV, float depth, float simWeight)
 	surface.simWeight = simWeight;
 	surface.depth = depth;
 	surface.pixel = gl_FragCoord.xy;
-	surface.normal = waterSurfaceNormal(inWorldPos.xz, inSimUV, surface.distanceToCamera, simWeight, depth);
-	surface.foam = waterFoamCoverage(inWorldPos.xz, inSimUV, simWeight);
+	surface.normal = shoreSurfaceNormal(position.xz, inSimUV, surface.distanceToCamera, simWeight, depth);
+	surface.foam = shoreFoamCoverage(position.xz, inSimUV, simWeight);
 
 	if (dot(surface.normal, surface.viewDir) < 0.0 && G.sea.y < 0.5) {
 		surface.normal = normalize(surface.normal + surface.viewDir * 0.2);
@@ -43,15 +45,41 @@ void main() {
 	bool insideDomain = waterInsideDomain(inWorldPos.xz);
 	float simWeight = waterSimWeight(inWorldPos.xz);
 
+	// Per-pixel surface height from the sim textures: the mesh only provides coverage.
+	vec3 position = inWorldPos;
 	float depth = OUTSIDE_DOMAIN_DEPTH;
 	float shoreAlpha = 1.0;
 	if (insideDomain) {
 		depth = waterSimDepth(inSimUV);
-		if (depth < WATER_MIN_DEPTH) discard;
-		shoreAlpha = mix(1.0, smoothstep(WATER_MIN_DEPTH, WATER_FULL_DEPTH, depth), simWeight);
+		if (depth < SHORE_FILM_START * 0.5) discard;
+		shoreAlpha = mix(1.0, shoreFilmCoverage(depth, position.xz), simWeight);
+		if (shoreAlpha <= 0.0) discard;
+		position.y = mix(inOceanHeight, shoreSurfaceHeight(inSimUV), simWeight);
 	}
 
-	WaterSurfaceInput surface = buildSurfaceInput(screenUV, depth, simWeight);
+	vec4 clipPosition = G.viewProj * vec4(position, 1.0);
+	gl_FragDepth = clipPosition.z / clipPosition.w;
+
+	// Debug views 7 / 8 (sim state): 7 = surface above (R) / below (G) sea level x2, foam (B);
+	// 8 = speed (R, x0.25), depth (G, x1), foam (B).
+	int debugMode = int(G.misc.x + 0.5);
+	if (debugMode >= 7 && insideDomain) {
+		vec4 simState = textureLod(uW, inSimUV, 0.0);
+		float eta = waterSimSurface(inSimUV);
+		float foamAmount = textureLod(uFoam, inSimUV, 0.0).r;
+		outColor = debugMode == 7
+			? vec4(max(eta, 0.0) * 8.0, max(-eta, 0.0) * 8.0, foamAmount, 1.0)
+			: vec4(length(simState.gb) * 0.25, simState.r, foamAmount, 1.0);
+		return;
+	}
+
+	WaterSurfaceInput surface = buildSurfaceInput(position, screenUV, depth, simWeight);
+
+	if (waterDebugActive()) {	// A1: ocean debug views (G.misc.x 10..15)
+		float debugAlpha = waterGlitterRoughness(surface.distanceToCamera, surface.depth);
+		outColor = vec4(waterDebugView(surface.normal, surface.viewDir, surface.position, surface.foam, debugAlpha), 1.0);
+		return;
+	}
 
 	vec3 color;
 	if (G.sea.y > 0.5) {

@@ -13,10 +13,13 @@
 // water surface). Grid-scale noise has a large Laplacian and is damped hard; smooth long waves have a
 // tiny one and are left alone. Only reads neighbours, so there are no write races.
 //
-// Push constants: p0 = (dt, manningN, viscosity, dragRate), p1 = (roughnessDamping, 0, 0, 0)
+// Momentum advection (upwind, water_advection.glsl) scaled by p1.y is added to the face acceleration.
+//
+// Push constants: p0 = (dt, manningN, viscosity, dragRate), p1 = (roughnessDamping, advectionStrength, 0, 0)
 // Dispatch: ceil(N/8) x ceil(N/8) x 1.
 
 #include "sim_common.glsl"
+#include "water_advection.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -27,7 +30,7 @@ const float MIN_SPEED_CAP = 0.5;
 
 // New outflow through one face with semi-implicit Manning friction. Domain edges carry no flux.
 float updateFaceFlux(ivec2 cell, ivec2 offset, float oldFlux, float surfaceHeight, float bedHeight,
-		float depth, float dt, float manningN, float viscosity, float dragRate) {
+		float depth, float dt, float manningN, float viscosity, float dragRate, float advectionStrength) {
 	ivec2 neighbourCell = cell + offset;
 	if (!cellInBounds(neighbourCell)) {
 		return 0.0;
@@ -43,8 +46,12 @@ float updateFaceFlux(ivec2 cell, ivec2 offset, float oldFlux, float surfaceHeigh
 
 	float bothWet = smoothstep(0.03, 0.3, min(depth, neighbourDepth));
 	float diffusive = viscosity * bothWet * surfaceDifference / cellSize();
+	float convective = faceConvectiveAcceleration(cell, offset, depth, neighbourDepth);
+	convective = clamp(dt * convective, -ADVECTION_MAX_DELTA_SPEED, ADVECTION_MAX_DELTA_SPEED);
+
 	float accelerated = oldFlux * (1.0 - clamp(dragRate * dt, 0.0, 0.5))
-			+ dt * GRAV * faceDepth * surfaceDifference / cellSize() + diffusive;
+			+ dt * GRAV * faceDepth * surfaceDifference / cellSize() + diffusive
+			+ faceDepth * convective * advectionStrength;
 	float friction = 1.0 + dt * GRAV * manningN * manningN * abs(oldFlux)
 			/ pow(max(faceDepth, MIN_FRICTION_DEPTH), 7.0 / 3.0);
 
@@ -77,6 +84,7 @@ void main() {
 	float viscosity = pc.p0.z;
 	float dragRate = pc.p0.w;
 	float roughnessDamping = pc.p1.x;
+	float advectionStrength = pc.p1.y;
 
 	float depth = imageLoad(iW, cell).r;
 	float bedHeight = imageLoad(iTsrc, cell).r;
@@ -89,7 +97,7 @@ void main() {
 	vec4 newFlux;
 	for (int face = 0; face < 4; ++face) {
 		newFlux[face] = updateFaceFlux(cell, EDGE_OFFSETS[face], oldFlux[face], surfaceHeight,
-				bedHeight, depth, dt, manningN, viscosity, dragRate);
+				bedHeight, depth, dt, manningN, viscosity, dragRate, advectionStrength);
 	}
 
 	float totalOutflow = newFlux.x + newFlux.y + newFlux.z + newFlux.w;

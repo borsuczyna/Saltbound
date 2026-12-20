@@ -50,6 +50,17 @@ pub mod binding {
 	pub const POST_B_SAMPLED: u32 = 38;
 	pub const POST_A_STORE: u32 = 39;
 	pub const POST_B_STORE: u32 = 40;
+	// ---- A1 ----
+	// (bindings 41-49 reserved for the ocean agent; none used yet)
+	// ---- A4 ----
+	pub const LIGHT_CACHE_STORE: u32 = 70;
+	pub const LIGHT_CACHE: u32 = 71;
+	// ---- A5 ---- (TAA, reserved range 80-89)
+	pub const TAA_HISTORY: u32 = 80;
+	pub const TAA_HISTORY_NEXT_STORE: u32 = 81;
+	pub const TAA_DEPTH: u32 = 82;
+	pub const TAA_OUTPUT_STORE: u32 = 83;
+	// ---- /A5 ----
 }
 
 /// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
@@ -76,12 +87,23 @@ pub struct BindingSources<'a> {
 	pub caustics: &'a Image,
 	pub post_a: &'a Image,
 	pub post_b: &'a Image,
+	// ---- A4 ----
+	pub light_cache: &'a Image,
+	// ---- A5 ----
+	pub taa_history: &'a Image,
+	pub taa_history_next: &'a Image,
+	pub taa_depth: &'a Image,
+	pub taa_output: &'a Image,
+	// ---- /A5 ----
 }
 
 pub struct Samplers {
 	pub linear_clamp: vk::Sampler,
 	pub linear_repeat: vk::Sampler,
 	pub nearest_clamp: vk::Sampler,
+	// ---- A1 ----
+	/// Trilinear + anisotropic repeat sampler for the ocean displacement / slope mip chains.
+	pub ocean: vk::Sampler,
 }
 
 pub struct GlobalDescriptors {
@@ -142,6 +164,17 @@ impl GlobalDescriptors {
 		for index in [CAUSTICS_STORE, POST_A_STORE, POST_B_STORE] {
 			add(index, Kind::STORAGE_IMAGE);
 		}
+		// ---- A4 ----
+		add(LIGHT_CACHE_STORE, Kind::STORAGE_IMAGE);
+		add(LIGHT_CACHE, Kind::COMBINED_IMAGE_SAMPLER);
+		// ---- A5 ----
+		for index in [TAA_HISTORY, TAA_DEPTH] {
+			add(index, Kind::COMBINED_IMAGE_SAMPLER);
+		}
+		for index in [TAA_HISTORY_NEXT_STORE, TAA_OUTPUT_STORE] {
+			add(index, Kind::STORAGE_IMAGE);
+		}
+		// ---- /A5 ----
 
 		unsafe {
 			let layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&layout_bindings);
@@ -161,8 +194,8 @@ impl GlobalDescriptors {
 			let count = SET_VARIANTS as u32;
 			let pool_sizes = [
 				vk::DescriptorPoolSize::default().ty(Kind::UNIFORM_BUFFER_DYNAMIC).descriptor_count(count),
-				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 16),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 24),
+				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 20),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 28),
 				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 4),
 			];
 			let pool_info = vk::DescriptorPoolCreateInfo::default()
@@ -190,9 +223,27 @@ impl GlobalDescriptors {
 				linear_clamp: make_sampler(vk::Filter::LINEAR, vk::SamplerAddressMode::CLAMP_TO_EDGE),
 				linear_repeat: make_sampler(vk::Filter::LINEAR, vk::SamplerAddressMode::REPEAT),
 				nearest_clamp: make_sampler(vk::Filter::NEAREST, vk::SamplerAddressMode::CLAMP_TO_EDGE),
+				// ---- A1 ----
+				ocean: Self::create_ocean_sampler(context),
 			};
 			Self { layout, pipeline_layout, pool, sets, samplers }
 		}
+	}
+
+	// ---- A1 ----
+	fn create_ocean_sampler(context: &VulkanContext) -> vk::Sampler {
+		let info = vk::SamplerCreateInfo::default()
+			.mag_filter(vk::Filter::LINEAR)
+			.min_filter(vk::Filter::LINEAR)
+			.mipmap_mode(vk::SamplerMipmapMode::LINEAR)
+			.address_mode_u(vk::SamplerAddressMode::REPEAT)
+			.address_mode_v(vk::SamplerAddressMode::REPEAT)
+			.address_mode_w(vk::SamplerAddressMode::REPEAT)
+			.anisotropy_enable(true)
+			.max_anisotropy(16.0)
+			.min_lod(0.0)
+			.max_lod(vk::LOD_CLAMP_NONE);
+		unsafe { context.device.create_sampler(&info, None).unwrap() }
 	}
 
 	/// Index of the descriptor set variant for the given ping-pong parities.
@@ -253,7 +304,7 @@ impl GlobalDescriptors {
 			binding,
 			kind: Kind::COMBINED_IMAGE_SAMPLER,
 			info: vk::DescriptorImageInfo::default()
-				.image_view(image.view)
+				.image_view(image.sampled_view)
 				.sampler(sampler)
 				.image_layout(if image.aspect == vk::ImageAspectFlags::DEPTH {
 					vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL
@@ -286,8 +337,8 @@ impl GlobalDescriptors {
 		list.push(storage(OCEAN_SPECTRUM, sources.ocean_spectrum));
 		list.push(storage(OCEAN_DISPLACEMENT_STORE, sources.ocean_displacement));
 		list.push(storage(OCEAN_NORMAL_STORE, sources.ocean_normal));
-		list.push(sampled(OCEAN_DISPLACEMENT, sources.ocean_displacement, samplers.linear_repeat));
-		list.push(sampled(OCEAN_NORMAL, sources.ocean_normal, samplers.linear_repeat));
+		list.push(sampled(OCEAN_DISPLACEMENT, sources.ocean_displacement, samplers.ocean));
+		list.push(sampled(OCEAN_NORMAL, sources.ocean_normal, samplers.ocean));
 
 		let terrain_src = sources.terrain[terrain_parity];
 		let terrain_dst = sources.terrain[1 - terrain_parity];
@@ -312,6 +363,15 @@ impl GlobalDescriptors {
 		list.push(sampled(POST_B_SAMPLED, sources.post_b, samplers.linear_clamp));
 		list.push(storage(POST_A_STORE, sources.post_a));
 		list.push(storage(POST_B_STORE, sources.post_b));
+		// ---- A4 ----
+		list.push(storage(LIGHT_CACHE_STORE, sources.light_cache));
+		list.push(sampled(LIGHT_CACHE, sources.light_cache, samplers.linear_clamp));
+		// ---- A5 ----
+		list.push(sampled(TAA_HISTORY, sources.taa_history, samplers.linear_clamp));
+		list.push(storage(TAA_HISTORY_NEXT_STORE, sources.taa_history_next));
+		list.push(sampled(TAA_DEPTH, sources.taa_depth, samplers.nearest_clamp));
+		list.push(storage(TAA_OUTPUT_STORE, sources.taa_output));
+		// ---- /A5 ----
 		list
 	}
 
@@ -323,6 +383,7 @@ impl GlobalDescriptors {
 			context.device.destroy_sampler(self.samplers.linear_clamp, None);
 			context.device.destroy_sampler(self.samplers.linear_repeat, None);
 			context.device.destroy_sampler(self.samplers.nearest_clamp, None);
+			context.device.destroy_sampler(self.samplers.ocean, None);
 		}
 	}
 }

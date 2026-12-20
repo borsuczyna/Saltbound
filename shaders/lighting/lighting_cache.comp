@@ -1,0 +1,43 @@
+#version 450
+// Terrain irradiance cache: one cell per 0.6 m over the whole sim domain.
+// rgb = diffuse outgoing radiance of the terrain (sunlit sand glows, shadowed sand shows sky
+//       light only); sampled with a wide blur by terrainIndirect() as bounce light.
+// a   = large scale sky visibility from horizon scanning out to ~16 m.
+// Dispatch: (LIGHT_CACHE_SIZE / 8)^2 x 1. Needs the post-simulation terrain (uT).
+
+#include "terrain_shadow.glsl"
+#include "terrain_lighting.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const int LIGHT_CACHE_SIZE = 256;
+const float WIDE_RADIUS_NEAR = 0.8;
+const float WIDE_RADIUS_GROWTH = 2.3;
+
+void main() {
+	ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+
+	if (any(greaterThanEqual(cell, ivec2(LIGHT_CACHE_SIZE)))) {
+		return;
+	}
+
+	vec2 uv = (vec2(cell) + 0.5) / float(LIGHT_CACHE_SIZE);
+	vec2 worldXZ = (uv - 0.5) * G.sim.x;
+	vec4 sandState = texture(uT, uv);
+	vec3 worldPos = vec3(worldXZ.x, sandState.x, worldXZ.y);
+	vec3 normal = heightfieldNormal(worldXZ);
+	vec3 sunDirection = normalize(G.sunDir.xyz);
+
+	float shadow = terrainSunShadow(worldPos, normal);
+	float wideVisibility = terrainHorizonVisibility(worldPos, normal, WIDE_RADIUS_NEAR, WIDE_RADIUS_GROWTH, 0.37);
+	vec3 albedo = lightCacheAlbedo(sandState.g);
+	vec3 sunIlluminance = atmoSunIlluminanceAtGround(sunDirection.y);
+	vec3 direct = sunIlluminance * shadow * max(dot(normal, sunDirection), 0.0) / ATMO_PI;
+	vec3 sky = atmoShIrradiance(normal) * wideVisibility;
+	vec3 radiance = albedo * (direct + sky);
+
+	// Terrain below the waterline is not a source of bounce light for dry sand.
+	radiance *= smoothstep(-0.15, 0.1, sandState.x);
+
+	imageStore(iLightCache, cell, vec4(min(radiance, vec3(60000.0)), wideVisibility));
+}

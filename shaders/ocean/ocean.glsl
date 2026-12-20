@@ -1,18 +1,26 @@
 // Ocean sampling helpers. Include AFTER bindings.glsl.
-// ASSUMPTION: uOceanDisp / uOceanNorm are sampled with LINEAR filtering and REPEAT address mode (the tiles wrap);
-// uv = world xz / tileLength. Mips are optional (textureLod clamps if absent). All functions are usable from
-// vertex, fragment and compute stages (explicit LODs only).
+// uOceanDisp / uOceanNorm carry full mip chains (generated every frame) and use a trilinear + anisotropic REPEAT
+// sampler; uv = world xz / tileLength. Channels: Disp.xyz = displacement; Norm.xy = slope, Norm.z = foam,
+// Norm.w = slope energy (|slope|^2, so a mip level gives the sub-texel slope variance).
+// All functions here are usable from vertex, fragment and compute stages (explicit LODs only); the derivative-based
+// (fragment-only) filtering lives in ocean_filter.glsl.
 #ifndef OCEAN_GLSL
 #define OCEAN_GLSL
 
 float oceanTexelLod(int c, float dist) {
     // footprint of a pixel (~1.2 mrad) relative to a texel of this cascade
     float texel = G.oceanCfg[c] * (1.0 / 256.0);
-    return clamp(log2(max(dist * 0.0012 / texel, 1.0)), 0.0, 6.0);
+    return clamp(log2(max(dist * 0.0012 / texel, 1.0)), 0.0, 8.0);
+}
+
+// Distance from the camera to a point on the sea plane (used to pick mip levels without derivatives).
+float oceanDistanceToCamera(vec2 xz) {
+    return length(vec3(xz.x - G.camPos.x, G.camPos.y, xz.y - G.camPos.z));
 }
 
 vec3 oceanDisplacementC(int c, vec2 xz) {
-    return textureLod(uOceanDisp, vec3(xz / G.oceanCfg[c], float(c)), 0.0).xyz;
+    float lod = min(oceanTexelLod(c, oceanDistanceToCamera(xz)), 5.0);
+    return textureLod(uOceanDisp, vec3(xz / G.oceanCfg[c], float(c)), lod).xyz;
 }
 
 // Full (dx, dy, dz) displacement at the (undisplaced) grid position xz, sum of the 3 cascades.
@@ -57,8 +65,9 @@ vec3 oceanNormal(vec2 xz, float distToCam) {
 // Combined foam coverage 0..1.
 float oceanFoam(vec2 xz) {
     float f = 0.0;
+    float dist = oceanDistanceToCamera(xz);
     for (int c = 0; c < 3; ++c) {
-        f = max(f, textureLod(uOceanDisp, vec3(xz / G.oceanCfg[c], float(c)), 0.0).w);
+        f = max(f, textureLod(uOceanNorm, vec3(xz / G.oceanCfg[c], float(c)), oceanTexelLod(c, dist)).z);
     }
     return clamp(f, 0.0, 1.0);
 }

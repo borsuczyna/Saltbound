@@ -7,7 +7,7 @@
 // fftshift convention: the spectrum was laid out on the shifted grid k = 2pi(x'-N/2)/L but transformed as a plain
 // DFT of index x'. Since e^{i2pi(x'-N/2)n/N} = (-1)^n e^{i2pi x' n/N}, the spatial result at (n,m) must be
 // multiplied by (-1)^(n+m). Done here.
-// Writes iOceanDisp.xyz = (lambda*Dx, h, lambda*Dz); .w (foam) is preserved (owned by ocean_foam.comp).
+// Writes iOceanDisp = (lambda*Dx, h, lambda*Dz, 0). Foam no longer lives here (see ocean_foam.comp).
 layout(local_size_x = 8, local_size_y = 8) in;
 
 void main() {
@@ -19,6 +19,5 @@ void main() {
     float h = s.x * sg;
     float dx = s.y * sg;
     float dz = s.z * sg;
-    float foam = imageLoad(iOceanDisp, id).w;
-    imageStore(iOceanDisp, id, vec4(lambda * dx, h, lambda * dz, foam));
+    imageStore(iOceanDisp, id, vec4(lambda * dx, h, lambda * dz, 0.0));
 }
