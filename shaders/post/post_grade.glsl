@@ -5,6 +5,7 @@
 #define POST_GRADE_GLSL
 
 #include "bindings.glsl"
+#include "screen_jitter.glsl"
 
 // Aspect-corrected radial darkening, strength 0 = off. Operates on linear colour.
 vec3 applyVignette(vec3 color, vec2 uv, float strength)
@@ -19,9 +20,8 @@ vec3 applyVignette(vec3 color, vec2 uv, float strength)
 float sceneDistance(vec2 uv)
 {
 	float depth = textureLod(uSceneDepth, uv, 0.0).r;
-	vec4 world = G.invViewProj * vec4(uv * 2.0 - 1.0, depth, 1.0);
 
-	return length(world.xyz / world.w - G.camPos.xyz);
+	return length(taaWorldFromDepth(uv, depth) - G.camPos.xyz);
 }
 
 // Mild cool-green grade plus slight distance-dependent chromatic absorption.

@@ -4,6 +4,7 @@
 #define FLORA_VERTEX_STAGE
 #include "flora_grass_blade.glsl"
 #include "flora_varyings.glsl"
+#include "screen_jitter.glsl"
 
 void main() {
 	float pixelAngle = 2.0 / abs(G.proj[1][1] * G.screen.y);
@@ -22,5 +23,5 @@ void main() {
 	vTrunkLength = 0.0;
 	gl_Position = G.viewProj * vec4(point.position, 1.0);
 	// TAA sub-pixel jitter, as every other opaque geometry applies it.
-	gl_Position.xy += G.misc.yz * gl_Position.w;
+	gl_Position = taaJitterClip(gl_Position);
 }

@@ -21,6 +21,7 @@ const ivec2 CORNER_OFFSETS[6] = ivec2[6](
 const float DEGENERATE_X = 1e6;
 
 #include "beach_height.glsl"
+#include "screen_jitter.glsl"
 
 void main() {
 	int quadsPerSide = int(pc.p0.x + 0.5);
@@ -68,7 +69,7 @@ void main() {
 	vec3 worldPos = vec3(morphedWorld.x, height, morphedWorld.y);
 
 	vec4 clipPos = G.viewProj * vec4(worldPos, 1.0);
-	clipPos.xy += vec2(G.misc.y, G.misc.z) * clipPos.w;
+	clipPos = taaJitterClip(clipPos);
 
 	outWorldPos = worldPos;
 	gl_Position = clipPos;

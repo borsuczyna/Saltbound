@@ -173,6 +173,48 @@ a half cells.
   creep (up to 0.25 m/s); above it the player slides with kinetic friction (0.8 of the footing) and
   loses most of the control of the legs.
 
+## Temporal anti-aliasing (whole frame)
+
+`src/renderer/taa.rs`, `shaders/taa/*`, bindings 80-83, `G.misc.yz` = jitter in NDC (Halton 2, 3,
+16 frames; zero with `--no-taa` / `SALTBOUND_TAA=0`). The resolve runs after the water pass, in
+HDR, before bloom and tone mapping; everything after it works per pixel or as a wide blur (bloom,
+exposure, underwater grade, vignette, AgX, dithering), so the displayed image stays anti-aliased.
+The crosshair (post composite) and Dear ImGui (drawn on the composite) come after it and stay sharp.
+
+Jitter, every pass that writes colour or depth (`shaders/common/screen_jitter.glsl`):
+
+| Pass | How it takes the jitter |
+|---|---|
+| sky | none on purpose: no edges of its own; the resolve keeps pure sky exact |
+| terrain, scatter proxies, sand particles, held clumps, litter, plants, grass, water | `taaJitterClip` on the clip position |
+| rocks (ray-marched in a proxy box) | the proxy is jittered (`rock_field.vert`), so the interpolated position and the traced ray lie on the jittered pixel ray; depth from the unjittered matrix (z is not jittered) |
+| scatter (ray-traced ellipsoids) | jittered proxy, ray through `taaUnjitteredNdc` |
+| screen AO, water refraction and reflection, underwater grade | reconstruct from the jittered depth with `taaWorldFromDepth`, project back with `taaJitteredScreenUv` |
+| sun shadow map, GI, simulation | not screen space: no jitter |
+
+Resolve (`taa_resolve.comp`): jitter-aware Gaussian reconstruction of the 3x3 neighbourhood;
+camera-motion reprojection from the texel nearest the camera, unprojected at the unjittered point it
+sampled (`G.invViewProj` with the jitter taken out) and projected with last frame's unjittered
+`G.prevViewProj`; 5-tap Catmull-Rom history; variance clipping in YCoCg (gamma 1.25, box widened to
+the centre); disocclusion by the linear depth stored in the history alpha (best of the four texels
+round the reprojected point, slope-aware tolerance), fresh and off-screen pixels from a wider
+reconstruction; history weight 0.93 at rest, 0.8 in fast motion, at most 0.88 on water. All blending
+and clipping happens in a tone-mapped space (`taa_color.glsl`: weight 1 / (1 + displayed luminance /
+4), with this frame's exposure), so glints and the sun's reflection cannot leave fireflies.
+Sharpening (`taa_sharpen.comp`) works on the resolved image only (never on the jittered frame,
+which would bring its aliasing back), contrast adaptive and limited to the neighbours' range; the
+history keeps the unsharpened resolve. GPU scopes: `taa/depth_copy`, `resolve`, `history_copy`,
+`sharpen`, `output_copy`.
+
+Why before tone mapping: bloom and auto exposure need HDR, and bloom from a stable, anti-aliased
+image does not flicker; tone mapping, grading and dithering are per pixel and cannot bring edges
+back. The tone-mapped weighting gives the resolve the behaviour of a display-space TAA on the bright
+pixels where it matters.
+
+Limits: no motion vectors. Plants in the wind, rolling rocks, waves, foam and flying sand are
+reprojected as if they stood still and rely on the variance clipping (a little softness or a short
+trail on fast motion, never a long ghost); water caps the history weight for its own motion.
+
 ## Known gaps
 
 - Rills (swash `Rills.ts`) need the pail's pour of water (`Bucket.ts`), which Saltbound lacks.
@@ -219,6 +261,23 @@ plants and bodies.
 
 `ground_query.glsl` is unchanged: `groundSandState` keeps its four channels; shaders that need the
 soil read `soilShareAt(xz)` from `shaders/common/ground_soil.glsl`.
+
+### Bindings of the palm bark (flora, 202-205)
+
+| Binding | Name | Kind | Written by | Read by |
+|---|---|---|---|---|
+| 202 | `uBarkAlbedo` | BC3 sRGB 2D array 2048^2 x 1 with mips: colour, height of the palm bark scan | CPU (once, `BarkTextures::new`) | `flora_bark.glsl` |
+| 203 | `uBarkNormal` | BC5 2D array, same size: tangent normal x, y (OpenGL) | CPU (once) | `flora_bark.glsl` |
+| 204 | `uBarkSurface` | BC5 2D array, same size: roughness, ambient occlusion | CPU (once) | `flora_bark.glsl` |
+| 205 | reserved | | | |
+
+The scan is Poly Haven `palm_tree_bark` (CC0, `assets/flora/LICENSES.md`), repacked by
+`tools/bark_textures.py` into the format of the forest floor scans and loaded by the same code
+(`src/renderer/litter/floor`: `encode_set`, `upload_maps`, `create_sampler`). The tool also writes
+the rows of the scan's ten leaf-scar rings to `shaders/flora/flora_bark_rings.glsl`;
+`flora_bark_textures.glsl` lays them onto the modelled rings of `src/world/flora/trunk.rs` (adult
+scars 10 cm apart at the foot, 6.5 cm under the crown). Young palms and the crown base are fibre
+(procedural) and unchanged; the bark turns browner towards them under the crown.
 
 ### Flora port: what came from swash
 

@@ -7,6 +7,7 @@
 #include "atmosphere.glsl"
 #include "ocean.glsl"
 #include "sim_state.glsl"
+#include "screen_jitter.glsl"
 
 const float WATER_PI = 3.14159265;
 const float WATER_IOR = 1.333;
@@ -64,18 +65,14 @@ float waterSimSurface(vec2 uv) {
 }
 
 // ---- Camera / depth reconstruction -----------------------------------------------------------
+// The opaque scene the water samples was drawn with the TAA jitter (screen_jitter.glsl).
 
 vec3 waterWorldFromDepth(vec2 screenUV, float deviceDepth) {
-	vec4 clip = vec4(screenUV * 2.0 - 1.0, deviceDepth, 1.0);
-	vec4 world = G.invViewProj * clip;
-	return world.xyz / world.w;
+	return taaWorldFromDepth(screenUV, deviceDepth);
 }
 
 vec2 waterProjectToScreen(vec3 worldPos, out float deviceDepth) {
-	vec4 clip = G.viewProj * vec4(worldPos, 1.0);
-	vec3 ndc = clip.xyz / max(clip.w, 1e-5);
-	deviceDepth = ndc.z;
-	return ndc.xy * 0.5 + 0.5;
+	return taaJitteredScreenUv(worldPos, deviceDepth);
 }
 
 // ---- Noise ---------------------------------------------------------------------------------

@@ -61,7 +61,8 @@ sand: relief_transit, bodies, ground, evolve, seep, clumps, particles, fine_reli
 clump_fields; caustics), `audio`, `probes`, `rocks_wetness`, `gi` (radiance, gather), `litter`
 (wash, cull), `opaque` (sky, terrain, scatter, rocks, sand_particles, sand_clumps),
 `litter_draw`, `flora_draw`, `depth_copy`, `screen_ao`, `color_copy`, `water`, `post_copy`,
-`taa`, `post` (luminance, bloom, tonemap_composite), `ui`, `present_blit`, `readback`.
+`taa` (depth_copy, resolve, history_copy, sharpen, output_copy), `post` (luminance, bloom,
+tonemap_composite), `ui`, `present_blit`, `readback`.
 
 CPU, main thread: `panel`, `flora_rebuild` / `flora_replant` / `island_regenerate` (when they
 happen), `game_update` (player, rocks_and_bodies → physics → physics_step → integrate, rapier,

@@ -5,6 +5,7 @@
 
 #include "litter_common.glsl"
 #include "sand_relief.glsl"
+#include "screen_jitter.glsl"
 
 layout(location = 0) out vec3 outWorld;
 layout(location = 1) out vec3 outNormal;
@@ -33,5 +34,5 @@ void main() {
 	outUv = vec2(v0.w, v1.w);
 	outItem = vec4(c.xyz, fract(a.x * 3.17 + a.z * 1.31));
 	gl_Position = G.viewProj * vec4(world, 1.0);
-	gl_Position.xy += G.misc.yz * gl_Position.w;
+	gl_Position = taaJitterClip(gl_Position);
 }

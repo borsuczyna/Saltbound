@@ -1,0 +1,58 @@
+#version 450
+// Sharpening of the temporal resolve for display. The resolve's Gaussian reconstruction and the
+// resampling of the history soften the image by a fraction of a pixel; this pass gives that back
+// from the resolved image itself (never from the jittered frame, whose aliasing it would bring
+// back). Contrast adaptive, in the tone-mapped space of taa_color.glsl: textures get the full
+// amount, strong edges less, and the result stays within a fifth of the range of its four
+// neighbours beyond them, so no halos and no ringing. The history keeps the unsharpened resolve
+// (no sharpening feedback).
+//
+// Reads          : uTaaHistory (this frame's resolve, copied there after taa_resolve.comp),
+//                  a = linear depth (TAA_SKY_LINEAR: pure sky, passed through exactly).
+// Writes         : iTaaOutput.
+// Push constants : p0.x = strength (0 = copy).
+// Dispatch       : ceil(W/8) x ceil(H/8) x 1
+
+#include "bindings.glsl"
+#include "taa_color.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+vec3 resolvedAt(ivec2 texel, ivec2 size) {
+	return taaCompress(texelFetch(uTaaHistory, clamp(texel, ivec2(0), size - 1), 0).rgb);
+}
+
+void main() {
+	ivec2 id = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 size = ivec2(G.screen.xy);
+	if (any(greaterThanEqual(id, size))) {
+		return;
+	}
+
+	vec4 own = texelFetch(uTaaHistory, id, 0);
+	float strength = pc.p0.x;
+	if (strength <= 0.0 || own.a >= 0.5 * TAA_SKY_LINEAR) {
+		imageStore(iTaaOutput, id, vec4(own.rgb, 1.0));
+		return;
+	}
+
+	vec3 center = taaCompress(own.rgb);
+	vec3 north = resolvedAt(id + ivec2(0, -1), size);
+	vec3 south = resolvedAt(id + ivec2(0, 1), size);
+	vec3 west = resolvedAt(id + ivec2(-1, 0), size);
+	vec3 east = resolvedAt(id + ivec2(1, 0), size);
+	vec3 lowest = min(center, min(min(north, south), min(west, east)));
+	vec3 highest = max(center, max(max(north, south), max(west, east)));
+
+	// Local contrast of the luminance, 0 flat .. 1 a hard edge.
+	float lowLuma = taaLuma(lowest);
+	float highLuma = taaLuma(highest);
+	float contrast = (highLuma - lowLuma) / max(highLuma + lowLuma, 1.0e-6);
+	float amount = strength * (1.0 - 0.6 * smoothstep(0.15, 0.6, contrast));
+
+	vec3 detail = center - 0.25 * (north + south + west + east);
+	vec3 overshoot = 0.2 * (highest - lowest);
+	vec3 sharpened = clamp(center + amount * detail, max(lowest - overshoot, vec3(0.0)), highest + overshoot);
+	sharpened = min(sharpened, vec3(taaCompressedCeiling()));
+	imageStore(iTaaOutput, id, vec4(taaSanitize(taaDecompress(sharpened)), 1.0));
+}

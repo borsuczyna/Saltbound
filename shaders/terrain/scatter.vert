@@ -3,6 +3,7 @@
 #include "sand_relief_surface.glsl"
 #include "beach_height.glsl"
 #include "scatter.glsl"
+#include "screen_jitter.glsl"
 layout(location=0) flat out vec3 centre;
 layout(location=1) flat out vec3 radii;
 layout(location=2) flat out vec4 orientation;
@@ -26,5 +27,5 @@ void main() {
 	vec4 view = G.view * vec4(centre,1.0);
 	view.xy += corners[gl_VertexIndex]*radii.x*1.35;
 	gl_Position = G.proj*view;
-	gl_Position.xy += G.misc.yz*gl_Position.w;
+	gl_Position = taaJitterClip(gl_Position);
 }

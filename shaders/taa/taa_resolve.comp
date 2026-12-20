@@ -1,67 +1,45 @@
 #version 450
-// Temporal anti-aliasing resolve (HDR, before bloom / tone mapping).
+// Temporal anti-aliasing resolve of the whole scene (HDR, after the water, before bloom and tone
+// mapping). Every raster pass and every traced surface is drawn with the same sub-pixel jitter
+// (shaders/common/screen_jitter.glsl); this pass turns the jittered frames into one stable,
+// anti-aliased image at the pixel centres.
 //
-// Current frame : uSceneColor (jittered, final HDR after the water pass), uTaaDepth (depth after water),
-//                 uSceneDepth (depth BEFORE the water pass, used to detect water pixels).
-// History       : uTaaHistory rgb = resolved HDR colour, a = view-space linear depth of that pixel.
-// Writes        : iTaaHistoryNext (unsharpened history for the next frame), iTaaOutput (display input).
+// Current frame : uSceneColor (jittered HDR after the water pass; alpha 1 - grain mask of the beach),
+//                 uTaaDepth (depth after water), uSceneDepth (depth before water: water pixels).
+// History       : uTaaHistory rgb = resolved HDR colour, a = linear depth of that pixel.
+// Writes        : iTaaHistoryNext (the resolve; taa_sharpen.comp sharpens it for display).
 //
-// Reprojection comes from depth + G.prevViewProj (camera motion only). Rejection: variance
-// clipping in YCoCg, linear-depth disocclusion test, reactive weakening on water and on large
-// colour deviation. Blending happens in a luminance-compressed (tonemap-weighted) space.
+// 1. Reconstruction: the 3x3 neighbourhood weighted by a Gaussian of each sample's distance from
+//    the pixel centre, the jitter taken into account (a 1.5 px Blackman-Harris stand-in).
+// 2. Reprojection (camera motion, no motion vectors): the texel of the neighbourhood nearest the
+//    camera is unprojected at the unjittered position it sampled and projected with last frame's
+//    unjittered camera; its motion moves the whole pixel, so silhouettes follow the foreground.
+//    The history is read with a 5-tap Catmull-Rom filter (sharp under motion).
+// 3. Rejection: the history is clipped towards a variance box of the neighbourhood in YCoCg
+//    (Salvi 2016), widened to the current centre; a history whose depth does not match the
+//    reprojected depth (disocclusion) is dropped, and the fresh pixel is filtered wider.
+// 4. Blending happens in the tone-mapped space of taa_color.glsl (no fireflies). Pure sky is not
+//    jittered and is kept exact, so the sun disc keeps its energy.
 //
-// Push constants : p0.x = history valid (0/1), p0.y = sharpen strength, p0.z = static history weight.
+// Push constants : p0.x = history valid (0/1), p0.y = history weight at rest,
+//                  p0.z = history weight in fast motion.
 // Dispatch       : ceil(W/8) x ceil(H/8) x 1
 
 #include "bindings.glsl"
+#include "screen_jitter.glsl"
+#include "taa_color.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
 const float SKY_DEPTH = 0.9999999;
-const float VARIANCE_GAMMA = 1.2;
-// Luminance above which pixels are progressively down-weighted in blends (glints, sun glitter).
-const float COMPRESSION_KNEE = 24.0;
-
-float linearDepth(float deviceDepth)
-{
-	return G.proj[3][2] / (deviceDepth + G.proj[2][2]);
-}
-
-vec3 toYCoCg(vec3 c)
-{
-	return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
-}
-
-vec3 fromYCoCg(vec3 c)
-{
-	return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z);
-}
-
-// Keeps colours finite and inside the half-float range (the sun disc can saturate it).
-vec3 sanitize(vec3 c)
-{
-	return clamp(c, vec3(0.0), vec3(60000.0));
-}
-
-float lumaOf(vec3 c)
-{
-	return dot(c, vec3(0.2126, 0.7152, 0.0722));
-}
-
-// Tonemap-weighted compression keeps very bright pixels (sun, glints) from dominating the blend.
-vec3 compress(vec3 c)
-{
-	return c / (1.0 + lumaOf(c) / COMPRESSION_KNEE);
-}
-
-vec3 decompress(vec3 c)
-{
-	return c / max(1.0 - lumaOf(c) / COMPRESSION_KNEE, 1e-7);
-}
+const float VARIANCE_GAMMA = 1.25;
+// Speed in pixels per frame over which the history weight eases from rest to fast motion.
+const vec2 MOTION_SPEEDS = vec2(1.5, 24.0);
+// Highest history weight on water, whose surface moves on its own.
+const float WATER_HISTORY_WEIGHT = 0.88;
 
 // Catmull-Rom history fetch using 5 bilinear taps: sharp under camera motion.
-vec3 sampleHistoryBicubic(vec2 uv, vec2 size)
-{
+vec3 sampleHistoryCatmullRom(vec2 uv, vec2 size) {
 	vec2 position = uv * size;
 	vec2 center = floor(position - 0.5) + 0.5;
 	vec2 f = position - center;
@@ -79,142 +57,140 @@ vec3 sampleHistoryBicubic(vec2 uv, vec2 size)
 		+ textureLod(uTaaHistory, vec2(tc3.x, tc12.y), 0.0).rgb * (w3.x * w12.y)
 		+ textureLod(uTaaHistory, vec2(tc12.x, tc3.y), 0.0).rgb * (w12.x * w3.y);
 	float weight = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
-	return sanitize(color / weight);
+	return taaSanitize(color / weight);
+}
+
+// Relative mismatch between the expected linear depth and the closest of the four history texels
+// around `uv` (a sub-pixel offset of the history must not count as a disocclusion).
+float historyDepthMismatch(vec2 uv, vec2 size, float expectedLinear) {
+	ivec2 base = ivec2(floor(uv * size - 0.5));
+	ivec2 last = ivec2(size) - 1;
+	float best = 1.0e9;
+	for (int index = 0; index < 4; index++) {
+		ivec2 texel = clamp(base + ivec2(index & 1, index >> 1), ivec2(0), last);
+		float historyLinear = texelFetch(uTaaHistory, texel, 0).a;
+		best = min(best, abs(historyLinear - expectedLinear));
+	}
+
+	return best / max(expectedLinear, 1.0e-3);
 }
 
 // Clips `history` towards `center` until it lies inside the box [center - extent, center + extent].
-vec3 clipToBox(vec3 center, vec3 extent, vec3 history)
-{
+vec3 clipToBox(vec3 center, vec3 extent, vec3 history) {
 	vec3 offset = history - center;
-	vec3 scaled = abs(offset) / max(extent, vec3(1e-5));
+	vec3 scaled = abs(offset) / max(extent, vec3(1.0e-5));
 	float maxScaled = max(scaled.x, max(scaled.y, scaled.z));
 	return maxScaled > 1.0 ? center + offset / maxScaled : history;
 }
 
-void main()
-{
+void main() {
 	ivec2 id = ivec2(gl_GlobalInvocationID.xy);
 	ivec2 size = ivec2(G.screen.xy);
-	if (any(greaterThanEqual(id, size)))
-	{
+	if (any(greaterThanEqual(id, size))) {
 		return;
 	}
+
 	vec2 sizeF = G.screen.xy;
 	vec2 uv = (vec2(id) + 0.5) * G.screen.zw;
-	vec2 jitterPixels = G.misc.yz * 0.5 * sizeF;
+	// Where the samples of this frame lie relative to the texel centres, in pixels.
+	vec2 jitterPixels = taaJitterNdc() * 0.5 * sizeF;
 
 	// ---- Current 3x3: jitter-aware filtered colour, YCoCg moments, closest depth ----
-	// The opaque beach writes a grain mask in spare alpha. Water, sky and
-	// props overwrite it with 1. Gate the extra history rejection at silhouettes.
-	float sand = 1.0-clamp(texelFetch(uSceneColor,id,0).a,0.0,1.0);
+	// The opaque beach writes a grain mask in spare alpha; water, sky and props write 1. It sharpens
+	// the reconstruction and weakens the history on moving sand grain.
+	float sand = 1.0 - clamp(texelFetch(uSceneColor, id, 0).a, 0.0, 1.0);
 	vec3 filtered = vec3(0.0);
 	float filterWeight = 0.0;
 	vec3 moment1 = vec3(0.0);
 	vec3 moment2 = vec3(0.0);
-	vec3 nearest4 = vec3(0.0);
-	vec3 boundsMin = vec3(1e9);
-	vec3 boundsMax = vec3(-1e9);
 	float closestDepth = 1.0;
+	ivec2 closestOffset = ivec2(0);
 	float neighbourLinear[9];
-	for (int index = 0; index < 9; index++)
-	{
+	for (int index = 0; index < 9; index++) {
 		ivec2 offset = ivec2(index % 3 - 1, index / 3 - 1);
 		ivec2 texel = clamp(id + offset, ivec2(0), size - 1);
-		vec3 color = compress(sanitize(texelFetch(uSceneColor, texel, 0).rgb));
+		vec3 color = taaCompress(taaSanitize(texelFetch(uSceneColor, texel, 0).rgb));
 		float depth = texelFetch(uTaaDepth, texel, 0).r;
-		closestDepth = min(closestDepth, depth);
-		neighbourLinear[index] = linearDepth(min(depth, SKY_DEPTH));
+		if (depth < closestDepth) {
+			closestDepth = depth;
+			closestOffset = offset;
+		}
+		neighbourLinear[index] = taaLinearDepth(min(depth, SKY_DEPTH));
 
 		vec2 delta = vec2(offset) - jitterPixels;
-		float weight = exp(-mix(2.29,3.10,sand) * dot(delta, delta));
+		float weight = exp(-mix(2.29, 3.10, sand) * dot(delta, delta));
 		filtered += color * weight;
 		filterWeight += weight;
 
-		vec3 ycocg = toYCoCg(color);
+		vec3 ycocg = taaToYCoCg(color);
 		moment1 += ycocg;
 		moment2 += ycocg * ycocg;
-		boundsMin = min(boundsMin, ycocg);
-		boundsMax = max(boundsMax, ycocg);
-		if (offset.x == 0 || offset.y == 0)
-		{
-			nearest4 += (offset == ivec2(0)) ? vec3(0.0) : color;
-		}
 	}
 	filtered /= filterWeight;
 	vec3 mean = moment1 / 9.0;
 	vec3 sigma = sqrt(max(moment2 / 9.0 - mean * mean, vec3(0.0)));
-	// Variance box, widened to always contain the current centre sample so isolated bright
-	// pixels (sun disc, glints) are not clipped away.
-	vec3 centerYCoCg = toYCoCg(compress(sanitize(texelFetch(uSceneColor, id, 0).rgb)));
-	vec3 boxMin = min(mean - VARIANCE_GAMMA * sigma, centerYCoCg) - vec3(2e-4);
-	vec3 boxMax = max(mean + VARIANCE_GAMMA * sigma, centerYCoCg) + vec3(2e-4);
+	// Variance box, widened to always contain the current centre sample so isolated bright pixels
+	// (sun disc, glints) are not clipped away.
+	vec3 centerYCoCg = taaToYCoCg(taaCompress(taaSanitize(texelFetch(uSceneColor, id, 0).rgb)));
+	vec3 boxMin = min(mean - VARIANCE_GAMMA * sigma, centerYCoCg) - vec3(2.0e-4);
+	vec3 boxMax = max(mean + VARIANCE_GAMMA * sigma, centerYCoCg) + vec3(2.0e-4);
 	vec3 clipCenter = 0.5 * (boxMin + boxMax);
 	vec3 clipExtent = 0.5 * (boxMax - boxMin);
 
-	float ownDepth = texelFetch(uTaaDepth, id, 0).r;
 	float ownLinear = neighbourLinear[4];
 	bool isSky = closestDepth >= SKY_DEPTH;
 	float beforeWater = texelFetch(uSceneDepth, id, 0).r;
-	bool isWater = abs(linearDepth(min(beforeWater, SKY_DEPTH)) - ownLinear) > 0.004 * ownLinear;
+	bool isWater = abs(taaLinearDepth(min(beforeWater, SKY_DEPTH)) - ownLinear) > 0.004 * ownLinear;
 
-	// ---- Reprojection with the closest depth of the neighbourhood ----
-	vec4 worldH = G.invViewProj * vec4(uv * 2.0 - 1.0, min(closestDepth, SKY_DEPTH), 1.0);
-	vec4 prevClip = G.prevViewProj * vec4(worldH.xyz / worldH.w, 1.0);
-	vec2 prevUv = prevClip.xy / prevClip.w * 0.5 + 0.5;
+	// ---- Camera motion of the closest texel, applied to the whole pixel ----
+	vec2 closestUv = (vec2(id + closestOffset) + 0.5) * G.screen.zw;
+	vec3 closestWorld = taaWorldFromDepth(closestUv, min(closestDepth, SKY_DEPTH));
+	vec4 prevClip = G.prevViewProj * vec4(closestWorld, 1.0);
+	vec2 sampledUv = closestUv - 0.5 * taaJitterNdc();
+	vec2 motion = (prevClip.xy / prevClip.w * 0.5 + 0.5) - sampledUv;
+	vec2 prevUv = uv + motion;
 	float expectedLinear = prevClip.w;
 
 	bool inside = pc.p0.x > 0.5 && prevClip.w > 0.0 && all(greaterThan(prevUv, vec2(0.0))) && all(lessThan(prevUv, vec2(1.0)));
-	vec3 resolved = decompress(filtered);
-	if (isSky)
-	{
+	vec3 resolved = taaDecompress(filtered);
+	if (isSky) {
 		// Pure sky is not jittered and has no geometric aliasing; keep it exact so the sun disc
 		// and its glow keep their full energy (luminance-weighted blending would dim them).
-		resolved = sanitize(texelFetch(uSceneColor, id, 0).rgb);
-	}
-
-	if (inside && !isSky)
-	{
-		// Disocclusion: history depth must match the reprojected depth within a slope-aware tolerance.
+		resolved = taaSanitize(texelFetch(uSceneColor, id, 0).rgb);
+	} else if (!inside) {
+		// Nothing to accumulate (first frame, or the point came in from off screen): a wider,
+		// smoother reconstruction keeps the fresh pixels from stair-stepping.
+		resolved = taaDecompress(mix(filtered, taaFromYCoCg(mean), 0.35));
+	} else {
+		// Disocclusion: the history must have seen the same surface, within a slope-aware tolerance.
 		float slopeX = min(abs(neighbourLinear[3] - ownLinear), abs(neighbourLinear[5] - ownLinear));
 		float slopeY = min(abs(neighbourLinear[1] - ownLinear), abs(neighbourLinear[7] - ownLinear));
-		float tolerance = 0.012 + 1.5 * max(slopeX, slopeY) / max(ownLinear, 1e-3);
-		float historyLinear = texelFetch(uTaaHistory, clamp(ivec2(prevUv * sizeF), ivec2(0), size - 1), 0).a;
-		float relative = abs(historyLinear - expectedLinear) / max(expectedLinear, 1e-3);
-		float rejected = isSky ? 0.0 : smoothstep(tolerance, tolerance * 3.0, relative);
+		float tolerance = 0.012 + 1.5 * max(slopeX, slopeY) / max(ownLinear, 1.0e-3);
+		float rejected = smoothstep(tolerance, tolerance * 3.0, historyDepthMismatch(prevUv, sizeF, expectedLinear));
 
-		vec3 history = compress(sampleHistoryBicubic(prevUv, sizeF));
-		vec3 historyYCoCg = toYCoCg(history);
+		vec3 history = taaCompress(sampleHistoryCatmullRom(prevUv, sizeF));
+		vec3 historyYCoCg = taaToYCoCg(history);
 		vec3 clipped = clipToBox(clipCenter, clipExtent, historyYCoCg);
 		// Low confidence: a history colour far outside the neighbourhood is mostly stale.
-		float deviation = length(clipped - historyYCoCg) / (length(historyYCoCg - clipCenter) + 1e-4);
+		float deviation = length(clipped - historyYCoCg) / (length(historyYCoCg - clipCenter) + 1.0e-4);
 
-		float speed = length((prevUv - uv) * sizeF);
-		float historyWeight = pc.p0.z;
+		float speed = length(motion * sizeF);
+		float historyWeight = mix(pc.p0.y, pc.p0.z, smoothstep(MOTION_SPEEDS.x, MOTION_SPEEDS.y, speed));
 		// Moving sub-pixel mineral patterns should not trail behind a pan.
-		float continuity = 1.0-smoothstep(0.005,0.025,abs(ownLinear-linearDepth(min(closestDepth,SKY_DEPTH)))/max(ownLinear,0.01));
-		historyWeight -= 0.11*sand*continuity*smoothstep(0.1,1.5,speed);
-		historyWeight = mix(historyWeight, 0.55, smoothstep(0.25, 4.0, speed));
-		if (isWater)
-		{
-			historyWeight = min(historyWeight, 0.88);
+		float continuity = 1.0 - smoothstep(0.005, 0.025, abs(ownLinear - taaLinearDepth(min(closestDepth, SKY_DEPTH))) / max(ownLinear, 0.01));
+		historyWeight -= 0.11 * sand * continuity * smoothstep(0.1, 1.5, speed);
+		if (isWater) {
+			historyWeight = min(historyWeight, WATER_HISTORY_WEIGHT);
 		}
-		historyWeight *= 1.0 - 0.5 * deviation;
+		historyWeight *= 1.0 - 0.35 * deviation;
 		historyWeight *= 1.0 - rejected;
 
-		vec3 blended = mix(toYCoCg(filtered), clipped, historyWeight);
-		resolved = decompress(fromYCoCg(blended));
+		// A disoccluded pixel starts from the wider reconstruction too.
+		vec3 current = taaToYCoCg(mix(filtered, taaFromYCoCg(mean), 0.35 * rejected));
+		vec3 blended = mix(current, clipped, historyWeight);
+		resolved = taaDecompress(taaFromYCoCg(blended));
 	}
 
-	resolved = sanitize(resolved);
-	imageStore(iTaaHistoryNext, id, vec4(resolved, isSky ? 40000.0 : ownLinear));
-
-	// ---- Conservative sharpening, applied to the displayed image only ----
-	vec3 displayed = resolved;
-	if (pc.p0.y > 0.0 && !isSky)
-	{
-		vec3 detail = filtered - nearest4 * 0.25;
-		vec3 sharpened = decompress(clamp(compress(resolved) + pc.p0.y * detail, vec3(0.0), vec3(0.9999995 * COMPRESSION_KNEE)));
-		displayed = sharpened;
-	}
-	imageStore(iTaaOutput, id, vec4(sanitize(displayed), 1.0));
+	resolved = taaSanitize(resolved);
+	imageStore(iTaaHistoryNext, id, vec4(resolved, isSky ? TAA_SKY_LINEAR : ownLinear));
 }

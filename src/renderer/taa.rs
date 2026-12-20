@@ -1,7 +1,12 @@
-//! Temporal anti-aliasing: Halton sub-pixel jitter plus the HDR history resolve pass.
+//! Temporal anti-aliasing of the whole scene: Halton sub-pixel jitter, the HDR history resolve
+//! and a sharpening pass for display.
 //!
-//! The jitter is written into `Globals.misc.yz` (NDC) and applied by the geometry vertex
-//! shaders. The resolve runs after the water pass and before bloom / tone mapping.
+//! The jitter is written into `Globals.misc.yz` (NDC) and taken by every raster pass and every
+//! traced surface (`shaders/common/screen_jitter.glsl`). The resolve runs after the water pass and
+//! before bloom and tone mapping, blending in a tone-mapped space (`shaders/taa/taa_color.glsl`):
+//! everything after it (bloom, exposure, tone mapping, grading, dithering) works on the resolved
+//! image per pixel or as a wide blur, so the displayed image stays anti-aliased. The crosshair and
+//! Dear ImGui are drawn after it and stay sharp.
 
 use ash::vk;
 
@@ -14,11 +19,14 @@ use crate::vulkan::{Image, VulkanContext};
 /// Length of the repeating jitter sequence.
 const JITTER_SEQUENCE: u32 = 16;
 /// History weight when nothing moves (higher = steadier, slower to converge).
-const STATIC_HISTORY_WEIGHT: f32 = 0.92;
-const SHARPEN_STRENGTH: f32 = 0.5;
+const STATIC_HISTORY_WEIGHT: f32 = 0.93;
+/// History weight in fast camera motion (lower = less blur, more aliasing while moving).
+const MOVING_HISTORY_WEIGHT: f32 = 0.8;
+const SHARPEN_STRENGTH: f32 = 0.35;
 
 pub struct Taa {
 	resolve: vk::Pipeline,
+	sharpen: vk::Pipeline,
 	pub enabled: bool,
 	history_valid: bool,
 }
@@ -57,6 +65,7 @@ impl Taa {
 	pub fn new(context: &VulkanContext, pipeline_layout: vk::PipelineLayout) -> Self {
 		Self {
 			resolve: create_compute_pipeline(context, pipeline_layout, "taa_resolve.comp"),
+			sharpen: create_compute_pipeline(context, pipeline_layout, "taa_sharpen.comp"),
 			enabled: enabled_from_environment(),
 			history_valid: false,
 		}
@@ -78,30 +87,40 @@ impl Taa {
 		[2.0 * pixel_x / width as f32, 2.0 * pixel_y / height as f32]
 	}
 
-	/// Records depth copy, resolve and copy-back. Input `scene_color`, output `scene_color`.
+	/// Records depth copy, resolve, history copy, sharpening and copy-back. Input `scene_color`,
+	/// output `scene_color`; the history keeps the unsharpened resolve.
 	pub fn record(&mut self, dispatcher: &Dispatcher, variant: usize, targets: &RenderTargets) {
 		if !self.enabled {
 			return;
 		}
 		let context = dispatcher.context;
 		let command_buffer = dispatcher.command_buffer;
-		copy_depth_after_water(context, command_buffer, targets);
+		let groups = [targets.width.div_ceil(8), targets.height.div_ceil(8), 1];
+		dispatcher.gpu_timed("depth_copy", || copy_depth_after_water(context, command_buffer, targets));
 
-		let constants = push(
-			[self.history_valid as u32 as f32, SHARPEN_STRENGTH, STATIC_HISTORY_WEIGHT, 0.0],
+		let resolve = push(
+			[self.history_valid as u32 as f32, STATIC_HISTORY_WEIGHT, MOVING_HISTORY_WEIGHT, 0.0],
 			[0.0; 4],
 		);
-		let groups = [targets.width.div_ceil(8), targets.height.div_ceil(8), 1];
-		dispatcher.compute_default(self.resolve, variant, &constants, groups);
+		dispatcher.gpu_timed("resolve", || dispatcher.compute_default(self.resolve, variant, &resolve, groups));
+		dispatcher.gpu_timed("history_copy", || copy_general(context, command_buffer, &targets.taa_history_next, &targets.taa_history));
 
-		copy_general(context, command_buffer, &targets.taa_output, &targets.scene_color);
-		copy_general(context, command_buffer, &targets.taa_history_next, &targets.taa_history);
-		memory_barrier(context, command_buffer);
+		let sharpen = push([SHARPEN_STRENGTH, 0.0, 0.0, 0.0], [0.0; 4]);
+		dispatcher.gpu_timed("sharpen", || {
+			memory_barrier(context, command_buffer);
+			dispatcher.compute_default(self.sharpen, variant, &sharpen, groups);
+		});
+		dispatcher.gpu_timed("output_copy", || {
+			copy_general(context, command_buffer, &targets.taa_output, &targets.scene_color);
+			memory_barrier(context, command_buffer);
+		});
 		self.history_valid = true;
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {
-		unsafe { context.device.destroy_pipeline(self.resolve, None) };
+		for pipeline in [self.resolve, self.sharpen] {
+			unsafe { context.device.destroy_pipeline(pipeline, None) };
+		}
 	}
 }
 
