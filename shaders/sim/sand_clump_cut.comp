@@ -66,11 +66,18 @@ void capture(ClumpCutPlan plan) {
 	imageStore(iClumpSurface, ivec3(texel, surfaceLayer()), vec4(topHeight, field.moisture, field.disturbance, field.rippleAmplitude));
 }
 
-// Lowers one texel inside the footprint; returns the removed height in change steps.
-uint carveTexel(ClumpCutPlan plan, ivec2 texel, vec2 worldXZ) {
+// Share of the outer footprint over which the hands' cut rises back to the ground: the walls of a
+// scooped handful run out smoothly (zero slope at the rim) instead of standing as a cut cylinder.
+const float CUT_BEVEL = 0.35;
+
+// Lowers one texel inside the footprint, `inside` metres from its outline; returns the removed height
+// in change steps.
+uint carveTexel(ClumpCutPlan plan, ivec2 texel, vec2 worldXZ, float inside) {
 	float height = sandSurfaceHeight(worldXZ);
 	float bedrock = simSandFloor(worldToUv(worldXZ));
-	float floorHeight = max(clumpCutBottomHeight(plan, worldXZ), bedrock);
+	float t = clamp(inside / (CUT_BEVEL * plan.shape.x), 0.0, 1.0);
+	float cut = mix(height, clumpCutBottomHeight(plan, worldXZ), t * t * (3.0 - 2.0 * t));
+	float floorHeight = max(cut, bedrock);
 	uint steps = uint(max(height - floorHeight, 0.0) / SAND_CHANGE_STEP);
 	sandChangeAt(texel, -int(steps));
 	return steps;
@@ -117,8 +124,9 @@ void carve(ClumpCutPlan plan) {
 	for (int index = int(gl_LocalInvocationIndex); index < side * side; index += 256) {
 		ivec2 globalTexel = firstTexel + ivec2(index % side, index / side);
 		vec2 worldXZ = (vec2(globalTexel) + 0.5) * texel;
-		if (sandClumpShapeDistance(sandClumpWorldToCut(worldXZ, frame), plan.shape) < 0.0) {
-			localSteps += carveTexel(plan, globalTexel, worldXZ);
+		float outline = sandClumpShapeDistance(sandClumpWorldToCut(worldXZ, frame), plan.shape);
+		if (outline < 0.0) {
+			localSteps += carveTexel(plan, globalTexel, worldXZ, -outline);
 		}
 	}
 	atomicAdd(removedSteps, localSteps);

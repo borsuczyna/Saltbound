@@ -155,9 +155,16 @@ vec2 sandBedload(vec2 u, float depth) {
 	return u / speed * rate * limit / (rate + limit + 1e-9) * smoothstep(0.0006, 0.004, depth) * smoothstep(1.15, 0.55, depth);
 }
 
-// How fast running water wipes fine relief, 1/s.
+// Levelling (SandStep b.w, the Levelling slider) at which the wipe runs at swash's rate.
+const float SAND_LEVELLING_NATURAL = 0.3;
+
+// How fast running water wipes fine relief, 1/s: prints, furrows, the walls of holes and the edges
+// of lumps. A strong uprush (0.85 m/s, a centimetre deep or more) takes a print in a few passes; a
+// thin or slow film only softens its edges; dry sand above the swash keeps it. Scaled with the
+// Levelling slider, which sets the wash of the main grid as well.
 float sandWipe(float speed, float depth) {
-	return 0.42 * smoothstep(0.10, 0.85, speed) * smoothstep(0.0008, 0.010, depth);
+	float levelling = uSimParams.sand.b.w / SAND_LEVELLING_NATURAL;
+	return 0.42 * levelling * smoothstep(0.10, 0.85, speed) * smoothstep(0.0008, 0.010, depth);
 }
 
 // Water that passes through the surface in m/s: positive wells up, negative soaks in.

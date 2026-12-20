@@ -4,8 +4,9 @@
 //! Queue of hand tools, foot prints, heaps and lumps, handed to the GPU once per step
 //! (`uSimParams.tools`, see `shaders/sim/sand_grid/sand_shapes.glsl`). Every operation acts on the
 //! main grid and, where it lies in the window, on the fine relief (`relief_refine.comp`) alike.
-//! Digging and pouring are volume-exact: the spade takes a volume down to a bowl, poured sand fills
-//! up to a heap, and the volume moved is booked into the counters exactly as stored. Heaps and
+//! Digging and pouring are volume-exact with a soft brush: the spade takes a volume, poured sand
+//! lays one down, both smoothly with no step or rim, and the volume moved is booked into the
+//! counters exactly as stored. Heaps and
 //! lumps carry a volume too: what the ground gains or loses is exactly what they were given.
 
 use std::collections::VecDeque;
@@ -29,8 +30,12 @@ const DIG_AREA: f32 = 1.5;
 /// Depth (m) of the furrow the push tool draws along its way.
 const GROOVE_DEPTH: f32 = 0.05;
 /// Radius of influence in units of the tool radius, or of the foot length (swash Tools.ts REACH).
-const GROOVE_REACH: f32 = 2.5;
+/// The furrow's banks spread over three radii beside it (SAND_SHOULDER in sand_shapes.glsl).
+const GROOVE_REACH: f32 = 4.0;
 const FOOT_REACH: f32 = 0.68;
+/// Reach of the soft brush of the spade and the pour in tool radii (sandSoft): it runs out smoothly
+/// a third beyond the tool, so neither leaves a step or a rim.
+const SOFT_REACH: f32 = 1.3;
 
 /// Volume of sandsim_mound with radius 1, height 1 and no stretch, see sand_shapes.glsl.
 const MOUND_K: f32 = 1.5;
@@ -159,12 +164,11 @@ impl SandTools {
 		};
 		self.last = Some(Stroke { mode: tool.mode, end: tool.center, seed, frame: self.frame });
 
-		// The spade takes a volume: its hole may widen to about 0.6 m beyond the spade at an arm's depth
-		// (sandsim_bowl). Poured sand is a volume as well; it runs down into a heap that may spread
-		// about 0.8 m beyond the stream (sandsim_pile).
+		// The spade takes a volume and poured sand is a volume as well, both laid out with the soft
+		// brush; the slide of the sand widens a deep hole and spreads a high heap.
 		let (amount, reach) = match tool.mode {
-			ToolMode::Dig => (tool.amount * DIG_AREA * radius * radius, 1.2 * radius + 0.65),
-			ToolMode::Deposit => (tool.amount * deposit_profile_integral(radius), 1.2 * radius + 0.8),
+			ToolMode::Dig => (tool.amount * DIG_AREA * radius * radius, SOFT_REACH * radius),
+			ToolMode::Deposit => (tool.amount * deposit_profile_integral(radius), SOFT_REACH * radius),
 			_ => (GROOVE_DEPTH, GROOVE_REACH * radius),
 		};
 		let first = if follows.is_some() { 0.0 } else { 1.0 };
