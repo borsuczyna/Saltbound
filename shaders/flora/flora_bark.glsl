@@ -24,7 +24,7 @@ struct FloraBarkInput {
 	float share;           // height share of the trunk
 	float seed;
 	float ringRelief;      // share of the lip drawn here (the nearest mesh models it already)
-	vec2 fade;             // x: fissures, y: fibres and the crease, 1 = full detail
+	vec3 fade;             // x: fissures, y: fibres, z: the scar crease; 1 = full detail
 };
 
 struct FloraBarkLayers {
@@ -43,7 +43,8 @@ FloraBarkLayers floraBarkLayers(FloraBarkInput bark, float around, float ring, f
 	float index = floor(ring);
 	float f = ring - index;
 	// Every scar its own depth, and broken where the bark has split.
-	float strength = mix(0.45 + 0.8 * floraHash(vec2(index, 7.3)), 0.45 + 0.8 * floraHash(vec2(index + 1.0, 7.3)), smoothstep(0.75, 1.0, f));
+	float salt = 7.3 + bark.seed * 17.0;
+	float strength = mix(0.45 + 0.8 * floraHash(vec2(index, salt)), 0.45 + 0.8 * floraHash(vec2(index + 1.0, salt)), smoothstep(0.75, 1.0, f));
 	float nearest = f < 0.5 ? index : index + 1.0;
 	float whole = smoothstep(0.22, 0.5, floraWrappedNoise(vec2(around * 11.0, nearest * 3.7 + bark.seed * 5.0), 11.0));
 	float scar = min(f, 1.0 - f) / 0.03;
@@ -57,7 +58,7 @@ FloraBarkLayers floraBarkLayers(FloraBarkInput bark, float around, float ring, f
 	float fibres = floraWrappedNoise(vec2(around * BARK_FIBRE_CELLS, along * 7.0), BARK_FIBRE_CELLS) - 0.5;
 
 	layers.height = BARK_RING_LIP * bark.ringRelief * floraScarProfile(f) * strength
-		- BARK_CREASE * layers.crease * bark.fade.y
+		- BARK_CREASE * layers.crease * bark.fade.z
 		- BARK_CRACK * layers.crack
 		+ BARK_FIBRE * fibres * bark.fade.y;
 	return layers;
@@ -66,8 +67,8 @@ FloraBarkLayers floraBarkLayers(FloraBarkInput bark, float around, float ring, f
 // Bark at a point; returns the albedo, roughness and cavity, and bends `normal`.
 void floraBark(FloraBarkInput bark, vec3 position, inout vec3 normal, out vec3 albedo, out float roughness, out float cavity) {
 	FloraBarkLayers centre = floraBarkLayers(bark, bark.around, bark.ring, bark.along);
-	const float STEP_AROUND = 0.0025;
-	const float STEP_RING = 0.012;
+	const float STEP_AROUND = 0.0008;
+	const float STEP_RING = 0.006;
 	// A ring step moves along the trunk by about a ring spacing times the step.
 	float spacing = mix(0.27, 0.1, pow(bark.share, 1.4));
 	float heightAround = floraBarkLayers(bark, bark.around + STEP_AROUND, bark.ring, bark.along).height;
@@ -99,10 +100,11 @@ void floraBark(FloraBarkInput bark, vec3 position, inout vec3 normal, out vec3 a
 	grey = mix(grey, vec3(0.34, 0.28, 0.21), smoothstep(0.8, 0.97, bark.share));
 
 	albedo = grey * mix(1.0, 1.12, centre.lip * bark.ringRelief);
-	albedo = mix(albedo, vec3(0.13, 0.11, 0.09), 0.75 * centre.crease * bark.fade.y);
+	// A far crease narrower than a pixel still darkens its ring a little.
+	albedo = mix(albedo, vec3(0.13, 0.11, 0.09), centre.crease * mix(0.3, 0.75, bark.fade.z));
 	albedo = mix(albedo, vec3(0.16, 0.14, 0.12), 0.6 * centre.crack);
 	roughness = 0.82 + 0.12 * centre.crack - 0.08 * centre.lip;
-	cavity = 1.0 - 0.55 * centre.crease * bark.fade.y - 0.45 * centre.crack;
+	cavity = 1.0 - 0.55 * centre.crease * bark.fade.z - 0.45 * centre.crack;
 }
 
 #endif

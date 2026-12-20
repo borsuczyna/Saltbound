@@ -1,6 +1,7 @@
-//! The root plate of a coconut palm: a mass of roots leaving the swollen bole just above the sand
-//! and diving into it, a few thick ones and many thin ones, packed tightest on the side the trunk
-//! leans away from (where they hold it). Local frame of the palm: foot at the origin.
+//! The root plate of a coconut palm: a mat of thin adventitious roots (a palm has no thick
+//! ones) leaving the swollen bole just above the sand and diving into it within a hand's breadth,
+//! a few stouter ones reaching further, packed tightest on the side the trunk leans away from
+//! (where they hold it). Local frame of the palm: foot at the origin.
 
 use glam::Vec3;
 
@@ -32,9 +33,9 @@ pub fn build_roots(mesh: &mut MeshBuilder, params: &TrunkParams, axis: &TrunkAxi
 		let mut theta = (slot as f32 + root_rng.range(0.15, 0.85)) / count.max(1) as f32 * std::f32::consts::TAU;
 		// More of them on the side away from the lean (local -X).
 		theta += 0.35 * theta.sin() * root_rng.unit();
-		let radius = if thick { root_rng.range(0.028, 0.05) } else { root_rng.range(0.01, 0.022) } * (params.base_radius / 0.17);
-		let reach = if thick { root_rng.range(0.22, 0.5) } else { root_rng.range(0.1, 0.3) } * (params.base_radius / 0.17).sqrt();
-		let start_s = root_rng.range(0.0, params.flare_height * if thick { 0.45 } else { 0.7 });
+		let radius = if thick { root_rng.range(0.012, 0.02) } else { root_rng.range(0.006, 0.011) } * (params.base_radius / 0.17);
+		let reach = if thick { root_rng.range(0.14, 0.3) } else { root_rng.range(0.05, 0.16) } * (params.base_radius / 0.17).sqrt();
+		let start_s = root_rng.range(0.0, params.flare_height * if thick { 0.2 } else { 0.32 });
 		build_root(mesh, params, axis, surface, detail, theta, start_s, radius, reach, &mut root_rng);
 	}
 }

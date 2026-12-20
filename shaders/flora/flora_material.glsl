@@ -58,7 +58,8 @@ FloraSurface floraTrunk(FloraMaterialInput surfaceInput) {
 	// The nearest mesh models the lip near the foot; the shading adds the rest everywhere.
 	bark.ringRelief = surfaceInput.level == 0u ? mix(0.35, 1.0, smoothstep(3.5, 6.0, bark.along)) : 1.0;
 	float footprint = length(fwidth(surfaceInput.position));
-	bark.fade = vec2(1.0 - smoothstep(0.004, 0.012, footprint), 1.0 - smoothstep(0.0015, 0.005, footprint));
+	float ringFootprint = fwidth(bark.ring);
+	bark.fade = vec3(1.0 - smoothstep(0.004, 0.012, footprint), 1.0 - smoothstep(0.0015, 0.005, footprint), 1.0 - smoothstep(0.05, 0.16, ringFootprint));
 
 	FloraSurface surface;
 	surface.normal = surfaceInput.normal;

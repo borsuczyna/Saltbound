@@ -86,9 +86,10 @@ FloraPlaced floraPlaceVertex(uint visibleIndex, uint vertexIndex) {
 	windInput.seed = placed.seed;
 	vec3 position = rest + floraWind(windInput, floraFrame.clock.x);
 
-	// Shrubs and young palms give way to the player and to rolling stones.
+	// Shrubs and young palms give way to the player and to rolling stones; their woody stems
+	// follow the gusts of the bend field far less than grass does.
 	if (model.info.x != FLORA_KIND_PALM) {
-		vec2 lean = floraBendAt(foot.xz);
+		vec2 lean = floraBendAt(foot.xz) / max(model.shape.w, 1.0);
 		position += floraLeanDisplacement(lean, weights.x, model.shape.x * scale);
 	}
 

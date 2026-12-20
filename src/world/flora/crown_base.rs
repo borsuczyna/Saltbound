@@ -24,6 +24,8 @@ pub struct CrownFrame {
 	pub turn: Quat,
 	/// Radius of the crown shaft at the top of the trunk.
 	pub radius: f32,
+	/// Length of trunk below the top the sheaths may cover, metres.
+	pub shaft: f32,
 }
 
 impl CrownFrame {
@@ -49,7 +51,7 @@ pub struct SheathDetail {
 pub fn build_sheath(mesh: &mut MeshBuilder, frame: &CrownFrame, base: &FrondBase, detail: SheathDetail, rng: &mut FloraRng) {
 	let rows = detail.rows.max(2);
 	let columns = detail.columns.max(2);
-	let depth = 0.45 + 0.25 * base.age + rng.range(-0.05, 0.08);
+	let depth = (0.45 + 0.25 * base.age + rng.range(-0.05, 0.08)).min(frame.shaft * 0.9);
 	let half_width = 0.85 + 0.35 * base.age;
 	// Older sheaths lie outside the younger ones.
 	let lift = 0.012 + 0.03 * base.age;
@@ -93,7 +95,9 @@ pub fn build_sheath(mesh: &mut MeshBuilder, frame: &CrownFrame, base: &FrondBase
 
 /// Broken stubs of old fronds below the sheaths, hanging out and down.
 pub fn build_boots(mesh: &mut MeshBuilder, frame: &CrownFrame, collar: f32, detail: SheathDetail, rng: &mut FloraRng) {
-	for index in 0..detail.boots {
+	// Young palms have not shed any fronds yet.
+	let boots = if frame.shaft > 3.0 { detail.boots } else { 0 };
+	for index in 0..boots {
 		let azimuth = index as f32 * 2.399_963 + rng.range(-0.4, 0.4);
 		let radial = Vec3::new(azimuth.cos(), 0.0, azimuth.sin());
 		let y = -collar * rng.range(0.55, 1.05) - 0.1;

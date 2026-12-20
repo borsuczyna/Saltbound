@@ -75,7 +75,7 @@ fn mature(seed: u64, height: f32, shape: [f32; 3], green: u32, dry: u32, coconut
 		dry_fronds: dry,
 		frond_length: 5.3,
 		leaflet_length: 1.05,
-		leaflet_width: 0.052,
+		leaflet_width: 0.058,
 		sweep: 0.0,
 		coconuts,
 		tint: Vec3::new(1.0 + hue, 1.0, 1.0 - hue),
@@ -83,9 +83,10 @@ fn mature(seed: u64, height: f32, shape: [f32; 3], green: u32, dry: u32, coconut
 }
 
 fn young(seed: u64, height: f32, green: u32, dry: u32, frond_length: f32) -> PalmParams {
-	let mut trunk = trunk(height, 0.05, 0.3, 0.0, 0.16);
-	trunk.flare = 0.08;
-	trunk.collar = height * 0.6;
+	// The short stem is all leaf bases.
+	let mut trunk = trunk(height, 0.05, 0.3, 0.0, 0.12);
+	trunk.flare = 0.05;
+	trunk.collar = height + 1.0;
 	trunk.ring_spacing = [0.08, 0.06];
 	trunk.scar_depth = 0.004;
 	trunk.crown_swell = 0.1;
@@ -97,7 +98,7 @@ fn young(seed: u64, height: f32, green: u32, dry: u32, frond_length: f32) -> Pal
 		dry_fronds: dry,
 		frond_length,
 		leaflet_length: 0.55,
-		leaflet_width: 0.045,
+		leaflet_width: 0.06,
 		sweep: 1.0,
 		coconuts: 0,
 		tint: Vec3::new(0.95, 1.05, 0.95),
@@ -139,8 +140,8 @@ pub fn catalogue() -> Vec<ModelSpec> {
 		ModelSpec { name: "palm_lean", kind: PlantKind::Palm, build: ModelBuild::Palm(mature(23, 12.5, [0.24, 0.6, 0.08], 26, 4, 10, 0.04)) },
 		ModelSpec { name: "palm_bent", kind: PlantKind::Palm, build: ModelBuild::Palm(mature(37, 10.5, [0.42, 0.7, -0.06], 26, 6, 8, -0.03)) },
 		ModelSpec { name: "palm_beach", kind: PlantKind::Palm, build: ModelBuild::Palm(mature(41, 12.0, [0.62, 0.78, 0.04], 25, 4, 6, 0.02)) },
-		ModelSpec { name: "palm_young_low", kind: PlantKind::YoungPalm, build: ModelBuild::Palm(young(53, 0.35, 7, 5, 1.6)) },
-		ModelSpec { name: "palm_young_tall", kind: PlantKind::YoungPalm, build: ModelBuild::Palm(young(67, 0.9, 9, 5, 2.2)) },
+		ModelSpec { name: "palm_young_low", kind: PlantKind::YoungPalm, build: ModelBuild::Palm(young(53, 0.22, 6, 4, 1.6)) },
+		ModelSpec { name: "palm_young_tall", kind: PlantKind::YoungPalm, build: ModelBuild::Palm(young(67, 0.5, 8, 5, 2.2)) },
 		ModelSpec { name: "naupaka_small", kind: PlantKind::Shrub, build: ModelBuild::Shrub(naupaka(71, 7, [0.3, 0.6])) },
 		ModelSpec { name: "naupaka_mound", kind: PlantKind::Shrub, build: ModelBuild::Shrub(naupaka(83, 11, [0.45, 0.9])) },
 		ModelSpec { name: "naupaka_wide", kind: PlantKind::Shrub, build: ModelBuild::Shrub(naupaka(97, 14, [0.55, 1.1])) },
@@ -161,14 +162,14 @@ pub fn palm_detail(lod: usize) -> PalmDetail {
 			trunk: TrunkDetail { sides: 22, rings_per_metre: 4.0, relief_rings: 8.0, relief_height: 3.5 },
 			frond: FrondDetail { leaflets: 50, leaflet_segments: 4, rachis_segments: 12, widen: 1.0, solid_rachis: true, folded: true },
 			coconut_sides: 10,
-			roots: RootDetail { thick: 9, thin: 30, sides: 5, segments: 4 },
+			roots: RootDetail { thick: 10, thin: 34, sides: 4, segments: 4 },
 			sheath: SheathDetail { rows: 3, columns: 4, boots: 5 },
 		},
 		1 => PalmDetail {
 			trunk: TrunkDetail { sides: 10, rings_per_metre: 2.5, relief_rings: 0.0, relief_height: 0.0 },
 			frond: FrondDetail { leaflets: 26, leaflet_segments: 2, rachis_segments: 6, widen: 1.75, solid_rachis: false, folded: false },
 			coconut_sides: 6,
-			roots: RootDetail { thick: 7, thin: 0, sides: 3, segments: 2 },
+			roots: RootDetail { thick: 0, thin: 0, sides: 3, segments: 2 },
 			sheath: SheathDetail { rows: 2, columns: 2, boots: 3 },
 		},
 		_ => PalmDetail {

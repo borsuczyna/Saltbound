@@ -59,7 +59,8 @@ pub fn build_palm(mesh: &mut MeshBuilder, params: &PalmParams, detail: &PalmDeta
 	let surface = TrunkSurface::new(&mut rng.fork(4));
 	let bark_tint = Vec3::new(1.0, 1.0, 1.0) * rng.range(0.9, 1.1);
 	build_trunk(mesh, &params.trunk, &axis, &surface, detail.trunk, bark_tint);
-	if detail.roots.thick + detail.roots.thin > 0 {
+	// Only an old palm's bole stands on a visible root plate.
+	if detail.roots.thick + detail.roots.thin > 0 && params.trunk.height > 2.0 {
 		build_roots(mesh, &params.trunk, &axis, &surface, detail.roots, &mut rng.fork(5));
 	}
 
@@ -67,7 +68,7 @@ pub fn build_palm(mesh: &mut MeshBuilder, params: &PalmParams, detail: &PalmDeta
 	// The crown stands nearly upright whatever the trunk does.
 	let crown_up = (axis.top_tangent() + Vec3::Y * 2.0).normalize();
 	let crown_turn = Quat::from_rotation_arc(Vec3::Y, crown_up);
-	let frame = CrownFrame { top, turn: crown_turn, radius: params.trunk.radius_at(axis.length() - 0.05) };
+	let frame = CrownFrame { top, turn: crown_turn, radius: params.trunk.radius_at(axis.length() - 0.05), shaft: axis.length() };
 	let mut sheath_rng = rng.fork(6);
 	let mut reach: f32 = 0.0;
 	let crown_rng = rng.fork(2);
@@ -126,9 +127,9 @@ fn green_frond(params: &PalmParams, index: u32, age: f32, rng: &mut FloraRng) ->
 		leaflet_width: if spear { 0.03 } else { params.leaflet_width },
 		leaflet_angle: if spear { 0.18 } else { rng.range(0.95, 1.15) },
 		// Young fronds hold their leaflets up in a V, old ones let them fall.
-		fold: if spear { 0.05 } else { -0.3 + 0.8 * age + rng.range(-0.08, 0.08) },
+		fold: if spear { 0.05 } else { -0.3 + 1.05 * age + rng.range(-0.08, 0.08) },
 		crease: if spear { 0.6 } else { 0.42 },
-		hang: if spear { 0.05 } else { 0.24 + 0.36 * age },
+		hang: if spear { 0.05 } else { 0.28 + 0.45 * age },
 		ragged: if age > 0.75 { 0.06 } else { 0.015 },
 		dry: false,
 		tint,
