@@ -151,6 +151,30 @@ pub fn catalogue() -> Vec<ModelSpec> {
 	]
 }
 
+/// Leaflet proportions chosen in the Flora tab, applied on top of the catalogue's botany.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LeafletShape {
+	/// Multiplies the width of every palm leaflet (1 = the catalogue's 5.8 cm on a mature palm).
+	pub width: f32,
+}
+
+impl Default for LeafletShape {
+	fn default() -> Self {
+		Self { width: 1.0 }
+	}
+}
+
+/// The catalogue with the leaflet proportions of `shape`.
+pub fn shaped_catalogue(shape: LeafletShape) -> Vec<ModelSpec> {
+	let mut specs = catalogue();
+	for spec in &mut specs {
+		if let ModelBuild::Palm(params) = &mut spec.build {
+			params.leaflet_width *= shape.width;
+		}
+	}
+	specs
+}
+
 /// Indices of the models of one kind.
 pub fn models_of(catalogue: &[ModelSpec], kind: PlantKind) -> Vec<usize> {
 	catalogue.iter().enumerate().filter(|(_, spec)| spec.kind == kind).map(|(index, _)| index).collect()

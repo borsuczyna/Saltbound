@@ -9,7 +9,7 @@ use rayon::prelude::*;
 use super::mesh::{FloraVertex, MeshBuilder};
 use super::palm::build_palm;
 use super::shrub::build_shrub;
-use super::species::{catalogue, palm_detail, shrub_detail, ModelBuild, ModelSpec, PlantKind, MESH_LODS};
+use super::species::{palm_detail, shaped_catalogue, LeafletShape, shrub_detail, ModelBuild, ModelSpec, PlantKind, MESH_LODS};
 use super::trunk::TrunkAxis;
 
 /// A range of the shared index list.
@@ -86,7 +86,12 @@ fn grass_indices(blades: u32, segments: u32) -> Vec<u32> {
 
 impl FloraLibrary {
 	pub fn generate() -> Self {
-		let specs = catalogue();
+		Self::generate_shaped(LeafletShape::default())
+	}
+
+	/// Builds every model with the leaflet proportions of `shape`.
+	pub fn generate_shaped(shape: LeafletShape) -> Self {
+		let specs = shaped_catalogue(shape);
 		let built: Vec<Vec<BuiltLod>> =
 			specs.par_iter().map(|spec| (0..MESH_LODS).into_par_iter().map(|lod| build_lod(spec, lod)).collect()).collect();
 

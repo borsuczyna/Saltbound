@@ -151,7 +151,7 @@ impl Panel {
 				}
 				// ---- Vegetation ----
 				if let Some(_tab) = ui.tab_item("Flora") {
-					Self::flora_tab(ui, &mut game.flora, &mut game.flora_replant);
+					Self::flora_tab(ui, &mut game.flora, &mut game.flora_replant, &mut game.flora_rebuild);
 				}
 				// ---- Audio ----
 				if let Some(_tab) = ui.tab_item("Audio") {
@@ -228,7 +228,7 @@ impl Panel {
 // ---- Vegetation ----
 impl Panel {
 	/// Planting density, draw distances, level of detail, the sun shadow map and the wind.
-	fn flora_tab(ui: &imgui::Ui, flora: &mut crate::config::FloraSettings, replant: &mut bool) {
+	fn flora_tab(ui: &imgui::Ui, flora: &mut crate::config::FloraSettings, replant: &mut bool, rebuild: &mut bool) {
 		use crate::config::Quality;
 		ui.checkbox("Vegetation", &mut flora.enabled);
 		for (index, (label, quality)) in [("Low", Quality::Low), ("Medium", Quality::Medium), ("High", Quality::High), ("Ultra", Quality::Ultra)].into_iter().enumerate() {
@@ -236,9 +236,10 @@ impl Panel {
 				ui.same_line();
 			}
 			if ui.button(label) {
-				let enabled = flora.enabled;
+				let (enabled, leaflet_width) = (flora.enabled, flora.leaflet_width);
 				*flora = quality.flora();
 				flora.enabled = enabled;
+				flora.leaflet_width = leaflet_width;
 				*replant = true;
 			}
 		}
@@ -254,6 +255,12 @@ impl Panel {
 		ui.checkbox("Grass casts shadows", &mut flora.grass_shadows);
 		ui.slider("Shadow area (m)", 32.0, 96.0, &mut flora.shadow_extent);
 		ui.slider("Wind on plants", 0.0, 2.0, &mut flora.wind);
+		ui.separator();
+		ui.slider("Palm leaflet width (x)", 0.5, 4.0, &mut flora.leaflet_width);
+		if ui.is_item_deactivated_after_edit() {
+			*rebuild = true;
+		}
+		ui.text_disabled(format!("Leaflet width {:.1} cm; the models are rebuilt on release.", 5.8 * flora.leaflet_width));
 		ui.text_disabled("Density and the presets plant the island anew.");
 	}
 }

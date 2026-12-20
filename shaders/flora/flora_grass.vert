@@ -21,4 +21,6 @@ void main() {
 	vExtra = point.along;
 	vTrunkLength = 0.0;
 	gl_Position = G.viewProj * vec4(point.position, 1.0);
+	// TAA sub-pixel jitter, as every other opaque geometry applies it.
+	gl_Position.xy += G.misc.yz * gl_Position.w;
 }

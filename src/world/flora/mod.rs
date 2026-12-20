@@ -26,4 +26,5 @@ pub mod trunk;
 mod tests;
 
 pub use library::FloraLibrary;
+pub use species::LeafletShape;
 pub use placement::{plant, FloraPlanting, PlantInstance, PlantingInput};

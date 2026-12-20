@@ -83,6 +83,8 @@ pub struct Game {
 	pub flora: crate::config::FloraSettings,
 	/// Set by the panel when the island must be planted again (density, shadow map size).
 	pub flora_replant: bool,
+	/// Set by the panel when the plant models must be built again (leaflet width).
+	pub flora_rebuild: bool,
 }
 
 impl Game {
@@ -180,6 +182,7 @@ impl Game {
 			ground: crate::world::ground_cover::GroundCover::new(args.quality.ground_cover()),
 			flora: args.quality.flora(),
 			flora_replant: false,
+			flora_rebuild: false,
 		}
 	}
 

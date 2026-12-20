@@ -104,6 +104,7 @@ impl Quality {
 			shadow_extent,
 			shadow_level,
 			wind: 1.0,
+			leaflet_width: 1.0,
 		}
 	}
 
@@ -307,4 +308,6 @@ pub struct FloraSettings {
 	pub shadow_level: u32,
 	/// Wind on the plants, 0 (still) .. 2 (storm).
 	pub wind: f32,
+	/// Multiplies the width of the palm leaflets; changing it rebuilds the plant models.
+	pub leaflet_width: f32,
 }

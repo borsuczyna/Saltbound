@@ -18,7 +18,7 @@ use crate::world::heightfield::HeightField;
 use crate::world::island::{Island, IslandParams};
 use crate::world::ground_cover::ground_map::{GroundMap, GROUND_MAP_TEXELS}; // ---- Ground cover ----
 use crate::world::rocks::RockField;
-use crate::world::flora::{FloraLibrary, PlantingInput};
+use crate::world::flora::{FloraLibrary, LeafletShape, PlantingInput};
 
 const DOMAIN_SIZE: f32 = 160.0;
 const BUILD_STAMP: u64 = parse_stamp(env!("BUILD_STAMP"));
@@ -224,7 +224,13 @@ impl App {
 		let regenerate = running.panel.open && running.panel.build(
 			[size.width as f32,size.height as f32], elapsed, &mut running.game, &mut running.renderer.simulation.settings, &audio_meters,
 		);
-		let replant = std::mem::take(&mut running.game.flora_replant);
+		let mut replant = std::mem::take(&mut running.game.flora_replant);
+		if std::mem::take(&mut running.game.flora_rebuild) {
+			let shape = LeafletShape { width: running.game.flora.leaflet_width };
+			running.flora_library = FloraLibrary::generate_shaped(shape);
+			running.renderer.invalidate_flora_geometry();
+			replant = true;
+		}
 		if regenerate {
 			let seed = running.game.frame.wrapping_add(self.args.seed).wrapping_mul(2654435761);
 			running.island = Island::new(IslandParams { seed, domain_size: DOMAIN_SIZE, ..Default::default() });

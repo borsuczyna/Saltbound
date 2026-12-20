@@ -25,4 +25,6 @@ void main() {
 	vExtra = placed.extra;
 	vTrunkLength = model.shape.z * instance.positionScale.w;
 	gl_Position = G.viewProj * vec4(placed.position, 1.0);
+	// TAA sub-pixel jitter, as every other opaque geometry applies it.
+	gl_Position.xy += G.misc.yz * gl_Position.w;
 }

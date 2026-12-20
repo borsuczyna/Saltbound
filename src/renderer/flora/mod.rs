@@ -320,6 +320,11 @@ unsafe fn set_viewport(context: &VulkanContext, command_buffer: vk::CommandBuffe
 
 impl Renderer {
 	/// Plants the island (blocking: waits for the GPU). `library` is uploaded on the first call.
+	/// The plant models were built again: upload their geometry with the next planting.
+	pub fn invalidate_flora_geometry(&mut self) {
+		self.flora.geometry_uploaded = false;
+	}
+
 	pub fn set_flora(&mut self, library: &FloraLibrary, planting: &FloraPlanting, settings: &FloraSettings) {
 		unsafe { self.context.device.device_wait_idle().unwrap() };
 		let replaced = self.flora.plant(&self.context, self.pool, library, planting, settings, self.domain_size);
