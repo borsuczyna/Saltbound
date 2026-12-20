@@ -137,3 +137,70 @@ impl WaterSynth {
 		controls.limiter_gain.store(limiter_gain);
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::audio::scene::LayerControl;
+
+	/// Synthesis must run far faster than real time, or the device callback starves.
+	#[test]
+	fn renders_faster_than_real_time() {
+		let mut synth = WaterSynth::new(PREFERRED_SAMPLE_RATE as f32);
+		let controls = SharedControls::new(1.0);
+		let mut scene = SoundScene::default();
+		for layer in scene.layers.iter_mut() {
+			*layer = LayerControl { intensity: 50.0, level: 0.1, distance: 5.0, parameters: [1.0, 0.1], ..*layer };
+			layer.image.coherent_left = 0.7;
+			layer.image.coherent_right = 0.7;
+			layer.image.diffuse_left = 0.5;
+			layer.image.diffuse_right = 0.5;
+			layer.image.sector_weights = [1.0 / layer.image.sector_weights.len() as f32; crate::audio::descriptors::SECTORS];
+		}
+		synth.set_scene(&scene);
+
+		let seconds = 10.0;
+		let mut buffer = vec![0.0f32; 480 * 2];
+		let start = std::time::Instant::now();
+		let mut worst = std::time::Duration::ZERO;
+		for _ in 0..(seconds * 100.0) as usize {
+			let chunk = std::time::Instant::now();
+			synth.render(&mut buffer, 2, &controls);
+			worst = worst.max(chunk.elapsed());
+		}
+		let elapsed = start.elapsed().as_secs_f64();
+		println!("10 s of audio in {:.3} s ({:.1}% of real time), worst 10 ms chunk {:?}", elapsed, elapsed / seconds * 100.0, worst);
+		assert!(elapsed < seconds * 0.25);
+	}
+}
+
+#[cfg(test)]
+mod layer_cost {
+	use super::*;
+	use crate::audio::scene::{LayerControl, LAYER_NAMES};
+
+	/// Diagnostic: `cargo test --release layer_costs -- --ignored --nocapture`.
+	#[test]
+	#[ignore]
+	fn layer_costs() {
+		for active in 0..LAYER_COUNT {
+			let mut synth = WaterSynth::new(PREFERRED_SAMPLE_RATE as f32);
+			let controls = SharedControls::new(1.0);
+			let mut scene = SoundScene::default();
+			let layer = &mut scene.layers[active];
+			*layer = LayerControl { intensity: 50.0, level: 0.1, distance: 5.0, parameters: [1.0, 0.1], ..*layer };
+			layer.image.coherent_left = 0.7;
+			layer.image.coherent_right = 0.7;
+			layer.image.diffuse_left = 0.5;
+			layer.image.diffuse_right = 0.5;
+			layer.image.sector_weights = [1.0 / crate::audio::descriptors::SECTORS as f32; crate::audio::descriptors::SECTORS];
+			synth.set_scene(&scene);
+			let mut buffer = vec![0.0f32; 480 * 2];
+			let start = std::time::Instant::now();
+			for _ in 0..300 {
+				synth.render(&mut buffer, 2, &controls);
+			}
+			println!("{:>12}: {:.1}% of real time", LAYER_NAMES[active], start.elapsed().as_secs_f64() / 3.0 * 100.0);
+		}
+	}
+}

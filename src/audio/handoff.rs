@@ -95,6 +95,8 @@ pub struct SharedControls {
 	pub output_peak: AtomicF32,
 	/// Gain reduction of the limiter (linear, 1 = none).
 	pub limiter_gain: AtomicF32,
+	/// Device callbacks that found the render-ahead ring empty (audible gaps).
+	pub underruns: AtomicU32,
 }
 
 impl SharedControls {
@@ -105,6 +107,7 @@ impl SharedControls {
 			layer_meters: std::array::from_fn(|_| AtomicF32::new(0.0)),
 			output_peak: AtomicF32::new(0.0),
 			limiter_gain: AtomicF32::new(1.0),
+			underruns: AtomicU32::new(0),
 		}
 	}
 }

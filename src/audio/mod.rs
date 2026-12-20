@@ -19,10 +19,12 @@ mod handoff;
 mod mixer;
 mod noise_bed;
 mod output;
+mod ring;
 mod scene;
 mod spatial;
 mod surf;
 mod swash;
+mod synthesis_thread;
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -71,6 +73,8 @@ pub struct AudioMeters {
 	pub layers: [f32; LAYER_COUNT],
 	pub peak: f32,
 	pub limiter_gain: f32,
+	/// Gaps in the output since start (render-ahead ring ran dry).
+	pub underruns: u32,
 	pub active: bool,
 }
 
@@ -153,6 +157,7 @@ impl AudioSystem {
 			layers: std::array::from_fn(|index| self.controls.layer_meters[index].load()),
 			peak: self.controls.output_peak.load(),
 			limiter_gain: self.controls.limiter_gain.load(),
+			underruns: self.controls.underruns.load(std::sync::atomic::Ordering::Relaxed),
 			active: !matches!(self.backend, Backend::Silent),
 		}
 	}

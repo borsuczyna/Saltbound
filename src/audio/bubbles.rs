@@ -19,8 +19,10 @@ use super::dsp::{fast_sine, Rng, Svf, SvfCoefficients};
 
 const POOL_SIZE: usize = 384;
 const ATTACK_SAMPLES: f32 = 12.0;
-/// Grains end when their envelope falls below this.
+/// Grains end when their envelope falls below this ...
 const SILENCE: f32 = 1.0e-4;
+/// ... or their absolute amplitude below about -100 dBFS (quiet grains die much earlier).
+const INAUDIBLE_AMPLITUDE: f32 = 1.0e-5;
 
 /// Minnaert resonance (Hz) of a bubble of radius `radius` metres.
 pub fn minnaert_frequency(radius: f32) -> f32 {
@@ -132,35 +134,45 @@ impl GrainPool {
 
 	/// Adds every active grain into the stereo block and retires finished ones.
 	pub fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
+		let block = left.len().min(right.len());
 		let mut index = 0;
 		while index < self.grains.len() {
 			let grain = &mut self.grains[index];
-			for (out_left, out_right) in left.iter_mut().zip(right.iter_mut()) {
-				if grain.delay > 0 {
-					grain.delay -= 1;
-					continue;
-				}
-				let raw = match &mut grain.voice {
-					GrainVoice::Sine { phase, increment, chirp } => {
-						let value = fast_sine(*phase);
+			// Sub-block onset: skip the samples before the grain starts.
+			let start = (grain.delay as usize).min(block);
+			grain.delay -= start as u32;
+			let (left, right) = (&mut left[start..block], &mut right[start..block]);
+
+			// One loop per voice kind keeps the per-sample path free of branches.
+			match &mut grain.voice {
+				GrainVoice::Sine { phase, increment, chirp } => {
+					for (out_left, out_right) in left.iter_mut().zip(right.iter_mut()) {
+						let raw = fast_sine(*phase);
 						*phase += *increment;
 						*increment += *chirp;
-						if *phase > 1.0 {
-							*phase -= 1.0;
-						}
-						value
+						*phase -= phase.floor();
+						grain.attack = (grain.attack + grain.attack_step).min(1.0);
+						let sample = raw * grain.amplitude * grain.envelope * grain.attack;
+						grain.envelope *= grain.decay;
+						*out_left += sample * grain.left;
+						*out_right += sample * grain.right;
 					}
-					GrainVoice::Burst { filter, coefficients, rng } => filter.band(rng.bipolar(), coefficients),
-				};
-				grain.attack = (grain.attack + grain.attack_step).min(1.0);
-				let sample = raw * grain.amplitude * grain.envelope * grain.attack;
-				grain.envelope *= grain.decay;
-				*out_left += sample * grain.left;
-				*out_right += sample * grain.right;
+				}
+				GrainVoice::Burst { filter, coefficients, rng } => {
+					for (out_left, out_right) in left.iter_mut().zip(right.iter_mut()) {
+						let raw = filter.band(rng.bipolar(), coefficients);
+						grain.attack = (grain.attack + grain.attack_step).min(1.0);
+						let sample = raw * grain.amplitude * grain.envelope * grain.attack;
+						grain.envelope *= grain.decay;
+						*out_left += sample * grain.left;
+						*out_right += sample * grain.right;
+					}
+				}
 			}
-			let finished = grain.envelope < SILENCE
-				|| matches!(grain.voice, GrainVoice::Sine { increment, .. } if increment >= 0.48);
-			if finished {
+
+			let inaudible = grain.envelope < SILENCE || grain.amplitude * grain.envelope < INAUDIBLE_AMPLITUDE;
+			let aliasing = matches!(grain.voice, GrainVoice::Sine { increment, .. } if increment >= 0.48);
+			if grain.delay == 0 && (inaudible || aliasing) {
 				self.grains.swap_remove(index);
 			} else {
 				index += 1;

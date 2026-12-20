@@ -171,6 +171,7 @@ impl Panel {
 
 		let decibels = |level: f32| 20.0 * level.max(1.0e-6).log10();
 		ui.text(format!("Output peak {:+.1} dBFS    limiter {:+.1} dB", decibels(audio.peak), decibels(audio.limiter_gain)));
+		ui.text(format!("Output gaps (underruns): {}", audio.underruns));
 		ui.separator();
 		ui.text_disabled("Water sound layers (RMS)");
 		for (name, &level) in crate::audio::LAYER_NAMES.iter().zip(audio.layers.iter()) {

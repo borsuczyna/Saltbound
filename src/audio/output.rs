@@ -1,13 +1,12 @@
 //! Real-time output through cpal on a dedicated thread.
 //!
 //! The owner thread opens the default output device, builds the stream and then just waits for
-//! the shutdown signal; cpal runs the data callback on its own high-priority thread. The callback
-//! picks up the newest `SoundScene` from the triple buffer and renders with `WaterSynth`. It never
-//! locks, allocates or blocks, and a panic inside it is caught and turned into silence, so audio
-//! can never stall or crash the renderer. Without a usable device the game simply runs silently.
+//! the shutdown signal; cpal runs the data callback on its own high-priority thread. Synthesis
+//! runs ahead of playback on a separate thread (`synthesis_thread.rs`) into a lock-free ring; the
+//! callback only copies from that ring, so it never locks, allocates, blocks or does heavy work.
+//! Without a usable device the game simply runs silently.
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -17,10 +16,12 @@ use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
 
 use super::engine::{WaterSynth, PREFERRED_SAMPLE_RATE};
 use super::handoff::{SharedControls, TripleReader};
+use super::ring::stereo_ring;
 use super::scene::SoundScene;
+use super::synthesis_thread::{SynthesisThread, RING_FRAMES};
 
-/// Largest callback rendered in one go; bigger requests are split.
-const SCRATCH_SAMPLES: usize = 16_384;
+/// Frames copied per step inside the device callback.
+const CALLBACK_CHUNK_FRAMES: usize = 512;
 
 pub struct OutputDevice {
 	shutdown: Option<mpsc::Sender<()>>,
@@ -96,39 +97,48 @@ fn open_stream(reader: TripleReader<SoundScene>, controls: Arc<SharedControls>) 
 fn build<T>(
 	device: &cpal::Device,
 	config: StreamConfig,
-	mut reader: TripleReader<SoundScene>,
+	reader: TripleReader<SoundScene>,
 	controls: Arc<SharedControls>,
 ) -> Result<cpal::Stream, String>
 where
 	T: SizedSample + FromSample<f32>,
 {
 	let channels = config.channels as usize;
-	let mut synth = WaterSynth::new(config.sample_rate as f32);
-	let mut scratch = vec![0.0f32; SCRATCH_SAMPLES - SCRATCH_SAMPLES % channels.max(1)];
-	let failed = AtomicBool::new(false);
+	let (writer, mut ring) = stereo_ring(RING_FRAMES);
+	let synthesis = SynthesisThread::start(WaterSynth::new(config.sample_rate as f32), reader, controls.clone(), writer)?;
+	let mut frames = vec![[0.0f32; 2]; CALLBACK_CHUNK_FRAMES];
 
+	// The callback only copies already rendered audio: it can never miss its deadline because
+	// synthesis took long. A ring running dry (the synthesis thread starved) plays silence and
+	// is counted in `SharedControls::underruns`.
 	let callback = move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
-		if failed.load(Ordering::Relaxed) {
-			data.iter_mut().for_each(|sample| *sample = T::from_sample(0.0));
-			return;
-		}
-		let result = catch_unwind(AssertUnwindSafe(|| {
-			if let Some(scene) = reader.latest() {
-				synth.set_scene(scene);
+		for chunk in data.chunks_mut(CALLBACK_CHUNK_FRAMES * channels.max(1)) {
+			let wanted = chunk.len() / channels.max(1);
+			let available = ring.pop(&mut frames[..wanted]);
+			if available < wanted {
+				frames[available..wanted].fill([0.0; 2]);
+				controls.underruns.fetch_add(1, Ordering::Relaxed);
 			}
-			for chunk in data.chunks_mut(scratch.len()) {
-				let rendered = &mut scratch[..chunk.len()];
-				synth.render(rendered, channels, &controls);
-				for (target, &value) in chunk.iter_mut().zip(rendered.iter()) {
-					*target = T::from_sample(value);
-				}
-			}
-		}));
-		if result.is_err() {
-			failed.store(true, Ordering::Relaxed);
-			data.iter_mut().for_each(|sample| *sample = T::from_sample(0.0));
+			write_frames(chunk, &frames[..wanted], channels);
 		}
+		synthesis.wake_if_low(ring.buffered());
 	};
 	let errors = |error: cpal::Error| eprintln!("audio stream error: {error}");
 	device.build_output_stream(config, callback, errors, None).map_err(|error| error.to_string())
+}
+
+/// Interleaves stereo frames into the device layout (mono = average, extra channels silent).
+fn write_frames<T: SizedSample + FromSample<f32>>(output: &mut [T], frames: &[[f32; 2]], channels: usize) {
+	for (target, &[left, right]) in output.chunks_mut(channels.max(1)).zip(frames) {
+		match target.len() {
+			1 => target[0] = T::from_sample(0.5 * (left + right)),
+			_ => {
+				target[0] = T::from_sample(left);
+				target[1] = T::from_sample(right);
+				for extra in &mut target[2..] {
+					*extra = T::from_sample(0.0);
+				}
+			}
+		}
+	}
 }
