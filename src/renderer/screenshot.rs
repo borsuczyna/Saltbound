@@ -112,6 +112,10 @@ impl Renderer {
 		let png = encode_png(width, height, &rgb);
 		std::fs::File::create(path).and_then(|mut file| file.write_all(&png)).expect("write screenshot");
 		println!("screenshot saved: {path}");
+
+		if std::env::var("SALTBOUND_SAND_AUDIT").is_ok_and(|value| value != "0") {
+			crate::sim::sand::audit::print_volume_audit(&self.context, self.pool, &self.sim_resources.sand);
+		}
 	}
 
 	/// Replaces the terrain (island regeneration) and resets all simulation state.

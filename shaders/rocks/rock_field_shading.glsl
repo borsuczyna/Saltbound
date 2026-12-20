@@ -125,7 +125,7 @@ void main() {
 	// Direct sun: every rock (including this one), the heightfield and carried / flying sand.
 	vec3 shadowOrigin = worldPos + geometricNormal * (0.006 + 0.002 * hitDistance);
 	float sunVisibility = rockSunVisibility(shadowOrigin, sunDir) * terrainSunShadow(worldPos, geometricNormal);
-	sunVisibility *= sandClumpSunVisibility(worldPos, sunDir) * sandParticleSunVisibility(worldPos, sunDir);
+	sunVisibility *= sandParticleSunVisibility(worldPos, sunDir); // loose and held sand (clump grains are particles)
 	vec3 sunLight = atmoSunIlluminanceAtGround(sunDir.y) * sunVisibility;
 
 	// Below the water line the column absorbs the light on the way in and focuses it into caustics.

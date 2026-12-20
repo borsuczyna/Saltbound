@@ -1,24 +1,32 @@
-// Held sand: a round piece of ground cut out of the detail window that turns into a cloud of fine
-// grains held together by attraction towards the hold point. Grains that are close together merge
-// into ONE smooth sand surface (like metaballs / a liquid): every frame they are splatted into a
-// small density grid that follows the cloud and the iso-surface of that grid is ray-marched and
-// shaded with the terrain sand material. Single grains are never drawn on their own.
+// Held sand: a round piece of ground cut out of the detail window whose grains ARE particles of
+// the shared particle system (sand_particles.glsl). The grains are emitted once, at the cut, in
+// state HELD and tagged with the clump (SandParticle.tag). While held, sand_clump_grains.comp
+// pulls them towards their home positions in a lumpy ball around the hold point; releasing only
+// flips them to FLYING, and the particle system owns them from then on.
+//
+// Look: grains close together merge into ONE sand surface (like metaballs / a liquid). Every frame
+// the tagged grains are splatted into a density grid fitted around them, whose iso-surface is
+// ray-marched and shaded with the loose sand material. The grid keeps following the released
+// grains (state TRACKING) while they fall, squash and spread, until none of them is left in
+// flight or sliding. Tagged grains inside the merged mass are not drawn as impostors (the field
+// pass flags them in the particle light buffer), so only grains that break away from the mass
+// show as single particles, and nothing changes visually at the moment of release.
 // OWNER: clump system (src/sim/sand/clump.rs, shaders/sim/sand_clump*.comp,
 // shaders/terrain/sand_clump_*, src/renderer/clump_draw.rs).
 //
-// Life of a clump (slot SAND_CLUMP_GRAIN_SLOT carries the grains):
-//   cut      sand_clump_cut.comp copies the ground surface of the round footprint into layer
-//            `emission.z` of iClumpSurface and lowers the detail heights by the cut thickness
-//            (flat bottom parallel to the local ground, vertical walls). The removed volume is
-//            stored in velocity.w and is returned exactly on release.
-//   grains   sand_clump_grains.comp fills the cut volume with `cloud.w` grains (INIT), then every
-//            frame pulls each grain towards its home position around the cloud centre (HOLD).
-//   carried  sand_clump_carry.comp moves the cloud centre towards the reticle (critically
-//            damped spring) and evaluates the heightfield sun visibility at the centre.
-//   surface  sand_clump_field.comp CLEAR / SPLAT / RESOLVE builds the density grid (grains per
-//            voxel) around the cloud for the merged surface.
-//   released sand_clump_release.comp hands every grain to the particle system
-//            (sand_particles.glsl) with its position, velocity and volume / count.
+// Life of a clump in slot s (slots 0 .. SAND_CLUMP_FIELD_SLOTS - 1 have a density grid):
+//   cut       sand_clump_cut.comp copies the ground surface of the round footprint into layer
+//             `emission.z` of iClumpSurface, lowers the detail heights by the cut thickness (flat
+//             bottom parallel to the local ground, vertical walls), stores the exact removed
+//             volume in velocity.w and reserves one particle slot per grain.
+//   emitted   sand_clump_grains.comp EMIT fills the cut volume with the grains (HELD particles,
+//             volume = cut volume / count each, material anchor = the world XZ they came from).
+//   held      sand_clump_carry.comp HOLD moves the ball centre towards the reticle (critically
+//             damped spring); sand_clump_grains.comp HOLD springs every grain to its home.
+//   released  sand_clump_carry.comp RELEASE (state TRACKING), sand_clump_grains.comp RELEASE
+//             (HELD -> FLYING, same position and velocity). No copy, no new particles.
+//   tracking  sand_clump_field.comp builds the grid every frame; sand_clump_carry.comp FIT refits
+//             it to the tagged grains and frees the slot when none is flying or sliding any more.
 //
 // "Cut frame": the world at the moment of the cut rotated by the cut yaw about +Y; cut-frame
 // (x, z) maps to the world xz it was cut from by sandClumpCutToWorld().
@@ -29,49 +37,56 @@
 #define SAND_CLUMP_GLSL
 
 #include "bindings.glsl"
+#include "sand_particles.glsl"
 
 const int SAND_CLUMP_CAPACITY = 4;
 // Texels per side of each layer of iClumpSurface / uClumpSurface.
 const int SAND_CLUMP_SURFACE_SIZE = 128;
-// Only this slot has grains (the player holds one clump at a time).
-const int SAND_CLUMP_GRAIN_SLOT = 0;
-// Grain buffer size; must match CLUMP_GRAIN_CAPACITY in src/sim/sand/resources.rs.
-const int SAND_CLUMP_GRAIN_CAPACITY = 49152;
+// Slots with a density grid (the player's clumps alternate between them, so a new grab does not
+// take the grid away from sand that is still landing). Must match CLUMP_FIELD_SLOTS in
+// src/sim/sand/resources.rs.
+const int SAND_CLUMP_FIELD_SLOTS = 2;
+// Most grains one clump is cut into; must match CLUMP_MAX_GRAINS in src/sim/sand/resources.rs.
+const int SAND_CLUMP_MAX_GRAINS = 49152;
 
 const float SAND_CLUMP_STATE_FREE = 0.0;
 const float SAND_CLUMP_STATE_HELD = 1.0;
-const float SAND_CLUMP_STATE_RELEASED = 2.0;
+const float SAND_CLUMP_STATE_TRACKING = 2.0;
 
 const float SAND_CLUMP_KIND_DISC = 0.0;
 const float SAND_CLUMP_KIND_BOX = 1.0;
 
-// Density grid of the held cloud: SAND_CLUMP_FIELD_SIZE^3 voxels centred on the cloud.
+// Density grid: SAND_CLUMP_FIELD_SIZE^3 voxels per field slot, fitted around the clump's grains.
 const int SAND_CLUMP_FIELD_SIZE = 64;
 const int SAND_CLUMP_FIELD_VOXELS = SAND_CLUMP_FIELD_SIZE * SAND_CLUMP_FIELD_SIZE * SAND_CLUMP_FIELD_SIZE;
-// Grains per voxel on the merged sand surface.
-const float SAND_CLUMP_FIELD_ISO = 1.1;
-// Fixed-point scale of the splat accumulation.
-const float SAND_CLUMP_FIELD_SCALE = 4096.0;
+// The field is the solid volume fraction of sand (independent of the voxel size). The merged
+// surface lies at this fraction: just outside the outermost grains of a packed mass, so every
+// grain of the held ball is inside it.
+const float SAND_CLUMP_FIELD_ISO = 0.18;
+// Fixed-point scale of the splatted volume fraction.
+const float SAND_CLUMP_FIELD_SCALE = 65536.0;
+// Fixed-point unit (m) of the splatted material anchor offsets.
+const float SAND_CLUMP_ANCHOR_UNIT = 0.0005;
+// The material anchor varies slowly: it lives on a grid of half the resolution (2^3 density
+// voxels per anchor voxel), splatted trilinearly.
+const int SAND_CLUMP_ANCHOR_SIZE = SAND_CLUMP_FIELD_SIZE / 2;
+const int SAND_CLUMP_ANCHOR_VOXELS = SAND_CLUMP_ANCHOR_SIZE * SAND_CLUMP_ANCHOR_SIZE * SAND_CLUMP_ANCHOR_SIZE;
 
-// Vertical squash of the cloud (it hangs slightly flattened).
+// Vertical squash of the held ball (it hangs slightly flattened).
 const float SAND_CLUMP_CLOUD_SQUASH = 0.8;
+// Solid fraction of the held ball (loose, airy sand).
+const float SAND_CLUMP_PACKING = 0.7;
 
 struct SandClump {
-	vec4 position;  // xyz world centre of the held sand cloud, w = state (0 free, 1 held, 2 released)
-	vec4 cloud;     // x = core radius (m), y = heightfield sun visibility at the centre, z = lump seed, w = grain count
+	vec4 position;  // xyz world centre of the ball (held) or of the grains (tracking), w = state
+	vec4 cloud;     // x = ball radius (m), y = reserved, z = lump seed, w = grain count
 	vec4 shape;     // cut footprint: x = half extent x (radius), y = half extent z, z = thickness, w = kind
 	vec4 velocity;  // xyz centre velocity (m/s), w = sand volume removed by the cut (m^3)
 	vec4 extra;     // xy = world xz of the cut centre, z = cut yaw (rad), w = surface half extent (m)
-	vec4 material;  // x = moisture at the cut, y = time held (s), zw = cut bottom plane slope dh/dx, dh/dz
-	vec4 ground;    // x = ground plane height at the cut centre, yzw reserved
+	vec4 material;  // x = moisture at the cut, y = time since the cut (s), zw = cut bottom plane slope
+	vec4 ground;    // x = ground plane height at the cut centre, y = cut serial, z = minimum voxel size (m)
 	vec4 grid;      // xyz = world position of the density grid's minimum corner, w = voxel size (m)
-	uvec4 emission; // x = first particle slot, y = particle count, z = surface layer, w = reserved
-};
-
-// One held grain. Grain i of the held cloud; its seed is sandClumpGrainSeed(i).
-struct SandClumpGrain {
-	vec4 position;  // xyz world (m), w = reserved
-	vec4 velocity;  // xyz (m/s), w = moisture (0..1)
+	uvec4 emission; // x = first particle slot, y = particle count, z = surface layer, w = grains tracked last frame
 };
 
 #ifdef SAND_CLUMP_WRITABLE
@@ -79,26 +94,84 @@ layout(std430, set=0, binding=99) buffer SandClumps {
 #else
 layout(std430, set=0, binding=99) readonly buffer SandClumps {
 #endif
-	ivec4 control;    // x = number of successful cuts, yzw reserved
+	ivec4 control;    // x = number of successful cuts, y = cut volume total (fixed point 1e-9 m^3, wraps)
 	SandClump clump[SAND_CLUMP_CAPACITY];
-	uint words[256];
+	uint words[256];  // per field slot, SAND_CLUMP_WORDS_PER_SLOT words (see below)
 } sandClumps;
 
+// Per-frame statistics of a slot's grains, accumulated by sand_clump_field.comp BOUNDS:
+const uint SAND_CLUMP_WORDS_PER_SLOT = 16u;
+const uint SAND_CLUMP_WORD_TRACKED = 0u;  // grains of the clump that are flying, sliding or held
+const uint SAND_CLUMP_WORD_SUM = 1u;      // 3 words, int sum of offsets from position.xyz (SAND_CLUMP_SUM_UNIT)
+const uint SAND_CLUMP_WORD_MIN = 4u;      // 3 words, ordered float bits of the minimum corner
+const uint SAND_CLUMP_WORD_MAX = 7u;      // 3 words, ordered float bits of the maximum corner
+const float SAND_CLUMP_SUM_UNIT = 0.001;  // m
+
+uint sandClumpWord(int slot, uint word) {
+	return uint(slot) * SAND_CLUMP_WORDS_PER_SLOT + word;
+}
+
+// Float bits whose unsigned order matches the float order (for atomicMin / atomicMax).
+uint sandClumpOrderedFromFloat(float value) {
+	uint bits = floatBitsToUint(value);
+
+	return (bits & 0x80000000u) != 0u ? ~bits : (bits | 0x80000000u);
+}
+
+float sandClumpFloatFromOrdered(uint ordered) {
+	uint bits = (ordered & 0x80000000u) != 0u ? (ordered & 0x7FFFFFFFu) : ~ordered;
+
+	return uintBitsToFloat(bits);
+}
+
+// Density grid of the field slots (binding 104), per slot: the splatted volume fraction (cleared
+// and splatted every frame), the smoothed fraction the renderer samples, and the half-resolution
+// material anchor (weight and weighted anchor offset from the cut centre, read directly).
 #ifdef SAND_CLUMP_WRITABLE
-layout(std430, set=0, binding=104) buffer SandClumpGrains {
+layout(std430, set=0, binding=104) buffer SandClumpField {
 #else
-layout(std430, set=0, binding=104) readonly buffer SandClumpGrains {
+layout(std430, set=0, binding=104) readonly buffer SandClumpField {
 #endif
-	uint accumulation[SAND_CLUMP_FIELD_VOXELS]; // splat target (fixed point), cleared every frame
-	float density[SAND_CLUMP_FIELD_VOXELS];     // smoothed grains per voxel, x fastest
-	SandClumpGrain grain[];
-} sandClumpGrains;
+	uint fraction[SAND_CLUMP_FIELD_SLOTS * SAND_CLUMP_FIELD_VOXELS];       // splatted volume fraction (fixed point)
+	float density[SAND_CLUMP_FIELD_SLOTS * SAND_CLUMP_FIELD_VOXELS];       // smoothed volume fraction
+	uint anchorWeight[SAND_CLUMP_FIELD_SLOTS * SAND_CLUMP_ANCHOR_VOXELS];  // splatted fraction (fixed point)
+	int anchorX[SAND_CLUMP_FIELD_SLOTS * SAND_CLUMP_ANCHOR_VOXELS];        // weight x anchor offset (SAND_CLUMP_ANCHOR_UNIT)
+	int anchorZ[SAND_CLUMP_FIELD_SLOTS * SAND_CLUMP_ANCHOR_VOXELS];
+} sandClumpField;
 
 bool sandClumpHeld(SandClump clump) {
 	return abs(clump.position.w - SAND_CLUMP_STATE_HELD) < 0.5;
 }
 
+bool sandClumpTracking(SandClump clump) {
+	return abs(clump.position.w - SAND_CLUMP_STATE_TRACKING) < 0.5;
+}
+
+// The clump has grains that are drawn through its density grid.
+bool sandClumpHasField(SandClump clump) {
+	return (sandClumpHeld(clump) || sandClumpTracking(clump)) && clump.grid.w > 0.0;
+}
+
+uint sandClumpSerial(SandClump clump) {
+	return uint(clump.ground.y + 0.5);
+}
+
+// The particle is a grain of the clump in `slot` (and of its current cut, not an older one).
+bool sandClumpOwnsParticle(SandClump clump, int slot, SandParticle particle) {
+	return sandParticleClumpSlot(particle) == slot && sandParticleClumpSerial(particle) == sandClumpSerial(clump);
+}
+
 // ---- Per-grain random numbers ------------------------------------------------------
+
+// R3 low-discrepancy sequence (plastic number powers in 0.32 fixed point): grain i fills the
+// cut volume evenly and keeps the same sample for its home position in the ball.
+const uvec3 SAND_CLUMP_SEQUENCE_STEP = uvec3(3518319154u, 2882110346u, 2360945575u);
+
+vec3 sandClumpGrainSample(uint grainIndex) {
+	uvec3 value = SAND_CLUMP_SEQUENCE_STEP * grainIndex + uvec3(2147483648u);
+
+	return vec3(value >> 8u) * (1.0 / 16777216.0);
+}
 
 uvec4 sandClumpHash(uint value) {
 	uvec4 state = uvec4(value) * uvec4(1664525u, 22695477u, 134775813u, 214013u) + uvec4(1013904223u, 1u, 7u, 2531011u);
@@ -118,8 +191,12 @@ vec4 sandClumpGrainSeed(uint index) {
 
 // ---- Density grid ------------------------------------------------------------------
 
-int sandClumpVoxelIndex(ivec3 voxel) {
-	return (voxel.z * SAND_CLUMP_FIELD_SIZE + voxel.y) * SAND_CLUMP_FIELD_SIZE + voxel.x;
+int sandClumpVoxelIndex(int slot, ivec3 voxel) {
+	return slot * SAND_CLUMP_FIELD_VOXELS + (voxel.z * SAND_CLUMP_FIELD_SIZE + voxel.y) * SAND_CLUMP_FIELD_SIZE + voxel.x;
+}
+
+bool sandClumpInsideGrid(ivec3 voxel) {
+	return all(greaterThanEqual(voxel, ivec3(0))) && all(lessThan(voxel, ivec3(SAND_CLUMP_FIELD_SIZE)));
 }
 
 // Continuous voxel coordinate of a world position (voxel centres at integer + 0.5).
@@ -127,30 +204,65 @@ vec3 sandClumpGridCoordinate(SandClump clump, vec3 worldPos) {
 	return (worldPos - clump.grid.xyz) / clump.grid.w;
 }
 
-float sandClumpVoxelDensity(ivec3 voxel) {
-	if (any(lessThan(voxel, ivec3(0))) || any(greaterThanEqual(voxel, ivec3(SAND_CLUMP_FIELD_SIZE)))) {
-		return 0.0;
-	}
-
-	return sandClumpGrains.density[sandClumpVoxelIndex(voxel)];
+float sandClumpVoxelDensity(int slot, ivec3 voxel) {
+	return sandClumpInsideGrid(voxel) ? sandClumpField.density[sandClumpVoxelIndex(slot, voxel)] : 0.0;
 }
 
-// Trilinear grains-per-voxel density at a voxel coordinate (0 outside the grid).
-float sandClumpDensityAtCoordinate(vec3 coordinate) {
+int sandClumpAnchorIndex(int slot, ivec3 voxel) {
+	return slot * SAND_CLUMP_ANCHOR_VOXELS + (voxel.z * SAND_CLUMP_ANCHOR_SIZE + voxel.y) * SAND_CLUMP_ANCHOR_SIZE + voxel.x;
+}
+
+bool sandClumpInsideAnchorGrid(ivec3 voxel) {
+	return all(greaterThanEqual(voxel, ivec3(0))) && all(lessThan(voxel, ivec3(SAND_CLUMP_ANCHOR_SIZE)));
+}
+
+// Anchor voxel: xy = weighted anchor offset (fixed point), z = weight.
+vec3 sandClumpAnchorVoxel(int slot, ivec3 voxel) {
+	if (!sandClumpInsideAnchorGrid(voxel)) {
+		return vec3(0.0);
+	}
+
+	int index = sandClumpAnchorIndex(slot, voxel);
+	return vec3(float(sandClumpField.anchorX[index]), float(sandClumpField.anchorZ[index]), float(sandClumpField.anchorWeight[index]));
+}
+
+// Trilinear volume fraction at a voxel coordinate (0 outside the grid).
+float sandClumpDensityAtCoordinate(int slot, vec3 coordinate) {
 	vec3 position = coordinate - 0.5;
 	ivec3 base = ivec3(floor(position));
 	vec3 blend = position - vec3(base);
 
-	float x00 = mix(sandClumpVoxelDensity(base), sandClumpVoxelDensity(base + ivec3(1, 0, 0)), blend.x);
-	float x10 = mix(sandClumpVoxelDensity(base + ivec3(0, 1, 0)), sandClumpVoxelDensity(base + ivec3(1, 1, 0)), blend.x);
-	float x01 = mix(sandClumpVoxelDensity(base + ivec3(0, 0, 1)), sandClumpVoxelDensity(base + ivec3(1, 0, 1)), blend.x);
-	float x11 = mix(sandClumpVoxelDensity(base + ivec3(0, 1, 1)), sandClumpVoxelDensity(base + ivec3(1, 1, 1)), blend.x);
+	float x00 = mix(sandClumpVoxelDensity(slot, base), sandClumpVoxelDensity(slot, base + ivec3(1, 0, 0)), blend.x);
+	float x10 = mix(sandClumpVoxelDensity(slot, base + ivec3(0, 1, 0)), sandClumpVoxelDensity(slot, base + ivec3(1, 1, 0)), blend.x);
+	float x01 = mix(sandClumpVoxelDensity(slot, base + ivec3(0, 0, 1)), sandClumpVoxelDensity(slot, base + ivec3(1, 0, 1)), blend.x);
+	float x11 = mix(sandClumpVoxelDensity(slot, base + ivec3(0, 1, 1)), sandClumpVoxelDensity(slot, base + ivec3(1, 1, 1)), blend.x);
 
 	return mix(mix(x00, x10, blend.y), mix(x01, x11, blend.y), blend.z);
 }
 
-float sandClumpDensityAt(SandClump clump, vec3 worldPos) {
-	return sandClumpDensityAtCoordinate(sandClumpGridCoordinate(clump, worldPos));
+float sandClumpDensityAt(SandClump clump, int slot, vec3 worldPos) {
+	return sandClumpDensityAtCoordinate(slot, sandClumpGridCoordinate(clump, worldPos));
+}
+
+// Continuous anchor-grid coordinate of a density voxel coordinate.
+vec3 sandClumpAnchorCoordinate(vec3 coordinate) {
+	return coordinate * (float(SAND_CLUMP_ANCHOR_SIZE) / float(SAND_CLUMP_FIELD_SIZE));
+}
+
+// Material anchor (world XZ the sand there was cut from) at a density voxel coordinate: the
+// trilinear weighted anchor divided by the trilinear weight.
+vec2 sandClumpAnchorAtCoordinate(SandClump clump, int slot, vec3 coordinate) {
+	vec3 position = sandClumpAnchorCoordinate(coordinate) - 0.5;
+	ivec3 base = ivec3(floor(position));
+	vec3 blend = position - vec3(base);
+
+	vec3 x00 = mix(sandClumpAnchorVoxel(slot, base), sandClumpAnchorVoxel(slot, base + ivec3(1, 0, 0)), blend.x);
+	vec3 x10 = mix(sandClumpAnchorVoxel(slot, base + ivec3(0, 1, 0)), sandClumpAnchorVoxel(slot, base + ivec3(1, 1, 0)), blend.x);
+	vec3 x01 = mix(sandClumpAnchorVoxel(slot, base + ivec3(0, 0, 1)), sandClumpAnchorVoxel(slot, base + ivec3(1, 0, 1)), blend.x);
+	vec3 x11 = mix(sandClumpAnchorVoxel(slot, base + ivec3(0, 1, 1)), sandClumpAnchorVoxel(slot, base + ivec3(1, 1, 1)), blend.x);
+	vec3 weighted = mix(mix(x00, x10, blend.y), mix(x01, x11, blend.y), blend.z);
+
+	return clump.extra.xy + weighted.xy / max(weighted.z, 1.0) * SAND_CLUMP_ANCHOR_UNIT;
 }
 
 // ---- Cut frame ---------------------------------------------------------------------
@@ -203,87 +315,9 @@ vec2 sandClumpFootprintPoint(vec2 unitSample, vec4 shape) {
 	return direction * sqrt(unitSample.x) * outlineRadius * shape.xy;
 }
 
-// ---- Cloud occlusion ---------------------------------------------------------------
-
-// Cloud-space offset (squash removed) of a world position.
-vec3 sandClumpCloudOffset(SandClump clump, vec3 worldPos) {
-	vec3 offset = worldPos - clump.position.xyz;
-	offset.y /= SAND_CLUMP_CLOUD_SQUASH;
-
-	return offset;
-}
-
-// Optical depth (in core radii) of the cloud core along a ray: the core is a sphere of radius
-// cloud.x in squashed space with a density falling off towards its rim.
-float sandClumpOpticalDepth(SandClump clump, vec3 worldPos, vec3 direction) {
-	float radius = clump.cloud.x;
-	vec3 origin = sandClumpCloudOffset(clump, worldPos) / radius;
-	vec3 ray = direction;
-	ray.y /= SAND_CLUMP_CLOUD_SQUASH;
-	float rayLength = length(ray);
-	ray /= rayLength;
-
-	float along = -dot(origin, ray);
-	if (along <= 0.0 && dot(origin, origin) > 1.0) {
-		return 0.0;
-	}
-	float closest2 = dot(origin, origin) - along * along;
-	float halfChord2 = 1.0 - closest2;
-	if (halfChord2 <= 0.0) {
-		return 0.0;
-	}
-	float halfChord = sqrt(halfChord2);
-	float enter = max(along - halfChord, 0.0);
-	float leave = along + halfChord;
-
-	// Density 1 - r^2 integrated along the chord: denser middle, soft limb.
-	float chord = max(leave - enter, 0.0);
-	return chord * (1.0 - closest2) * 0.75;
-}
-
-// ---- Shadows -----------------------------------------------------------------------
-
-const float SAND_CLUMP_SHADOW_DENSITY = 4.5;   // optical depth per core radius
-const float SAND_CLUMP_SHADOW_SOFTNESS = 0.02; // penumbra growth per metre to the occluder
-
-// Sun visibility through one held cloud (1 = unshadowed): Beer-Lambert through the core with
-// a penumbra that widens with the distance to the cloud.
-float sandClumpSunVisibilityOf(SandClump clump, vec3 worldPos, vec3 sunDir) {
-	float radius = clump.cloud.x;
-	if (radius <= 0.0) {
-		return 1.0;
-	}
-
-	vec3 toCentre = clump.position.xyz - worldPos;
-	float distance = max(dot(toCentre, sunDir), 0.0);
-	float blur = 1.0 + SAND_CLUMP_SHADOW_SOFTNESS * distance / radius;
-	float depth = sandClumpOpticalDepth(clump, worldPos, sunDir) / blur;
-
-	return exp(-SAND_CLUMP_SHADOW_DENSITY * depth);
-}
-
-// Sun visibility through every held cloud except `skipSlot` (-1 = none).
-float sandClumpSunVisibilityExcept(vec3 worldPos, vec3 sunDir, int skipSlot) {
-	float visibility = 1.0;
-	for (int slot = 0; slot < SAND_CLUMP_CAPACITY; slot++) {
-		SandClump clump = sandClumps.clump[slot];
-		if (slot == skipSlot || !sandClumpHeld(clump)) {
-			continue;
-		}
-		visibility *= sandClumpSunVisibilityOf(clump, worldPos, sunDir);
-	}
-
-	return visibility;
-}
-
-// Sun visibility through held clumps at a world position (1 = unshadowed).
-float sandClumpSunVisibility(vec3 worldPos, vec3 sunDir) {
-	return sandClumpSunVisibilityExcept(worldPos, sunDir, -1);
-}
-
 // ---- Secondary rays -------------------------------------------------------------
 
-// Ellipsoid standing in for a held cloud in the path tracer.
+// Ellipsoid standing in for a held ball in the path tracer.
 vec3 sandClumpProxyCentre(SandClump clump) {
 	return clump.position.xyz;
 }

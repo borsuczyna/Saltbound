@@ -25,7 +25,7 @@ earlier claims about airborne sand - read it).
 | Sim heightfield T | whole 160 m domain | cell = 160 m / N (10.4 cm ultra) | `iTsrc/iTdst` (r height, g moisture, b disturbance, a bedrock) |
 | Detail window | N_c = N_d / 8 sim cells around the player | texel = cell / 8 (1.3 cm ultra, 1.95 cm high) | `iSandDetail` r32f absolute height, `iSandDetailAux` rgba8 |
 | Particles | anywhere | one particle = a small sand volume | SSBO binding 97 + control block 98 |
-| Held clumps | carried by the player | 128 x 128 cut surface, up to 49152 grains, 64^3 density grid | SSBO 99 + `iClumpSurface` array (100/101) + SSBO 104 (grid + grains) |
+| Clumps | held by the player, then landing | 128 x 128 cut surface, up to 49152 grains (= particles), two 64^3 density grids | SSBO 99 + `iClumpSurface` array (100/101) + SSBO 104 (density grids) |
 
 N_d = 2048 on ultra (26.7 m window), 1024 otherwise. The window is toroidal: global detail texel
 k lives at slot k mod N_d, so scrolling moves no data. It re-centres when the player moves more
@@ -41,9 +41,11 @@ identical in both representations and the water / erosion solvers keep working o
    the detail blocks (bilinear between cell centres, then corrected so the block mean is exact);
    cells that entered the window are initialised from the bicubic sim surface.
 3. `DetailEditing` (detail agent): tool stamps, footprints, rock contact, detail relaxation.
-4. `ClumpSystem` (clump agent): cut, carry, release.
+4. `ClumpSystem::record` (clump agent): cut (emits the grains as HELD particles), carry, release.
 5. `ParticleSystem` (particle agent): flight, sliding, residue, deposition via the deposit images.
-6. `sand_detail_sync.comp` RESOLVE: block means written back into T in place (lowering under
+6. `ClumpSystem::record_fields`: density grids of held and landing clumps (merged surface), hides
+   the clump grains inside it from the particle renderer.
+7. `sand_detail_sync.comp` RESOLVE: block means written back into T in place (lowering under
    standing water raises the water depth so the surface stays level), sync state updated.
 
 Edits of the detail window may change heights freely; RESOLVE carries their volume into T.
@@ -56,9 +58,11 @@ tools that are meant to (legacy deposit from inventory).
   `detailTexelToWorld`, `detailTexelInWindow`, `detailCellInWindow`, `detailWeight`) and the ONE
   surface query everyone uses: `sandSurfaceHeight(xz)`, `sandSurfaceSlope(xz)`,
   `sandSurfaceNormal(xz)`, `sandDetailAux(xz)`.
-- `shaders/common/sand_particles.glsl`: `SandParticle` (3 vec4), control block, states,
-  `sandParticleSunVisibility()`.
-- `shaders/common/sand_clump.glsl`: `SandClump`, `sandClumpSunVisibility()`.
+- `shaders/common/sand_particles.glsl`: `SandParticle` (4 vec4: position, velocity, extra, tag),
+  control block, states, `sandParticleSunVisibility()` (all loose sand, held clumps included).
+- `shaders/common/sand_clump.glsl`: `SandClump`, the clump tag helpers, the density grid.
+- `shaders/terrain/sand_loose_material.glsl`: the loose sand material shared by the clump surface
+  and the particle impostors.
 - `shaders/terrain/sand_shading.glsl`: `shadeSand(SandSurface, SandLighting)` - the terrain
   material, used for terrain, clumps and particles so everything is the same sand.
 - Deposits: `iSandDeposit` (detail grid) and `iCoarseDeposit` (sim grid), r32ui fixed point
@@ -85,6 +89,8 @@ tools that are meant to (legacy deposit from inventory).
 - Lighting: per-particle terms in binding 109 (also flags particles buried under the layer, which
   are not drawn); the sun-space opacity map (binding 107) is what `sandParticleSunVisibility()`
   reads, for terrain and for the particles themselves.
+- HELD particles (grains of a held clump) are kept alive and in the shadow map, but are not
+  simulated, lit or drawn; the clump system moves them and releases them by flipping the state.
 - Debug: `P` drops a 35 x 8 cm disc at the reticle; presets `pour_sand_fall`, `pour_sand`,
   `pour_rock_early`, `pour_rock_flow`, `pour_rock_rest`; `tools/pour_series.sh` renders a time
   series of one preset into a contact sheet.
@@ -96,15 +102,33 @@ reserved for the sand system: 102-103 detail agent, 104-105 clump agent, 106-109
 
 ## Held sand (clump agent)
 
-Design change requested by the user: the held sand is neither a rigid block nor loose balls. The
-cut is always round (disc in dry sand, taller cylinder in wet sand), made in one frame. The cut sand
-becomes a cloud of grains pulled towards the hold point into one dense, lumpy ball. Grains that are
-close together merge into ONE surface: every frame they are splatted into a 64^3 density grid
-around the cloud, and its iso-surface is ray-marched and shaded with `buildSandSurface()` /
-`shadeSand()`. Single grains are never drawn on their own (the user asked for no loose flickering
-grains: the held sand reads as one clump). On release every grain becomes one
-particle with volume = cut volume / grain count. See `src/sim/sand/clump.rs` and
-`shaders/common/sand_clump.glsl`.
+Design requested by the user: the held sand is neither a rigid block nor loose balls, and once
+released it is still that ball, but it behaves 100% like particles. Clump and particles are ONE
+lifecycle:
+
+- Cut: always round (disc in dry sand, taller cylinder in wet sand), one frame, exact removed
+  volume, changed detail tiles marked active. The cut volume is emitted at once as N particles in
+  state HELD (volume = cut volume / N, moisture and material anchor of the spot each came from),
+  tagged with the clump (`SandParticle.tag`: slot + 1, grain index, anchor flag, cut serial).
+- Held: the particle system keeps HELD particles alive (compaction, sun-space shadow map) but gives
+  them no physics; `sand_clump_grains.comp` springs them into a lumpy ball at the hold point. The
+  ball is the cut rolled up: its top surface becomes the skin (equal-area disc -> sphere mapping),
+  deeper sand goes deeper (equal-volume shells), so the material stays coherent.
+- Release: HELD -> FLYING, keeping position and velocity. Nothing is copied or re-emitted; fall,
+  impact, spreading, rock sliding, residue and the exact deposit are the particle system's.
+- Look: grains of a clump (held, flying or sliding) are splatted every frame into a 64^3 grid of
+  solid volume fraction and material anchor, fitted around them (the voxel grows as they spread,
+  up to 2.5 cm). Its iso-surface is ray-marched and shaded with the loose sand material; grains
+  inside it are flagged "not drawn" for the impostor renderer, so only grains that break away
+  from the mass show as particles. At the release frame nothing changes visually; the mass then
+  falls, squashes and spreads, and thins out into impostors and the deposited heightfield.
+- The clump slot is freed when none of its grains is flying or sliding (residue on rock stays a
+  particle speckle). Two field slots alternate, so a new grab does not take the grid away from
+  sand that is still landing.
+- Volume check: `SALTBOUND_SAND_AUDIT=1` prints cut / emitted / deposited / alive volume after
+  every screenshot.
+
+See `src/sim/sand/clump.rs` and `shaders/common/sand_clump.glsl`.
 Globals gained `G.detail` (origin texel xy, texel size, texels per side).
 
 ## Ownership (parallel work)
@@ -112,7 +136,7 @@ Globals gained `G.detail` (origin texel xy, texel size, texels per side).
 | Area | Owner | Files |
 |---|---|---|
 | Detail editing, relaxation, terrain rendering of the detail | detail agent | `src/sim/sand/detail_editing.rs`, `shaders/sim/sand_detail_*.comp` (except sync), `shaders/terrain/terrain.vert`, terrain normals / material hooks, `src/renderer/terrain_clipmap.rs`, footprints |
-| Held clumps | clump agent | `src/sim/sand/clump.rs`, `shaders/common/sand_clump.glsl`, `shaders/sim/sand_clump*.comp`, `shaders/terrain/sand_clump.*`, `src/renderer/clump_draw.rs`; removes the old handful system |
+| Held clumps | clump agent | `src/sim/sand/clump.rs`, `shaders/common/sand_clump.glsl`, `shaders/sim/sand_clump*.comp`, `shaders/terrain/sand_clump_*`, `shaders/terrain/sand_loose_material.glsl`, `src/renderer/clump_draw.rs` |
 | Particles | particle agent | `src/sim/sand/particles.rs`, `shaders/common/sand_particles.glsl`, `shaders/sim/sand_particle*.comp`, `shaders/terrain/sand_particle.*`, `src/renderer/particle_draw.rs` |
 
 Shared files (`bindings.glsl`, `descriptors.rs`, `scene.rs`, `game.rs`, `tools.rs`, `terrain.frag`)

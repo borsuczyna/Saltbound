@@ -4,10 +4,13 @@
 //! Pass order every frame (after the coarse sand / water solver):
 //! 1. `DetailSync::record_measure_and_apply` - pushes coarse changes into the detail window.
 //! 2. `DetailEditing::record` - stamps (dig, deposit, footprints, rock contact) and relaxation.
-//! 3. `ClumpSystem::record` - cutting, carrying and releasing held clumps.
+//! 3. `ClumpSystem::record` - cutting (emits the clump's grains as HELD particles), carrying
+//!    and releasing held clumps.
 //! 4. `ParticleSystem::record` - granular flight, sliding and deposition.
-//! 5. `DetailSync::record_resolve` - averages the detail window back into the sim heightfield.
+//! 5. `ClumpSystem::record_fields` - density grids of held and landing clumps (merged surface).
+//! 6. `DetailSync::record_resolve` - averages the detail window back into the sim heightfield.
 
+pub mod audit;
 pub mod clump;
 pub mod detail_editing;
 pub mod detail_relaxation;
@@ -101,6 +104,8 @@ impl SandStages {
 		mark("sand_clumps");
 		self.particles.record(frame);
 		mark("sand_particles");
+		self.clumps.record_fields(frame);
+		mark("sand_clump_fields");
 		self.sync.record_resolve(frame);
 		mark("sand_resolve");
 	}

@@ -1,10 +1,11 @@
-// Held sand surface, fragment stage: ray-marches the iso-surface (SAND_CLUMP_FIELD_ISO grains per
-// voxel) of the cloud's density grid, so nearby grains merge into one smooth, lumpy body of sand.
-// The surface is shaded with THE terrain sand material: buildSandSurface() (moisture of the cut,
-// no ripples) evaluated in a dominant-axis projection that travels with the cloud, carried onto
-// the iso-surface through its tangent frame, and lit by shadeSand() with the terrain's inputs:
-// heightfield / rock sun visibility (sampled at the cloud centre), the field's own soft self
-// shadow, density-based occlusion, cached indirect light and aerial perspective. Writes depth.
+// Clump sand surface, fragment stage: ray-marches the iso-surface (SAND_CLUMP_FIELD_ISO solid
+// fraction) of a clump's density grid, so the clump's grains merge into one smooth, lumpy body of
+// sand: the held ball, and the same sand while it falls, squashes and spreads after the release.
+// Shaded exactly like the particle impostors of the same grains: the loose sand material
+// (sand_loose_material.glsl) at the material anchor splatted into the grid (where that sand was
+// cut from), lit by shadeSand() with the terrain's inputs: heightfield and rock sun visibility,
+// the particles' sun-space opacity map (which holds these grains too, so it is also the self
+// shadow), density-based occlusion, the ground bounce, GI and aerial perspective. Writes depth.
 // Push constants: none.
 #version 450
 
@@ -16,24 +17,24 @@
 #include "pbr.glsl"
 #include "underwater.glsl"
 #include "sand_shading.glsl"
+#include "sand_loose_material.glsl"
 #include "sand_clump_lighting.glsl"
 #include "sand_clump.glsl"
 #include "sand_particles.glsl"
 #include "scene_ambient.glsl"
 
 layout(location = 0) in vec3 inWorldPos;
+layout(location = 1) flat in int inSlot;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAmbient;
 
-const int MAX_STEPS = 96;
-const float MIN_STEP = 0.45;              // voxels
+const int MAX_STEPS = 128;
+const float MIN_STEP = 0.4;               // voxels
 const float MAX_STEP = 3.0;               // voxels
+const float EMPTY_STEP_SCALE = 2.5;       // voxels per unit of (iso - density) / iso
 const int REFINE_STEPS = 6;
-const int FIELD_SHADOW_STEPS = 6;
-const float FIELD_SHADOW_STEP = 1.5;            // voxels
-const float FIELD_SHADOW_DENSITY = 0.07;        // extinction per grain-per-voxel and voxel
-const float FIELD_OCCLUSION_DENSITY = 0.05;
-const float CUT_FACE_EXTRA_MOISTURE = 0.04;
+const float OCCLUSION_DENSITY = 1.2;      // per unit of solid fraction
+const float SURFACE_OFFSET = 0.012;       // m, keeps shadow lookups off the surface
 
 // Ray / grid box intersection in voxel coordinates; returns (enter, leave).
 vec2 intersectGrid(vec3 origin, vec3 direction) {
@@ -46,33 +47,55 @@ vec2 intersectGrid(vec3 origin, vec3 direction) {
 	return vec2(max(max(near.x, near.y), near.z), min(min(far.x, far.y), far.z));
 }
 
-vec3 densityGradient(vec3 coordinate) {
+vec3 densityGradient(int slot, vec3 coordinate) {
 	const float OFFSET = 0.75;
 	return vec3(
-		sandClumpDensityAtCoordinate(coordinate + vec3(OFFSET, 0.0, 0.0)) - sandClumpDensityAtCoordinate(coordinate - vec3(OFFSET, 0.0, 0.0)),
-		sandClumpDensityAtCoordinate(coordinate + vec3(0.0, OFFSET, 0.0)) - sandClumpDensityAtCoordinate(coordinate - vec3(0.0, OFFSET, 0.0)),
-		sandClumpDensityAtCoordinate(coordinate + vec3(0.0, 0.0, OFFSET)) - sandClumpDensityAtCoordinate(coordinate - vec3(0.0, 0.0, OFFSET)));
+		sandClumpDensityAtCoordinate(slot, coordinate + vec3(OFFSET, 0.0, 0.0)) - sandClumpDensityAtCoordinate(slot, coordinate - vec3(OFFSET, 0.0, 0.0)),
+		sandClumpDensityAtCoordinate(slot, coordinate + vec3(0.0, OFFSET, 0.0)) - sandClumpDensityAtCoordinate(slot, coordinate - vec3(0.0, OFFSET, 0.0)),
+		sandClumpDensityAtCoordinate(slot, coordinate + vec3(0.0, 0.0, OFFSET)) - sandClumpDensityAtCoordinate(slot, coordinate - vec3(0.0, 0.0, OFFSET)));
 }
 
-// Sun light reaching a surface point through the rest of the merged sand.
-float fieldSelfShadow(vec3 coordinate, vec3 normal, vec3 sunDir) {
-	float opticalDepth = 0.0;
-	vec3 start = coordinate + normal * 1.0;
-	for (int stepIndex = 1; stepIndex <= FIELD_SHADOW_STEPS; stepIndex++) {
-		opticalDepth += sandClumpDensityAtCoordinate(start + sunDir * (FIELD_SHADOW_STEP * float(stepIndex))) * FIELD_SHADOW_STEP;
+// Sky light reaching a surface point past the sand right in front of it.
+float fieldOcclusion(int slot, vec3 coordinate, vec3 normal) {
+	float crowding = sandClumpDensityAtCoordinate(slot, coordinate + normal * 1.5) + sandClumpDensityAtCoordinate(slot, coordinate + normal * 3.0);
+
+	return clamp(exp(-OCCLUSION_DENSITY * crowding), 0.6, 1.0);
+}
+
+// Distance (voxels) along the ray to the merged surface, or -1.
+float marchSurface(int slot, vec3 origin, vec3 direction, vec2 span) {
+	float travel = max(span.x, 0.0);
+	float previous = travel;
+	bool hit = false;
+	for (int stepIndex = 0; stepIndex < MAX_STEPS && travel < span.y; stepIndex++) {
+		float density = sandClumpDensityAtCoordinate(slot, origin + direction * travel);
+		if (density >= SAND_CLUMP_FIELD_ISO) {
+			hit = true;
+			break;
+		}
+		previous = travel;
+		float emptiness = (SAND_CLUMP_FIELD_ISO - density) / SAND_CLUMP_FIELD_ISO;
+		travel += clamp(emptiness * EMPTY_STEP_SCALE, MIN_STEP, MAX_STEP);
+	}
+	if (!hit) {
+		return -1.0;
 	}
 
-	return exp(-FIELD_SHADOW_DENSITY * opticalDepth);
-}
+	for (int refine = 0; refine < REFINE_STEPS; refine++) {
+		float middle = 0.5 * (previous + travel);
+		if (sandClumpDensityAtCoordinate(slot, origin + direction * middle) >= SAND_CLUMP_FIELD_ISO) {
+			travel = middle;
+		} else {
+			previous = middle;
+		}
+	}
 
-float fieldOcclusion(vec3 coordinate, vec3 normal) {
-	float crowding = sandClumpDensityAtCoordinate(coordinate + normal * 1.5) + sandClumpDensityAtCoordinate(coordinate + normal * 3.0);
-
-	return clamp(exp(-FIELD_OCCLUSION_DENSITY * 4.0 * crowding), 0.6, 1.0);
+	return travel;
 }
 
 void main() {
-	SandClump clump = sandClumps.clump[SAND_CLUMP_GRAIN_SLOT];
+	int slot = inSlot;
+	SandClump clump = sandClumps.clump[slot];
 	float voxelSize = clump.grid.w;
 
 	vec3 cameraCoordinate = sandClumpGridCoordinate(clump, G.camPos.xyz);
@@ -84,80 +107,38 @@ void main() {
 		discard;
 	}
 
-	float travel = max(span.x, 0.0);
-	float previous = travel;
-	bool hit = false;
-	for (int stepIndex = 0; stepIndex < MAX_STEPS && travel < span.y; stepIndex++) {
-		float density = sandClumpDensityAtCoordinate(cameraCoordinate + rayDirection * travel);
-		if (density >= SAND_CLUMP_FIELD_ISO) {
-			hit = true;
-			break;
-		}
-		previous = travel;
-		travel += clamp((SAND_CLUMP_FIELD_ISO - density) * 1.5, MIN_STEP, MAX_STEP);
-	}
-	if (!hit) {
+	float travel = marchSurface(slot, cameraCoordinate, rayDirection, span);
+	if (travel < 0.0) {
 		discard;
-	}
-	for (int refine = 0; refine < REFINE_STEPS; refine++) {
-		float middle = 0.5 * (previous + travel);
-		if (sandClumpDensityAtCoordinate(cameraCoordinate + rayDirection * middle) >= SAND_CLUMP_FIELD_ISO) {
-			travel = middle;
-		} else {
-			previous = middle;
-		}
 	}
 
 	vec3 coordinate = cameraCoordinate + rayDirection * travel;
 	vec3 worldPos = clump.grid.xyz + coordinate * voxelSize;
-	vec3 faceNormal = -normalize(densityGradient(coordinate) + vec3(0.0, 1e-6, 0.0));
-
-	// Material coordinates travel with the cloud: dominant-axis projection of the offset from
-	// the cloud centre, placed at the cut so the sand fields of that spot are sampled.
-	vec3 offset = worldPos - clump.position.xyz;
-	vec3 magnitude = abs(faceNormal);
-	vec2 projected = offset.xz;
-	vec3 axisA = vec3(1.0, 0.0, 0.0);
-	vec3 axisB = vec3(0.0, 0.0, 1.0);
-	if (magnitude.x > magnitude.y && magnitude.x > magnitude.z) {
-		projected = offset.zy;
-		axisA = vec3(0.0, 0.0, 1.0);
-		axisB = vec3(0.0, 1.0, 0.0);
-	} else if (magnitude.z > magnitude.y) {
-		projected = offset.xy;
-		axisA = vec3(1.0, 0.0, 0.0);
-		axisB = vec3(0.0, 1.0, 0.0);
-	}
-	vec2 materialXZ = clump.extra.xy + projected;
+	vec3 faceNormal = -normalize(densityGradient(slot, coordinate) + vec3(0.0, 1e-6, 0.0));
 
 	vec3 viewVector = G.camPos.xyz - worldPos;
 	float viewDistance = length(viewVector);
 	vec3 viewDir = viewVector / max(viewDistance, 1e-4);
-	float footprint = viewDistance * 2.0 / (abs(G.proj[1][1]) * G.screen.y);
+	float pixelFootprint = viewDistance * 2.0 / (G.screen.y * abs(G.proj[1][1]));
 
-	SandField field = sampleSandField(materialXZ);
-	field.baseSlope = vec2(0.0);
-	field.moisture = min(clump.material.x + CUT_FACE_EXTRA_MOISTURE, 1.0);
-	field.disturbance = 1.0;
-	field.loose = 0.65;
-	field.rippleAmplitude = 0.0;
-	field.waterDepth = 0.0;
-	SandSurface surface = buildSandSurface(field, materialXZ, footprint, footprint);
-
-	// Carry the material normal (y up, xz along axisA / axisB) onto the iso-surface.
-	vec3 tangentA = normalize(axisA - faceNormal * dot(axisA, faceNormal) + 1e-6);
-	vec3 tangentB = normalize(axisB - faceNormal * dot(axisB, faceNormal) + 1e-6);
-	surface.normal = normalize(faceNormal * surface.normal.y + tangentA * surface.normal.x + tangentB * surface.normal.z);
-	surface.specularNormal = normalize(faceNormal * surface.specularNormal.y + tangentA * surface.specularNormal.x + tangentB * surface.specularNormal.z);
+	// The sand that is actually here: its anchor moves and deforms with the grains.
+	vec2 materialXZ = sandClumpAnchorAtCoordinate(clump, slot, coordinate);
+	float moisture = clump.material.x;
+	SandSurface surface = buildLooseSandSurface(materialXZ, moisture, pixelFootprint);
+	finishLooseSandSurface(surface, looseSandNormal(faceNormal, surface), moisture);
 
 	vec3 sunDir = normalize(G.sunDir.xyz);
+	vec3 shadowOrigin = worldPos + faceNormal * SURFACE_OFFSET;
+	float sunVisibility = terrainSunShadow(shadowOrigin, faceNormal) * ptRockVisibility(shadowOrigin, sunDir);
+	sunVisibility *= sandParticleSunVisibility(worldPos, sunDir);
+
 	SandLighting lighting;
 	lighting.worldPos = worldPos;
 	lighting.viewDir = viewDir;
 	lighting.viewDistance = viewDistance;
-	lighting.shadow = clump.cloud.y * fieldSelfShadow(coordinate, faceNormal, sunDir) * sandParticleSunVisibility(worldPos, sunDir);
+	lighting.shadow = sunVisibility;
 	lighting.heightNormal = faceNormal;
-	surface.occlusion *= fieldOcclusion(coordinate, faceNormal);
+	surface.occlusion *= fieldOcclusion(slot, coordinate, faceNormal);
 	lighting.sunVisibility = vec3(1.0);
 	lighting.ambientVisibility = vec3(1.0);
 	lighting.columnDepth = 0.0;

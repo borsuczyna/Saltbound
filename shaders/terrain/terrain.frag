@@ -73,7 +73,7 @@ void main() {
 	vec2 contact = beachContact(worldPos,field,footprint);
 	shadow *= contact.x;
 	surface.occlusion *= contact.y;
-	shadow *= sandClumpSunVisibility(worldPos, sunDir) * sandParticleSunVisibility(worldPos, sunDir);
+	shadow *= sandParticleSunVisibility(worldPos, sunDir); // loose and held sand (clump grains are particles)
 
 	// Water column above the sand: attenuates and focuses the light.
 	float columnDepth = field.waterDepth;

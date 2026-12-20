@@ -1,47 +1,52 @@
 #version 450
-// Carries and releases the held sand cloud. One invocation.
+// Clump record of one slot: carries the held ball, releases it and fits the density grid to its
+// grains. One invocation.
 //
 // Modes (p0.w):
-//   0 HOLD:     moves the cloud centre towards the aim point held above the ground with a
-//               critically damped spring (the grains follow it in sand_clump_grains.comp), keeps
-//               the cloud out of the sand below, samples the heightfield / rock sun visibility at
-//               the centre for the shading and places the density grid around the cloud (snapped
-//               to whole voxels so the surface does not swim). Dispatched every held frame.
-//   1 RELEASE:  reserves one particle slot per grain (sandParticleAllocate) and marks the clump
-//               RELEASED for sand_clump_release.comp.
-//   2 FINALISE: frees a RELEASED clump after its particles were emitted.
+//   0 HOLD:    moves the ball centre towards the aim point held above the ground with a
+//              critically damped spring (the grains follow it in sand_clump_grains.comp HOLD) and
+//              keeps the ball out of the sand below. Dispatched every held frame, before the
+//              particle system.
+//   1 RELEASE: HELD -> TRACKING, after sand_clump_grains.comp RELEASE turned the grains into
+//              flying particles. Dispatched on the release frame, before the particle system.
+//   2 FIT:     after sand_clump_field.comp BOUNDS: fits the density grid around the grains still
+//              in the mass (cube centred on their mean, voxel size between the held-ball
+//              resolution and MAX_VOXEL_SIZE, quantised and snapped so the surface does not swim)
+//              and frees a tracking slot once no grain is flying or sliding any more.
 //
 // Push constants:
 //   p0 = (aim world x, y, z, mode)
-//   p1 = (frame dt (s), aim lies on the ground 0/1, hold height of the cloud bottom (m), slot)
+//   p1 = (frame dt (s), aim lies on the ground 0/1, hold height of the ball bottom (m), slot)
 // Dispatch: 1 x 1 x 1.
 
 #define SAND_CLUMP_WRITABLE
-#define SAND_PARTICLES_WRITABLE
 #include "sand_detail.glsl"
-#include "terrain_shadow.glsl"
-#include "rock_geometry.glsl"
 #include "sand_clump.glsl"
-#include "sand_particles.glsl"
 
 layout(local_size_x = 1) in;
 
 const int MODE_HOLD = 0;
 const int MODE_RELEASE = 1;
-const int MODE_FINALISE = 2;
+const int MODE_FIT = 2;
 
 const float SPRING_FREQUENCY = 13.0;  // rad/s, critically damped
 const float MAX_SPEED = 7.0;          // m/s
 const float MAX_SUBSTEP = 1.0 / 240.0;
-// Density grid half size: covers the lumpy ball (plus the splat kernel) and the freshly cut disc.
-const float GRID_CLOUD_REACH = 1.8;   // core radii
-const float GRID_CUT_REACH = 1.2;     // cut radii
+// Free margin around the grains in voxels on each side (splat kernel plus blur).
+const float GRID_PADDING_VOXELS = 3.5;
+// Coarsest voxel of a spreading mass (64 voxels = 1.6 m); grains beyond the grid are drawn as
+// particles.
+const float MAX_VOXEL_SIZE = 0.025;
+// Voxel sizes are powers of 2^(1 / VOXEL_STEPS_PER_OCTAVE) times the held-ball voxel.
+const float VOXEL_STEPS_PER_OCTAVE = 4.0;
+// A tracking slot is freed after this long even if grains are still sliding (s after release).
+const float MAX_TRACKING_TIME = 20.0;
 
 int clumpSlot() {
 	return int(pc.p1.w + 0.5);
 }
 
-// Highest sand under the cloud (centre and four points at its rim).
+// Highest sand under the ball (centre and four points at its rim).
 float groundUnder(vec2 centre, float radius) {
 	float reach = 0.8 * radius;
 	float ground = sandSurfaceHeight(centre);
@@ -53,24 +58,17 @@ float groundUnder(vec2 centre, float radius) {
 	return ground;
 }
 
-// Lowest height of the cloud centre above the sand at `centre`.
-float cloudFloor(SandClump clump, vec2 centre, float clearance) {
+// Lowest height of the ball centre above the sand at `centre`.
+float ballFloor(SandClump clump, vec2 centre, float clearance) {
 	return groundUnder(centre, clump.cloud.x) + clearance + SAND_CLUMP_CLOUD_SQUASH * clump.cloud.x;
 }
 
 vec3 holdTarget(SandClump clump) {
 	vec3 aim = pc.p0.xyz;
 	bool aimOnGround = pc.p1.y > 0.5;
-	float lowest = cloudFloor(clump, aim.xz, pc.p1.z);
+	float lowest = ballFloor(clump, aim.xz, pc.p1.z);
 
 	return vec3(aim.x, aimOnGround ? lowest : max(aim.y, lowest), aim.z);
-}
-
-void placeGrid(inout SandClump clump) {
-	float halfSize = max(GRID_CLOUD_REACH * clump.cloud.x, GRID_CUT_REACH * max(clump.shape.x, clump.shape.y));
-	float voxelSize = 2.0 * halfSize / float(SAND_CLUMP_FIELD_SIZE);
-	vec3 corner = floor((clump.position.xyz - halfSize) / voxelSize) * voxelSize;
-	clump.grid = vec4(corner, voxelSize);
 }
 
 void hold(inout SandClump clump) {
@@ -92,27 +90,71 @@ void hold(inout SandClump clump) {
 		position += velocity * dt;
 	}
 
-	// The cloud core never sinks into the sand under it once it has risen out of the hole.
-	float floorHeight = cloudFloor(clump, position.xz, 0.0);
+	// The ball never sinks into the sand under it once it has risen out of the hole.
+	float floorHeight = ballFloor(clump, position.xz, 0.0);
 	if (clump.material.y > 0.15 && position.y < floorHeight) {
 		position.y = floorHeight;
 		velocity.y = max(velocity.y, 0.0);
 	}
 
-	vec3 sunDir = normalize(G.sunDir.xyz);
-	vec3 shadowNormal = vec3(0.0, 1.0, 0.0);
-	clump.cloud.y = terrainSunShadow(position, shadowNormal) * ptRockVisibility(position, sunDir);
 	clump.position.xyz = position;
 	clump.velocity.xyz = velocity;
 	clump.material.y += frameDt;
-	placeGrid(clump);
 }
 
 void release(inout SandClump clump) {
-	uint count = uint(clump.cloud.w + 0.5);
-	clump.emission.x = sandParticleAllocate(count);
-	clump.emission.y = count;
-	clump.position.w = SAND_CLUMP_STATE_RELEASED;
+	clump.position.w = SAND_CLUMP_STATE_TRACKING;
+	clump.ground.w = clump.material.y;
+}
+
+vec3 wordVector(int slot, uint firstWord) {
+	vec3 value;
+	for (uint axis = 0u; axis < 3u; axis++) {
+		value[axis] = sandClumpFloatFromOrdered(sandClumps.words[sandClumpWord(slot, firstWord + axis)]);
+	}
+
+	return value;
+}
+
+void fit(inout SandClump clump, int slot) {
+	uint tracked = sandClumps.words[sandClumpWord(slot, SAND_CLUMP_WORD_TRACKED)];
+	clump.emission.w = tracked;
+	bool tracking = sandClumpTracking(clump);
+	if (tracking) {
+		clump.material.y += pc.p1.x;
+	}
+
+	bool expired = tracking && clump.material.y - clump.ground.w > MAX_TRACKING_TIME;
+	if (tracked == 0u || expired) {
+		if (tracking) {
+			clump.position.w = SAND_CLUMP_STATE_FREE;
+		}
+		clump.grid.w = 0.0;
+		return;
+	}
+
+	ivec3 sum = ivec3(
+		int(sandClumps.words[sandClumpWord(slot, SAND_CLUMP_WORD_SUM + 0u)]),
+		int(sandClumps.words[sandClumpWord(slot, SAND_CLUMP_WORD_SUM + 1u)]),
+		int(sandClumps.words[sandClumpWord(slot, SAND_CLUMP_WORD_SUM + 2u)]));
+	vec3 mean = clump.position.xyz + vec3(sum) * (SAND_CLUMP_SUM_UNIT / float(tracked));
+	vec3 low = wordVector(slot, SAND_CLUMP_WORD_MIN);
+	vec3 high = wordVector(slot, SAND_CLUMP_WORD_MAX);
+	vec3 reach = max(mean - low, high - mean);
+	float halfExtent = max(max(reach.x, reach.y), reach.z);
+
+	float padding = 1.0 - 2.0 * GRID_PADDING_VOXELS / float(SAND_CLUMP_FIELD_SIZE);
+	float wantedVoxel = 2.0 * halfExtent / (padding * float(SAND_CLUMP_FIELD_SIZE));
+	float minimumVoxel = clump.ground.z;
+	float octaves = ceil(log2(max(wantedVoxel / minimumVoxel, 1.0)) * VOXEL_STEPS_PER_OCTAVE) / VOXEL_STEPS_PER_OCTAVE;
+	float voxelSize = min(minimumVoxel * exp2(octaves), max(MAX_VOXEL_SIZE, minimumVoxel));
+
+	float halfSize = 0.5 * voxelSize * float(SAND_CLUMP_FIELD_SIZE);
+	vec3 corner = floor((mean - halfSize) / voxelSize + 0.5) * voxelSize;
+	clump.grid = vec4(corner, voxelSize);
+	if (tracking) {
+		clump.position.xyz = mean;
+	}
 }
 
 void main() {
@@ -124,9 +166,8 @@ void main() {
 		hold(clump);
 	} else if (mode == MODE_RELEASE && sandClumpHeld(clump)) {
 		release(clump);
-	} else if (mode == MODE_FINALISE && abs(clump.position.w - SAND_CLUMP_STATE_RELEASED) < 0.5) {
-		clump.position.w = SAND_CLUMP_STATE_FREE;
-		clump.emission.y = 0u;
+	} else if (mode == MODE_FIT && (sandClumpHeld(clump) || sandClumpTracking(clump))) {
+		fit(clump, slot);
 	} else {
 		return;
 	}
