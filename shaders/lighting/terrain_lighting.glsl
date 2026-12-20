@@ -9,6 +9,7 @@
 
 #include "terrain_shadow.glsl"
 #include "gi_lookup.glsl"
+#include "flora_canopy.glsl"
 
 // Colour-preserving multi-bounce approximation of ambient occlusion (Jimenez 2016): light
 // trapped in cavities scatters between their walls, so bright albedo loses less.
@@ -29,7 +30,7 @@ vec3 terrainIndirect(vec3 worldPos, vec3 shadingNormal, vec3 heightNormal, vec3 
 		return albedo * giIrradiance(gi, shadingNormal, heightNormal) * cavity;
 	}
 
-	float horizonVisibility = terrainAmbientOcclusion(worldPos, shadingNormal);
+	float horizonVisibility = terrainAmbientOcclusion(worldPos, shadingNormal) * floraSkyOpenness(worldPos);
 	skyVisibility = horizonVisibility * microOcclusion;
 
 	return albedo * atmoShIrradiance(shadingNormal) * multiBounceOcclusion(horizonVisibility, albedo) * cavity;

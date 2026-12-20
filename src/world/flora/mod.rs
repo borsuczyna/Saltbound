@@ -23,4 +23,4 @@ pub mod trunk;
 mod tests;
 
 pub use library::FloraLibrary;
-pub use placement::{plant, FloraPlanting, PlantInstance, PlantingInput, TrunkCapsule};
+pub use placement::{plant, FloraPlanting, PlantInstance, PlantingInput};

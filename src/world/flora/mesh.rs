@@ -134,10 +134,6 @@ impl MeshBuilder {
 		}
 	}
 
-	pub fn triangle_count(&self) -> usize {
-		self.indices.len() / 3
-	}
-
 	/// Axis-aligned bounds (lower, upper) of every vertex.
 	pub fn bounds(&self) -> (Vec3, Vec3) {
 		let mut lower = Vec3::splat(f32::MAX);

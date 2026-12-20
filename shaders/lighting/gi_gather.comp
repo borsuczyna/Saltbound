@@ -9,6 +9,7 @@
 
 #include "gi_horizon.glsl"
 #include "gi_lookup.glsl"
+#include "flora_canopy.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -102,6 +103,7 @@ void main() {
 	float totalWeight = max(gather.totalWeight, 1.0e-5);
 	vec3 terrainRadiance = gather.terrainRadiance / totalWeight;
 	float skyVisibility = clamp(gather.skyWeight / max(gather.openSkyWeight, 1.0e-5), 0.0, 1.0);
+	skyVisibility *= floraSkyOpenness(origin); // under the crowns of the grove
 	vec3 bentNormal = length(gather.bentDirection) > 1.0e-5 ? normalize(gather.bentDirection) : normal;
 
 	// Reproject the history: the near level scrolls by whole texels with the camera.

@@ -11,6 +11,7 @@
 #define ROCK_FIELD_SHADING_GLSL
 
 #include "path_trace.glsl"
+#include "sun_shadow.glsl"
 #include "scene_ambient.glsl"
 #include "terrain_shadow.glsl"
 #include "underwater.glsl"
@@ -125,6 +126,7 @@ void main() {
 	vec3 shadowOrigin = worldPos + geometricNormal * (0.006 + 0.002 * hitDistance);
 	float sunVisibility = rockSunVisibility(shadowOrigin, sunDir) * terrainSunShadow(worldPos, geometricNormal);
 	sunVisibility *= sandParticleSunVisibility(worldPos, sunDir); // loose and held sand (clump grains are particles)
+	sunVisibility *= sunShadowPlants(shadowOrigin, geometricNormal); // palms, shrubs and grass
 	vec3 sunLight = atmoSunIlluminanceAtGround(sunDir.y) * sunVisibility;
 
 	// Below the water line the column absorbs the light on the way in and focuses it into caustics.

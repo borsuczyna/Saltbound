@@ -20,6 +20,7 @@ pub fn sources<'a>(
 	acoustic_bins: &'a Buffer,
 	rocks: &'a RockResources,
 	probes: (&'a Buffer, &'a Buffer),
+	flora: &'a super::flora::FloraResources,
 ) -> BindingSources<'a> {
 	BindingSources {
 		beach: &sim.beach,
@@ -63,5 +64,7 @@ pub fn sources<'a>(
 		// ---- Body probes ----
 		probe_questions: probes.0,
 		probe_answers: probes.1,
+		// ---- Vegetation ----
+		flora,
 	}
 }

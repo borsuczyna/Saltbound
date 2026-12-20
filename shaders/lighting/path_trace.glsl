@@ -10,6 +10,7 @@
 
 #include "rock_geometry.glsl"
 #include "gi_lookup.glsl"
+#include "sun_shadow.glsl"
 
 // Glossy paths read surface radiance from the global illumination clipmap.
 bool glossyEnabled() { return giEnabled() && G.tracing.y > 0.5; }
@@ -86,7 +87,7 @@ vec3 ptStoneColor(vec3 p) {
 // Next-event estimation of the sun at secondary hits. Short heightfield
 // shadow test; distant occlusion of the sky uses the final diffuse sample.
 float ptSunVisibility(vec3 o, vec3 d) {
-	float visibility = ptRockVisibility(o,d)*sandParticleSunVisibility(o,d);
+	float visibility = ptRockVisibility(o,d)*sandParticleSunVisibility(o,d)*sunShadowPlants(o,vec3(0.0,1.0,0.0));
 	if (visibility <= 0.0) return 0.0;
 	float t = 0.09;
 	for (int i=0;i<13;++i) {

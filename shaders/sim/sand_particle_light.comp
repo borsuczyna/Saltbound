@@ -13,6 +13,7 @@
 #define SAND_PARTICLES_WRITABLE
 #include "sand_particles.glsl"
 #include "terrain_shadow.glsl"
+#include "sun_shadow.glsl"
 #include "rock_geometry.glsl"
 #include "sand_particle_surface.glsl"
 #include "sand_particle_layer.glsl"
@@ -46,6 +47,7 @@ void main() {
 	vec3 shadowOrigin = position + (flying ? sunDir : normal) * SURFACE_OFFSET;
 	float sunVisibility = terrainSunShadow(shadowOrigin, flying ? vec3(0.0, 1.0, 0.0) : normal);
 	sunVisibility *= ptRockVisibility(shadowOrigin, sunDir);
+	sunVisibility *= sunShadowPlants(shadowOrigin, flying ? vec3(0.0, 1.0, 0.0) : normal);
 	float selfShadow = sandParticleSunVisibility(position, sunDir);
 	sunVisibility *= selfShadow;
 

@@ -117,4 +117,12 @@ layout(set=0, binding=127, r32f) uniform image2D iRockWetness;
 // ---- Body probes (170-179): sand and water questions of the body physics ----
 // Storage buffers 170 (questions) and 171 (answers) are declared in shaders/physics/probes_common.glsl.
 
+// ---- Vegetation (180-189): palms, shrubs, grass and the sun shadow map, see docs/flora.md ----
+// Storage buffers 180-183 (vertices, instances, models, visible list) are declared in
+// shaders/flora/flora_common.glsl, 184 (frame state and indirect draws) in flora_frame.glsl,
+// 185 (bend field) in flora_bend.glsl.
+layout(set=0, binding=186) uniform sampler2DArrayShadow uSunShadow;   // d16, layer 0 plants, 1 rocks (sun_shadow.glsl)
+layout(set=0, binding=187) uniform sampler2D uFloraCanopy;            // rgba8 over the domain (flora_canopy.glsl)
+// ---- /Vegetation ----
+
 #endif

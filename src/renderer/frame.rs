@@ -180,6 +180,9 @@ impl Renderer {
 		self.profiler.mark(context, command_buffer, slot, "atmosphere");
 		self.rocks.record_prepare(&dispatcher, neutral_variant, input.rock.is_some());
 		self.profiler.mark(context, command_buffer, slot, "rocks_prepare");
+		// ---- Vegetation ---- culling, bend field and the sun shadow map, before anything is lit
+		self.flora.record_prepare(&dispatcher, neutral_variant, input, self.frame_counter);
+		self.profiler.mark(context, command_buffer, slot, "flora_prepare");
 		let profiler = &mut self.profiler;
 		let sand_scene = SandScene {
 			resources: &self.sim_resources.sand,
@@ -214,6 +217,8 @@ impl Renderer {
 		let particle_control = self.sim_resources.sand.particle_control.buffer;
 		self.scene.record_opaque(&dispatcher, &self.targets, variant, self.resolution, input.rock.is_some(), particle_control);
 		self.profiler.mark(context, command_buffer, slot, "opaque");
+		self.flora.record_draw(&dispatcher, &self.targets, variant, &input.flora); // ---- Vegetation ----
+		self.profiler.mark(context, command_buffer, slot, "flora");
 		self.copy_depth_for_water(command_buffer);
 		if self.screen_ao.radius(input.screen_ao) > 0.0 {
 			self.screen_ao.record(&dispatcher, variant, &self.targets);

@@ -18,7 +18,8 @@ fn library_is_deterministic() {
 			continue;
 		}
 		assert!(model.lods[0].count > 0, "{} has no mesh", model.spec.name);
-		assert!(model.triangles[0] > model.triangles[1] && model.triangles[1] > model.triangles[2], "{} levels do not shrink", model.spec.name);
+		let [near, middle, far] = model.lods.map(|lod| lod.count);
+		assert!(near > middle && middle > far, "{} levels do not shrink", model.spec.name);
 		let range = model.lods[0];
 		let local = model.lods.iter().map(|lod| lod.count).sum::<u32>();
 		assert!(range.first + local <= first.indices.len() as u32);
@@ -39,7 +40,7 @@ fn mature_palms_are_tall_with_wide_crowns() {
 	for model in library.models.iter().filter(|model| model.spec.kind == PlantKind::Palm) {
 		assert!((8.0..16.0).contains(&model.height), "{} height {}", model.spec.name, model.height);
 		assert!((3.0..7.0).contains(&model.crown_radius), "{} crown {}", model.spec.name, model.crown_radius);
-		assert!(model.triangles[0] < 40_000, "{} has {} triangles", model.spec.name, model.triangles[0]);
+		assert!(model.lods[0].count / 3 < 40_000, "{} has {} triangles", model.spec.name, model.lods[0].count / 3);
 	}
 }
 

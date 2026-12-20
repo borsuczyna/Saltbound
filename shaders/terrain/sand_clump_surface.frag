@@ -12,6 +12,7 @@
 #include "terrain_common.glsl"
 #include "terrain_shadow.glsl"
 #include "path_trace.glsl"
+#include "sun_shadow.glsl"
 #include "terrain_lighting.glsl"
 #include "sand_material.glsl"
 #include "pbr.glsl"
@@ -131,6 +132,7 @@ void main() {
 	vec3 shadowOrigin = worldPos + faceNormal * SURFACE_OFFSET;
 	float sunVisibility = terrainSunShadow(shadowOrigin, faceNormal) * ptRockVisibility(shadowOrigin, sunDir);
 	sunVisibility *= sandParticleSunVisibility(worldPos, sunDir);
+	sunVisibility *= sunShadowPlants(shadowOrigin, faceNormal);
 
 	SandLighting lighting;
 	lighting.worldPos = worldPos;

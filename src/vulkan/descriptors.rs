@@ -105,6 +105,15 @@ pub mod binding {
 	// ---- Body probes (170-179) ----
 	pub const PROBE_QUESTIONS: u32 = 170;
 	pub const PROBE_ANSWERS: u32 = 171;
+	// ---- Vegetation (180-189), see docs/flora.md ----
+	pub const FLORA_VERTICES: u32 = 180;
+	pub const FLORA_INSTANCES: u32 = 181;
+	pub const FLORA_MODELS: u32 = 182;
+	pub const FLORA_VISIBLE: u32 = 183;
+	pub const FLORA_FRAME: u32 = 184;
+	pub const FLORA_BEND: u32 = 185;
+	pub const SUN_SHADOW: u32 = 186;
+	pub const FLORA_CANOPY: u32 = 187;
 }
 
 /// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
@@ -150,6 +159,8 @@ pub struct BindingSources<'a> {
 	// ---- Body probes ----
 	pub probe_questions: &'a Buffer,
 	pub probe_answers: &'a Buffer,
+	// ---- Vegetation ----
+	pub flora: &'a crate::renderer::flora::FloraResources,
 }
 
 pub struct Samplers {
@@ -280,6 +291,13 @@ impl GlobalDescriptors {
 		for index in [PROBE_QUESTIONS, PROBE_ANSWERS] {
 			add(index, Kind::STORAGE_BUFFER);
 		}
+		// ---- Vegetation ----
+		for index in [FLORA_VERTICES, FLORA_INSTANCES, FLORA_MODELS, FLORA_VISIBLE, FLORA_FRAME, FLORA_BEND] {
+			add(index, Kind::STORAGE_BUFFER);
+		}
+		for index in [SUN_SHADOW, FLORA_CANOPY] {
+			add(index, Kind::COMBINED_IMAGE_SAMPLER);
+		}
 
 		unsafe {
 			let layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&layout_bindings);
@@ -301,7 +319,7 @@ impl GlobalDescriptors {
 				vk::DescriptorPoolSize::default().ty(Kind::UNIFORM_BUFFER_DYNAMIC).descriptor_count(count),
 				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 72),
 				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 96),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 32),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 40),
 			];
 			let pool_info = vk::DescriptorPoolCreateInfo::default()
 				.max_sets(count)
@@ -542,6 +560,20 @@ impl GlobalDescriptors {
 		// ---- Body probes ----
 		list.push(buffer(PROBE_QUESTIONS, Kind::STORAGE_BUFFER, sources.probe_questions, vk::WHOLE_SIZE));
 		list.push(buffer(PROBE_ANSWERS, Kind::STORAGE_BUFFER, sources.probe_answers, vk::WHOLE_SIZE));
+		// ---- Vegetation ----
+		let flora = sources.flora;
+		for (binding, source) in [
+			(FLORA_VERTICES, &flora.vertices),
+			(FLORA_INSTANCES, &flora.instances),
+			(FLORA_MODELS, &flora.models),
+			(FLORA_VISIBLE, &flora.visible),
+			(FLORA_FRAME, &flora.frame),
+			(FLORA_BEND, &flora.bend),
+		] {
+			list.push(buffer(binding, Kind::STORAGE_BUFFER, source, vk::WHOLE_SIZE));
+		}
+		list.push(sampled(SUN_SHADOW, &flora.shadow.image, flora.shadow_sampler));
+		list.push(sampled(FLORA_CANOPY, &flora.canopy, samplers.linear_clamp));
 		list
 	}
 

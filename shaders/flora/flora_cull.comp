@@ -1,0 +1,101 @@
+#version 450
+// Vegetation culling and level of detail, one thread per instance (GPU-driven drawing).
+// For the view: frustum test, draw distance with a dithered fade, the level by the ratio of
+// distance to plant height (swash Flora.ts) with a dithered crossfade between neighbouring
+// levels; grass by distance, near and far tussocks. For the sun: every instance whose bounds
+// touch the shadow map, at a coarse level. Each accepted (instance, band) goes into the range of
+// the visible list that belongs to its draw (atomics on the indirect commands' instance counts).
+// Also stores the heightfield's sun visibility of the instance (foot and top) in the entry.
+// Dispatch: ceil(instances / 64).
+
+#define FLORA_FRAME_WRITER
+#define FLORA_VISIBLE_WRITER
+#include "flora_common.glsl"
+#include "terrain_shadow.glsl"
+
+layout(local_size_x = 64) in;
+
+const float MIN_BAND = 0.004;
+
+void emit(uint slot, uint instance, uint packed) {
+	uint index = atomicAdd(floraFrame.draws[slot].instanceCount, 1u);
+	floraVisible[floraFrame.draws[slot].firstInstance + index] = uvec2(instance, packed);
+}
+
+bool inFrustum(vec3 centre, float radius) {
+	for (int plane = 0; plane < 6; plane++) {
+		vec4 equation = floraFrame.frustum[plane];
+		if (dot(equation.xyz, centre) + equation.w < -radius) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+// Levels split at `first` and `second` (ratio units); the band below each split crossfades into
+// the next level. Coverage of all emitted entries adds up to `fade`.
+void emitLevels(uint base, uint instance, float ratio, float first, float second, float band, float fade, uint shading) {
+	uint level = ratio < first ? 0u : (ratio < second ? 1u : 2u);
+	float split = level == 0u ? first : second;
+	float blend = level < 2u ? clamp((ratio - split * (1.0 - band)) / max(split * band, 1.0e-4), 0.0, 1.0) : 0.0;
+	float handed = blend * fade;
+	if (fade - handed > MIN_BAND) {
+		emit(base + level, instance, floraPackEntry(handed, fade, level) | shading);
+	}
+	if (handed > MIN_BAND && level < 2u) {
+		emit(base + level + 1u, instance, floraPackEntry(0.0, handed, level + 1u) | shading);
+	}
+}
+
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	if (index >= uint(floraFrame.counts.x + 0.5) || !floraEnabled()) {
+		return;
+	}
+
+	FloraInstance instance = floraInstances[index];
+	FloraModel model = floraModels[instance.info.x];
+	vec3 foot = instance.positionScale.xyz;
+	float scale = instance.positionScale.w;
+	vec3 centre = foot + floraRotate(instance.rotation, model.bounds.xyz * scale);
+	// A margin for the wind.
+	float radius = model.bounds.w * scale * 1.08 + 0.1;
+	float height = model.shape.x * scale;
+	bool grass = model.info.x == FLORA_KIND_GRASS;
+	float distanceToEye = distance(centre, floraFrame.view.xyz);
+
+	// View.
+	float limit = grass ? floraFrame.grass.y : floraFrame.view.w;
+	float fade = 1.0 - smoothstep(limit * 0.82, limit, distanceToEye - radius * 0.5);
+	if (fade > MIN_BAND && inFrustum(centre, radius)) {
+		vec3 sunDirection = normalize(G.sunDir.xyz);
+		vec3 top = foot + floraRotate(instance.rotation, vec3(0.0, model.crown.y, 0.0) * scale);
+		float footShadow = terrainSunShadow(foot + vec3(0.0, min(0.3, height * 0.5), 0.0), vec3(0.0, 1.0, 0.0));
+		float topShadow = grass ? footShadow : terrainSunShadow(top, sunDirection);
+		uint shading = floraPackTerrainShadow(footShadow, topShadow);
+		if (grass) {
+			float near = floraFrame.grass.x;
+			emitLevels(model.info.y, index, distanceToEye, near, 1.0e9, 0.25, fade, shading);
+		} else {
+			// Small plants switch as if they were two metres high: their levels differ little.
+			float ratio = distanceToEye / (max(height, 2.0) * floraFrame.lod.w);
+			emitLevels(model.info.y, index, ratio, floraFrame.lod.x, floraFrame.lod.y, floraFrame.lod.z, fade, shading);
+		}
+	}
+
+	// Sun shadow.
+	if (floraFrame.shadowParams.z < 0.5 || (grass && distanceToEye > floraFrame.grass.z)) {
+		return;
+	}
+	vec4 clip = floraFrame.shadowViewProj * vec4(centre, 1.0);
+	float reach = 1.0 + radius / floraFrame.shadowParams.x;
+	if (abs(clip.x) > reach || abs(clip.y) > reach) {
+		return;
+	}
+	uint level = 0u;
+	if (!grass) {
+		level = distanceToEye < floraFrame.counts.z ? uint(floraFrame.counts.w + 0.5) : 2u;
+	}
+	emit(model.info.z + level, index, floraPackEntry(0.0, 1.0, level));
+}

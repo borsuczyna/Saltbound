@@ -63,7 +63,7 @@ pub fn build_shrub(mesh: &mut MeshBuilder, params: &ShrubParams, detail: &ShrubD
 	let height = stems.iter().flat_map(|stem| stem.points.iter()).fold(0.0f32, |high, point| high.max(point.y));
 	let mut leaf_index = 0u32;
 	for (index, stem) in stems.iter().enumerate() {
-		build_stem(mesh, stem, detail, height, params.form);
+		build_stem(mesh, stem, detail, height);
 		let mut stem_rng = rng.fork(100 + index as u32);
 		let count = stem.points.len();
 		// Leaves along the outer part of the stem, then the rosette at its tip.
@@ -149,9 +149,9 @@ fn grow_stems(params: &ShrubParams, rng: &mut FloraRng) -> Vec<Stem> {
 	stems
 }
 
-fn build_stem(mesh: &mut MeshBuilder, stem: &Stem, detail: &ShrubDetail, height: f32, form: ShrubForm) {
+fn build_stem(mesh: &mut MeshBuilder, stem: &Stem, detail: &ShrubDetail, height: f32) {
 	let sides = detail.stem_sides.max(2);
-	let material = if form == ShrubForm::Hibiscus { Material::Bark } else { Material::Stem };
+	let material = Material::Stem;
 	let first = mesh.vertices.len() as u32;
 	let stride = ((stem.points.len() - 1) as u32 / detail.stem_segments.max(1)).max(1) as usize;
 	let mut rows = 0;

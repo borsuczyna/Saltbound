@@ -5,6 +5,7 @@ mod atmosphere;
 mod bindings;
 mod clump_draw;
 mod frame;
+pub mod flora; // ---- Vegetation ----
 mod global_illumination;
 pub mod frame_sync;
 pub mod globals;
@@ -83,6 +84,8 @@ pub struct FrameInput {
 	pub sand_mounds: Vec<crate::sim::sand_grid::tools::SandMound>,
 	/// Body physics: questions about sand and water for the GPU probes.
 	pub probe_questions: crate::physics::probe_port::ProbeQuestions,
+	/// Vegetation: draw distances, shadows, wind (src/renderer/flora).
+	pub flora: crate::config::FloraSettings,
 }
 
 /// Window of terrain / water cells read back from the GPU.
@@ -123,6 +126,7 @@ pub struct Renderer {
 	global_illumination: GlobalIllumination,
 	screen_ao: ScreenAo,
 	rocks: rocks::RockRenderer,
+	flora: flora::FloraRenderer, // ---- Vegetation ----
 	targets: RenderTargets,
 	scene: ScenePipelines,
 	post: PostPipelines,
@@ -167,6 +171,7 @@ impl Renderer {
 		let sim_resources = SimResources::new(&context, pool, sizes, domain_size, terrain);
 		let simulation = Simulation::new(&context, &descriptors, SimSettings::default(), sizes, domain_size);
 		let rocks = rocks::RockRenderer::new(&context, pool, &descriptors, water_resolution);
+		let flora = flora::FloraRenderer::new(&context, pool, descriptors.pipeline_layout); // ---- Vegetation ----
 		let scene = ScenePipelines::new(&context, &descriptors);
 		let post = PostPipelines::new(&context, &descriptors);
 		let taa = Taa::new(&context, descriptors.pipeline_layout); // ---- A5 ----
@@ -200,6 +205,7 @@ impl Renderer {
 			global_illumination,
 			screen_ao,
 			rocks,
+			flora,
 			targets,
 			scene,
 			post,
@@ -240,6 +246,7 @@ impl Renderer {
 			&self.acoustics.bins,
 			&self.rocks.resources,
 			(&self.probes.questions, &self.probes.answers),
+			&self.flora.resources,
 		);
 		self.descriptors.write(&self.context, &sources);
 	}
@@ -306,12 +313,14 @@ impl Renderer {
 	/// Replaces the rock field (uploaded with the next frame).
 	pub fn set_rocks(&mut self, instances: &[crate::world::rocks::RockInstance]) {
 		self.rocks.set_instances(instances);
+		self.flora.invalidate_rocks();
 		self.simulation.observe_rocks(instances);
 	}
 
 	/// New poses of moved rocks (held, thrown, settled), uploaded with the next frame.
 	pub fn update_rocks(&mut self, upload: &crate::world::rocks::interaction::RockUpload) {
 		self.rocks.update_poses(&upload.instances, upload.refresh_static);
+		self.flora.invalidate_rocks();
 		self.simulation.observe_rocks(&upload.instances);
 	}
 
@@ -352,6 +361,7 @@ impl Drop for Renderer {
 		self.global_illumination.destroy(context);
 		self.screen_ao.destroy(context);
 		self.rocks.destroy(context);
+		self.flora.destroy(context); // ---- Vegetation ----
 		self.targets.destroy(context);
 		self.swapchain.destroy(context);
 		self.descriptors.destroy(context);

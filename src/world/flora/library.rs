@@ -1,7 +1,7 @@
 //! Builds the meshes of every model of the catalogue at every level of detail into one vertex and
 //! one index list, as the renderer uploads them: indices stay local to their model (each draw
-//! adds the model's vertex offset). Also lays out the index ranges of the procedural grass and
-//! of the impostor quad, which have no vertices of their own.
+//! adds the model's vertex offset). Also lays out the index ranges of the procedural grass, which
+//! has no vertices of its own.
 
 use glam::Vec3;
 use rayon::prelude::*;
@@ -34,17 +34,10 @@ pub struct FloraModel {
 	pub crown_radius: f32,
 	/// Trunk axis of palms, for their colliders.
 	pub trunk: Option<TrunkAxis>,
-	pub triangles: [usize; MESH_LODS],
 }
 
-/// Procedural tussocks: blades of `rows` rows of two vertices; vertex id = blade * rows * 2 + row * 2 + side.
-#[derive(Clone, Copy, Debug)]
-pub struct GrassLayout {
-	pub blades: u32,
-	pub segments: u32,
-	pub range: IndexRange,
-}
-
+/// Blades and segments per blade of the near and far tussocks; must match GRASS_NEAR_BLADES and
+/// the rest in shaders/flora/flora_grass_blade.glsl. Vertex id = blade * rows * 2 + row * 2 + side.
 pub const GRASS_NEAR: (u32, u32) = (28, 4);
 pub const GRASS_FAR: (u32, u32) = (10, 2);
 
@@ -52,10 +45,9 @@ pub struct FloraLibrary {
 	pub models: Vec<FloraModel>,
 	pub vertices: Vec<FloraVertex>,
 	pub indices: Vec<u32>,
-	pub grass_near: GrassLayout,
-	pub grass_far: GrassLayout,
-	/// Two triangles over the corners 0..3 of a quad.
-	pub quad: IndexRange,
+	/// Index ranges of the near and far tussocks.
+	pub grass_near: IndexRange,
+	pub grass_far: IndexRange,
 }
 
 struct BuiltLod {
@@ -104,12 +96,10 @@ impl FloraLibrary {
 		for (spec, lods) in specs.iter().zip(built) {
 			let vertex_offset = vertices.len() as u32;
 			let mut ranges = [IndexRange::default(); MESH_LODS];
-			let mut triangles = [0; MESH_LODS];
 			let (lower, upper) = lods[0].mesh.bounds();
 			for (lod, built_lod) in lods.iter().enumerate() {
 				let base = vertices.len() as u32 - vertex_offset;
 				ranges[lod] = IndexRange { first: indices.len() as u32, count: built_lod.mesh.indices.len() as u32 };
-				triangles[lod] = built_lod.mesh.triangle_count();
 				indices.extend(built_lod.mesh.indices.iter().map(|index| index + base));
 				vertices.extend_from_slice(&built_lod.mesh.vertices);
 			}
@@ -130,7 +120,6 @@ impl FloraLibrary {
 				crown_centre,
 				crown_radius,
 				trunk: lods[0].trunk.clone(),
-				triangles,
 			});
 		}
 
@@ -139,13 +128,8 @@ impl FloraLibrary {
 			indices.extend(list);
 			range
 		};
-		let grass_near = GrassLayout { blades: GRASS_NEAR.0, segments: GRASS_NEAR.1, range: section(grass_indices(GRASS_NEAR.0, GRASS_NEAR.1)) };
-		let grass_far = GrassLayout { blades: GRASS_FAR.0, segments: GRASS_FAR.1, range: section(grass_indices(GRASS_FAR.0, GRASS_FAR.1)) };
-		let quad = section(vec![0, 1, 2, 2, 1, 3]);
-		Self { models, vertices, indices, grass_near, grass_far, quad }
-	}
-
-	pub fn model_index(&self, name: &str) -> Option<usize> {
-		self.models.iter().position(|model| model.spec.name == name)
+		let grass_near = section(grass_indices(GRASS_NEAR.0, GRASS_NEAR.1));
+		let grass_far = section(grass_indices(GRASS_FAR.0, GRASS_FAR.1));
+		Self { models, vertices, indices, grass_near, grass_far }
 	}
 }
