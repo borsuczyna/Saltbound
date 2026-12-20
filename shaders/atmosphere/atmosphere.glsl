@@ -261,7 +261,13 @@ vec3 atmoRayDir(vec2 uv) {
 // PUBLIC lookups
 // ---------------------------------------------------------------------------------------------
 vec3 atmoSkyRadiance(vec3 dir) {
-    return texture(uSkyView, atmoSkyViewUV(dir, atmoCamAlt())).rgb * G.sunIrr.rgb;
+    vec3 daylight = textureLod(uSkyView, atmoSkyViewUV(dir, atmoCamAlt()), 0.0).rgb;
+    float night = 1.0 - smoothstep(-0.20, -0.035, G.sunDir.y);
+    float moon = max(dot(-G.sunDir.xyz,dir),0.0);
+    // Broad moonlit sky is projected into the existing SH lighting field.
+    vec3 fill = mix(vec3(0.005,0.008,0.015), vec3(0.0013,0.0025,0.006), clamp(dir.y,0.0,1.0));
+    fill += vec3(0.016,0.022,0.032) * pow(moon,48.0);
+    return daylight * G.sunIrr.rgb * G.environment.y + fill * night * G.environment.x;
 }
 
 vec3 atmoSunDisk(vec3 dir) {

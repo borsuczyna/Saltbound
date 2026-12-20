@@ -1,0 +1,144 @@
+//! Modal, mouse-driven editor. All coordinates use physical window pixels.
+use imgui::{Condition, Context, StyleColor};
+use crate::{config::SimSettings, game::Game};
+
+pub struct Panel {
+	pub context: Context,
+	pub open: bool,
+	pub cursor: [f32;2],
+	pub resume_capture: bool,
+	confirm: bool,
+}
+
+impl Panel {
+	pub fn new(scale: f32) -> Self {
+		let mut context = Context::create();
+		context.set_ini_filename(None);
+		let scale = scale.clamp(1.0,2.0);
+		context.io_mut().font_global_scale = scale;
+		let style = context.style_mut();
+		style.window_rounding = 9.0;
+		style.frame_rounding = 4.0;
+		style.window_padding = [16.0,14.0];
+		style.frame_padding = [7.0,5.0];
+		style.item_spacing = [8.0,8.0];
+		style.scale_all_sizes(scale);
+		style[StyleColor::WindowBg] = [0.035,0.065,0.087,0.97];
+		style[StyleColor::TitleBgActive] = [0.05,0.20,0.23,1.0];
+		style[StyleColor::SliderGrab] = [0.31,0.84,0.77,1.0];
+		style[StyleColor::CheckMark] = [0.31,0.84,0.77,1.0];
+		style[StyleColor::TabActive] = [0.08,0.36,0.37,1.0];
+		Self { context, cursor: [-1.0,-1.0], open:false, resume_capture:false, confirm:false }
+	}
+
+	pub fn release(&mut self) {
+		self.confirm = false;
+		let io = self.context.io_mut();
+		io.add_mouse_button_event(imgui::MouseButton::Left,false);
+		io.add_mouse_button_event(imgui::MouseButton::Right,false);
+		io.add_mouse_button_event(imgui::MouseButton::Middle,false);
+	}
+
+	pub fn build(&mut self, size: [f32;2], dt: f32, game: &mut Game, sim: &mut SimSettings) -> bool {
+		let io = self.context.io_mut();
+		io.display_size = size;
+		io.delta_time = dt.max(0.0001);
+		let scale = io.font_global_scale;
+		let ui = self.context.frame();
+		let mut regenerate = false;
+		let e = &mut game.environment;
+		let mins = (e.hour*60.0).floor() as u32 % 1440;
+		let width = (432.0*scale).min((size[0]-24.0).max(80.0));
+		let height = (610.0*scale).min((size[1]-24.0).max(80.0));
+		ui.window("Saltbound   /   Environment")
+			.position([12.0,12.0],Condition::Always)
+			.size([width,height],Condition::Always)
+			.movable(false).resizable(false).collapsible(false).build(|| {
+			ui.text_colored([0.49,0.92,0.84,1.0],format!("{:02}:{:02}    Sun {:+.1} deg    {:.0} fps",
+				mins/60,mins%60,e.sun().y.asin().to_degrees(),ui.io().framerate));
+			ui.text_disabled("Tab to return to the island");
+			ui.separator();
+			let _width = ui.push_item_width(width*0.52);
+			if let Some(_tabs) = ui.tab_bar("Environment tabs") {
+				if let Some(_tab) = ui.tab_item("Sky") {
+					ui.checkbox("Run 24h cycle",&mut e.running);
+					if ui.slider("Hour",0.0,23.999,&mut e.hour) { e.running = false; }
+					for (i,(label,h)) in [("Dawn",6.0),("Noon",12.0),("Sunset",17.75),("Night",0.0)].iter().enumerate() {
+						if i>0 { ui.same_line(); }
+						if ui.button(*label) { e.hour=*h; e.running=false; }
+					}
+					ui.slider("Minutes per day",1.0,180.0,&mut e.minutes_per_day);
+					ui.slider("East bearing",0.0,360.0,&mut e.bearing);
+					ui.separator();
+					ui.slider("Solar power",0.0,30.0,&mut e.sunlight);
+					ui.slider("Sky intensity",0.0,2.5,&mut e.sky);
+					ui.slider("Moonlight",0.0,5.0,&mut e.moonlight);
+					ui.text_disabled("Scrubbing the clock pauses the cycle.");
+				}
+				if let Some(_tab) = ui.tab_item("Waves") {
+					for (i,(label,a,p,c)) in [("Calm",0.06,6.0,0.2),("Swell",0.34,4.6,1.0),("Rough",0.56,3.8,1.5)].iter().enumerate() {
+						if i>0 { ui.same_line(); }
+						if ui.button(*label) { sim.swell_amplitude=*a; sim.swell_period=*p; e.cross_sea=*c; }
+					}
+					ui.slider("Amplitude (m)",0.0,0.65,&mut sim.swell_amplitude);
+					ui.slider("Period (s)",2.5,10.0,&mut sim.swell_period);
+					ui.slider("Direction offset",-180.0,180.0,&mut e.swell_angle);
+					ui.slider("Cross sea",0.0,2.0,&mut e.cross_sea);
+					ui.slider("Boundary drive",0.1,5.0,&mut sim.boundary_strength);
+					ui.slider("Water drag",0.0,0.15,&mut sim.water_drag);
+					ui.slider("Bed friction",0.005,0.08,&mut sim.manning_roughness);
+					ui.separator();
+					ui.slider("Foam production",0.0,3.5,&mut sim.foam_gain);
+					ui.slider("Foam decay",0.05,2.5,&mut sim.foam_decay);
+					ui.text_wrapped("New waves travel from the edge of the simulation. Allow time for them to reach the beach.");
+				}
+				if let Some(_tab) = ui.tab_item("Light") {
+					ui.checkbox("Cached diffuse RTGI",&mut game.path_trace);
+					if game.path_trace { ui.checkbox("Glossy rays (expensive)",&mut game.glossy_rays); }
+					ui.checkbox("Shoreline rock",&mut game.rock);
+					ui.separator();
+					ui.checkbox("Manual exposure",&mut game.fixed_exposure);
+					if game.fixed_exposure { ui.slider("Exposure",0.01,6.0,&mut game.exposure); }
+					else { ui.text(format!("Auto exposure  {:.3}",game.exposure)); }
+					ui.slider("Bloom",0.0,0.35,&mut e.bloom);
+					ui.slider("Vignette",0.0,0.6,&mut e.vignette);
+					if ui.button("Reset lighting") {
+						e.sunlight=12.0; e.sky=1.0; e.moonlight=1.0; e.bloom=0.05; e.vignette=0.15;
+						game.fixed_exposure=false;
+					}
+				}
+				if let Some(_tab) = ui.tab_item("Sand") {
+					ui.slider("Brush (m)",0.25,3.0,&mut game.brush_radius);
+					ui.slider("Avalanche rate",0.01,0.20,&mut sim.avalanche_rate);
+					ui.slider("Erosion",0.0,0.6,&mut sim.erode_rate);
+					ui.slider("Deposition",0.0,4.0,&mut sim.deposit_rate);
+					ui.slider("Wetting",0.1,5.0,&mut sim.wet_rate);
+					ui.slider("Evaporation",0.0,0.10,&mut sim.evaporation_rate);
+					ui.slider("Infiltration",0.0,0.01,&mut sim.infiltration_rate);
+					ui.separator();
+					if ui.button("Reset sand and wave settings") {
+						*sim=SimSettings::default(); e.swell_angle=0.0; e.cross_sea=1.0; game.brush_radius=0.7;
+					}
+					if self.confirm {
+						ui.text_wrapped("Replace this island and discard terrain edits?");
+						if ui.button("Regenerate") { regenerate=true; self.confirm=false; }
+						ui.same_line();
+						if ui.button("Cancel") { self.confirm=false; }
+					} else if ui.button("New island...") { self.confirm=true; }
+				}
+				if let Some(_tab) = ui.tab_item("View") {
+					ui.checkbox("Fly mode",&mut game.player.fly_mode);
+					ui.checkbox("Show HUD",&mut e.hud);
+					ui.checkbox("Title statistics",&mut game.show_stats);
+					let mut fov=game.camera.fov_y.to_degrees();
+					if ui.slider("Vertical FOV",40.0,100.0,&mut fov) { game.camera.fov_y=fov.to_radians(); }
+					ui.separator();
+					for (mode,label) in [(0,"Final image"),(1,"Moisture"),(2,"Water depth"),(3,"Disturbance"),(4,"Normals"),(5,"FFT ocean only"),(7,"Wave elevation"),(8,"Flow and foam"),(9,"Foam and RTGI tiles")] {
+						ui.radio_button(label,&mut game.debug_mode,mode);
+					}
+				}
+			}
+		});
+		regenerate
+	}
+}

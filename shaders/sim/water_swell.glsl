@@ -13,6 +13,9 @@ float boundaryWeight(vec2 xz) {
 // Returns (eta, qx, qz). Suppress waves leaving the domain so the far side
 // absorbs outgoing energy instead of driving it back towards the beach.
 vec3 swellTrain(vec2 xz, vec2 outward, vec2 direction, float omega, float t, float phase) {
+	float angleOffset = G.environment.z;
+	float cs = cos(angleOffset), sn = sin(angleOffset);
+	direction = mat2(cs,sn,-sn,cs) * direction;
 	float incoming = smoothstep(-0.15, 0.45, -dot(outward, direction));
 	// Shorter components lag on the shelf. Keep the discharge and the
 	// phase in sync using a shallow-to-deep dispersion approximation.
@@ -31,7 +34,7 @@ vec3 swellState(vec2 xz, float amplitude, float period, float time) {
 	vec3 waves = 0.65 * swellTrain(xz, outward, vec2(0.8, -0.6), omega, time, 0.0);
 	waves += 0.32 * swellTrain(xz, outward, vec2(0.96, -0.28), 1.21 * omega, time, 1.3);
 	waves += 0.21 * swellTrain(xz, outward, vec2(0.6, -0.8), 1.57 * omega, time, 2.5);
-	waves += 0.26 * swellTrain(xz, outward, vec2(-0.8, 0.6), 1.35 * omega, time, 0.7);
+	waves += G.environment.w * 0.26 * swellTrain(xz, outward, vec2(-0.8, 0.6), 1.35 * omega, time, 0.7);
 	return amplitude * waves;
 }
 

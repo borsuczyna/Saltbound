@@ -18,6 +18,7 @@ layout(set=0, binding=0, std140) uniform Globals {
     vec4 misc;       // x = debug mode, y = jitter.x (ndc), z = jitter.y (ndc), w = water surface Y at camera
     vec4 tracing;    // x = cached RTGI, y = optional glossy paths
     vec4 rock;       // xyz = optional reference boulder centre, w = enabled
+    vec4 environment; // moon power, sky intensity, swell rotation (rad), cross sea
 } G;
 
 layout(push_constant) uniform PC { vec4 p0; vec4 p1; vec4 p2; vec4 p3; } pc;

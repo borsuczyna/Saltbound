@@ -72,7 +72,7 @@ PathHit ptIntersect(vec3 o, vec3 d, bool water) {
 }
 
 vec3 ptSky(vec3 d) {
-	return textureLod(uSkyView,atmoSkyViewUV(d,atmoCamAlt()),0.0).rgb * G.sunIrr.rgb;
+	return atmoSkyRadiance(d);
 }
 
 vec3 ptStoneColor(vec3 p) {

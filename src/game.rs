@@ -27,10 +27,9 @@ pub struct Game {
 	pub inventory: Inventory,
 	pub brush_radius: f32,
 	left_action: Option<ToolMode>,
-	pub sun_elevation: f32,
-	pub sun_azimuth_direction: Vec2,
+	pub environment: crate::environment::Environment,
 	pub exposure: f32,
-	fixed_exposure: bool,
+	pub fixed_exposure: bool,
 	pub debug_mode: u32,
 	pub path_trace: bool,
 	pub glossy_rays: bool,
@@ -88,8 +87,7 @@ impl Game {
 			inventory: Inventory::new(CARRY_CAPACITY),
 			brush_radius: 0.7,
 			left_action: None,
-			sun_elevation: sun_degrees.to_radians(),
-			sun_azimuth_direction: sun_direction,
+			environment: crate::environment::Environment::new(sun_degrees, sun_direction),
 			exposure: args.exposure.unwrap_or(0.35),
 			fixed_exposure: args.exposure.is_some(),
 			debug_mode: args.debug_mode,
@@ -116,16 +114,6 @@ impl Game {
 			p += direction * 0.25;
 		}
 		Vec3::new(p.x, island.height(p) + 0.16, p.y)
-	}
-
-	pub fn sun_direction(&self) -> Vec3 {
-		let horizontal = self.sun_elevation.cos();
-		Vec3::new(
-			self.sun_azimuth_direction.x * horizontal,
-			self.sun_elevation.sin(),
-			self.sun_azimuth_direction.y * horizontal,
-		)
-		.normalize()
 	}
 
 	/// Applies feedback from the GPU (sand removed, CPU terrain mirror, exposure).
@@ -160,25 +148,11 @@ impl Game {
 		if input.just_pressed(KeyCode::KeyF) {
 			self.player.fly_mode = !self.player.fly_mode;
 		}
-		if input.held(KeyCode::KeyT) {
-			self.sun_elevation = (self.sun_elevation + dt * 0.15).min(1.45);
+		let scrub = input.held(KeyCode::KeyT) as i32 - input.held(KeyCode::KeyY) as i32;
+		if scrub != 0 {
+			self.environment.running = false;
+			self.environment.hour = (self.environment.hour + scrub as f32 * dt * 0.6).rem_euclid(24.0);
 		}
-		if input.held(KeyCode::KeyY) {
-			self.sun_elevation = (self.sun_elevation - dt * 0.15).max(-0.1);
-		}
-		if input.just_pressed(KeyCode::F2) {
-			self.debug_mode = (self.debug_mode + 1) % 6;
-		}
-		if input.just_pressed(KeyCode::F6) {
-			self.path_trace = !self.path_trace;
-		}
-		if input.just_pressed(KeyCode::F7) {
-			self.rock = !self.rock;
-		}
-		if input.just_pressed(KeyCode::F3) {
-			self.show_stats = !self.show_stats;
-		}
-
 		self.player.update(input, &self.camera, &self.field, dt);
 		self.camera.position = self.player.eye_position();
 	}
@@ -283,7 +257,8 @@ impl Game {
 			camera_position: eye,
 			time: self.time,
 			dt,
-			sun_direction: self.sun_direction(),
+			sun_direction: self.environment.sun(),
+			environment: self.environment,
 			underwater,
 			exposure: self.exposure,
 			debug_mode: self.debug_mode,
@@ -293,7 +268,7 @@ impl Game {
 			tool,
 			sand_fill: self.inventory.fill_fraction(),
 			hud_dim: !mouse_captured,
-			show_hud: true,
+			show_hud: self.environment.hud,
 			window_center: Vec2::new(self.player.feet.x, self.player.feet.z),
 			surface_height: surface.unwrap_or(0.0),
 		}

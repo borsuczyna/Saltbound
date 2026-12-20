@@ -35,6 +35,7 @@ const fn parse_stamp(text: &str) -> u64 {
 struct Running {
 	window: Arc<Window>,
 	renderer: Renderer,
+	panel: crate::panel::Panel,
 	game: Game,
 	island: Island,
 	last_frame: Instant,
@@ -71,7 +72,7 @@ impl App {
 		let resolution = self.args.quality.sim_resolution();
 		let island = Island::new(IslandParams { seed: self.args.seed, domain_size: DOMAIN_SIZE, ..Default::default() });
 		let terrain = island.generate(resolution as usize);
-		let renderer = Renderer::new(
+		let mut renderer = Renderer::new(
 			&window,
 			self.args.validation,
 			resolution,
@@ -86,9 +87,12 @@ impl App {
 			game_args.preset = Some(crate::preset::PRESETS[0].name.to_string());
 		}
 		let game = Game::new(&island, field, &game_args);
+		let mut panel = crate::panel::Panel::new(window.scale_factor() as f32);
+		renderer.init_overlay(&mut panel.context);
 		Running {
 			window,
 			renderer,
+			panel,
 			game,
 			island,
 			last_frame: Instant::now(),
@@ -123,7 +127,8 @@ impl App {
 			running.last_frame = now;
 			return;
 		}
-		let mut dt = (now - running.last_frame).as_secs_f32().min(1.0 / 30.0);
+		let elapsed = (now - running.last_frame).as_secs_f32().min(0.25);
+		let mut dt = elapsed.min(1.0 / 30.0);
 		if self.args.screenshot.is_some() || self.args.shoot_all.is_some() {
 			// Deterministic simulation for comparable screenshots.
 			dt = 1.0 / 60.0;
@@ -137,7 +142,10 @@ impl App {
 				self.exit_requested = true;
 			}
 		}
-		if self.input.just_pressed(KeyCode::F5) {
+		let regenerate = running.panel.open && running.panel.build(
+			[size.width as f32,size.height as f32], elapsed, &mut running.game, &mut running.renderer.simulation.settings,
+		);
+		if regenerate {
 			let seed = running.game.frame.wrapping_add(self.args.seed).wrapping_mul(2654435761);
 			running.island = Island::new(IslandParams { seed, domain_size: DOMAIN_SIZE, ..Default::default() });
 			let terrain = running.island.generate(running.renderer.resolution as usize);
@@ -146,10 +154,12 @@ impl App {
 			running.game.field = HeightField::new(running.renderer.resolution as usize, DOMAIN_SIZE, terrain);
 		}
 
+		running.game.environment.advance(elapsed);
 		running.game.update(&self.input, dt, running.mouse_captured);
 		let aspect = size.width as f32 / size.height as f32;
 		let frame_input = running.game.frame_input(&self.input, dt, running.mouse_captured, aspect);
-		let feedback = running.renderer.render(&frame_input);
+		let gui = if running.panel.open { Some(running.panel.context.render()) } else { None };
+		let feedback = running.renderer.render(&frame_input,gui);
 		running.game.apply_feedback(&feedback);
 		self.input.end_frame();
 
@@ -164,7 +174,7 @@ impl App {
 					fps,
 					1000.0 / fps,
 					running.game.inventory.fill_fraction() * 100.0,
-					running.game.sun_elevation.to_degrees(),
+					running.game.environment.sun().y.asin().to_degrees(),
 					running.game.exposure,
 					running.game.debug_mode,
 					if running.game.path_trace { "on" } else { "off" },
@@ -242,15 +252,53 @@ impl ApplicationHandler for App {
 			}
 			WindowEvent::KeyboardInput { event, .. } => {
 				if let PhysicalKey::Code(code) = event.physical_key {
+					if let Some(r) = self.running.as_mut() {
+						if code == KeyCode::Tab || (r.panel.open && code == KeyCode::Escape) {
+							if event.state == ElementState::Pressed && !event.repeat {
+								self.input = Input::default();
+								if r.panel.open {
+									r.panel.release();
+									r.panel.open = false;
+									let capture = r.panel.resume_capture;
+									Self::set_capture(r,capture);
+								} else {
+									r.panel.resume_capture = r.mouse_captured;
+									r.panel.open = true;
+								r.panel.context.io_mut().add_mouse_pos_event(r.panel.cursor);
+									Self::set_capture(r,false);
+								}
+							}
+							return;
+						}
+						if r.panel.open { return; }
+					}
 					match event.state {
 						ElementState::Pressed => self.input.key_down(code),
 						ElementState::Released => self.input.key_up(code),
 					}
 				}
 			}
+			WindowEvent::CursorMoved { position, .. } => {
+				if let Some(r) = self.running.as_mut() {
+					r.panel.cursor = [position.x as f32,position.y as f32];
+					if r.panel.open {
+						r.panel.context.io_mut().add_mouse_pos_event(r.panel.cursor);
+					}
+				}
+			}
 			WindowEvent::MouseInput { state, button, .. } => {
 				let down = state == ElementState::Pressed;
 				if let Some(running) = self.running.as_mut() {
+					if running.panel.open {
+						let b = match button {
+							winit::event::MouseButton::Left => imgui::MouseButton::Left,
+							winit::event::MouseButton::Middle => imgui::MouseButton::Middle,
+							winit::event::MouseButton::Right => imgui::MouseButton::Right,
+							_ => return,
+						};
+						running.panel.context.io_mut().add_mouse_button_event(b,down);
+						return;
+					}
 					if down && !running.mouse_captured {
 						Self::set_capture(running, true);
 						return;
@@ -259,12 +307,22 @@ impl ApplicationHandler for App {
 				self.input.button(button, down);
 			}
 			WindowEvent::MouseWheel { delta, .. } => {
-				self.input.wheel += match delta {
+				let wheel = match delta {
 					MouseScrollDelta::LineDelta(_, y) => y,
 					MouseScrollDelta::PixelDelta(position) => position.y as f32 / 40.0,
 				};
+				if let Some(r) = self.running.as_mut().filter(|r| r.panel.open) {
+					r.panel.context.io_mut().add_mouse_wheel_event([0.0,wheel]);
+				} else { self.input.wheel += wheel; }
 			}
-			WindowEvent::Focused(false) => self.input.clear_held(),
+			WindowEvent::Focused(false) => {
+				self.input = Input::default();
+				if let Some(r) = self.running.as_mut() {
+					r.panel.resume_capture = false;
+					r.panel.release();
+					Self::set_capture(r,false);
+				}
+			}
 			WindowEvent::RedrawRequested => {
 				self.frame();
 				self.shoot_all_step();
