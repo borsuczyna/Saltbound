@@ -8,6 +8,7 @@ pub enum ToolMode {
 	Dig = 1,
 	Deposit = 2,
 	Push = 3,
+	Grab = 4,
 }
 
 /// One frame's tool application, handed to the GPU solver.
@@ -16,7 +17,7 @@ pub struct ToolCommand {
 	pub mode: ToolMode,
 	pub center: Vec2,
 	pub radius: f32,
-	/// Dig depth (m), deposit peak height (m) or push depth (m) for this frame.
+	/// Dig depth (m), deposit peak height (m) push depth (m), or grab hit flag.
 	pub amount: f32,
 	pub direction: Vec2,
 }

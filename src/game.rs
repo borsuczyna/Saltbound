@@ -26,6 +26,7 @@ pub struct Game {
 	pub field: HeightField,
 	pub inventory: Inventory,
 	pub brush_radius: f32,
+	left_action: Option<ToolMode>,
 	pub sun_elevation: f32,
 	pub sun_azimuth_direction: Vec2,
 	pub exposure: f32,
@@ -82,6 +83,7 @@ impl Game {
 			field,
 			inventory: Inventory::new(CARRY_CAPACITY),
 			brush_radius: 0.7,
+			left_action: None,
 			sun_elevation: sun_degrees.to_radians(),
 			sun_azimuth_direction: sun_direction,
 			exposure: args.exposure.unwrap_or(0.35),
@@ -184,7 +186,27 @@ impl Game {
 		let scripted = |name: &str| {
 			self.script_tool.as_deref() == Some(name) && self.frame > 5
 		};
-		let dig = (mouse_captured && input.mouse_held(MouseButton::Left)) || scripted("dig");
+		let left = mouse_captured && input.mouse_held(MouseButton::Left);
+		// Choose once per press. Sprinting while carrying must not drop the scoop.
+		if !left {
+			self.left_action = None;
+		} else if self.left_action.is_none() {
+			let shift = input.held(KeyCode::ShiftLeft) || input.held(KeyCode::ShiftRight);
+			self.left_action = Some(if shift { ToolMode::Dig } else { ToolMode::Grab });
+		}
+		let scripted_grab = scripted("grab") && self.frame < 120;
+		if self.left_action == Some(ToolMode::Grab) || scripted_grab {
+			// Keep holding even when the reticle moves off the island.
+			let hit = self.raycast_sand().filter(|p| p.distance(self.camera.position) <= 5.0);
+			return ToolCommand {
+				mode: ToolMode::Grab,
+				center: hit.map_or(Vec2::ZERO, |p| Vec2::new(p.x, p.z)),
+				radius: (self.brush_radius * 0.36).clamp(0.18, 0.36),
+				amount: if hit.is_some() { 1.0 } else { 0.0 },
+				direction: Vec2::ZERO,
+			};
+		}
+		let dig = self.left_action == Some(ToolMode::Dig) || scripted("dig");
 		let deposit = (mouse_captured && input.mouse_held(MouseButton::Right)) || scripted("deposit");
 		let push = (mouse_captured && input.mouse_held(MouseButton::Middle)) || scripted("push");
 		if !(dig || deposit || push) {

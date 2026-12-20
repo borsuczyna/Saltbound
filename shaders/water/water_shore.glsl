@@ -38,17 +38,37 @@ vec2 shoreSimSlope(vec2 uv) {
 	return clamp(vec2(east - west, north - south) / (2.0 * G.sim.z), vec2(-1.0), vec2(1.0));
 }
 
-vec3 shoreSurfaceNormal(vec2 xz, vec2 uv, float distanceToCamera, float simWeight, float depth) {
-	if (simWeight <= 0.0) {
-		return waterSurfaceNormal(xz, uv, distanceToCamera, 0.0, depth);
-	}
+// Capillary-gravity ripples riding the local current. Use the same
+// filtered cutoff for the displaced normal and its unresolved variance.
+vec2 windRipple(vec2 p, vec2 flow, float footprint, float time, float exposure) {
+	const vec3 k = vec3(34.0, 65.0, 112.0);
+	vec3 phase = vec3(dot(p, vec2(0.80,-0.60)), dot(p, vec2(0.96,-0.28)),
+			dot(p, vec2(0.28,-0.96)));
+	vec3 doppler = vec3(dot(flow, vec2(0.80,-0.60)), dot(flow, vec2(0.96,-0.28)),
+			dot(flow, vec2(0.28,-0.96)));
+	vec3 omega = sqrt(9.81 * k + 0.000074 * k * k * k);
+	// Bound flow distortion during reversals. The crest itself follows the solver.
+	vec3 waves = cos(k * (phase - 0.035 * doppler) - omega * time + vec3(0.0,2.1,4.7));
+	vec3 weight = 1.0 - smoothstep(vec3(0.65), vec3(2.6), footprint * k);
+	vec3 amplitude = vec3(0.014, 0.010, 0.007);
+	vec3 slope = waves * weight * amplitude;
+	gOceanSlopeVariance += 0.5 * exposure * exposure * dot(amplitude * amplitude, vec3(1.0) - weight * weight);
+	return vec2(0.8,-0.6) * slope.x + vec2(0.96,-0.28) * slope.y + vec2(0.28,-0.96) * slope.z;
+}
 
-	vec2 oceanSlope = waterSlopeFromNormal(waterSurfaceNormal(xz, uv, distanceToCamera, 0.0, depth));
+vec3 shoreSurfaceNormal(vec2 xz, vec2 uv, float distanceToCamera, float simWeight, float depth) {
+	float footprint = max(length(dFdx(xz)), length(dFdy(xz)));
+	vec3 windNormal = waterSurfaceNormal(xz, uv, distanceToCamera, 0.0, depth);
+	if (simWeight <= 0.0) return windNormal;
+	vec2 oceanSlope = waterSlopeFromNormal(windNormal);
 	// Retain wind ripples on the shelf, let the thinnest film settle.
 	float shallowDamping = mix(0.08, 0.62, smoothstep(0.012, 0.42, depth));
 	float detailScale = mix(1.0, shallowDamping, simWeight);
 	gOceanSlopeVariance *= detailScale * detailScale;
-	vec2 slope = oceanSlope * detailScale + shoreSimSlope(uv) * simWeight;
+	vec2 flow = textureLod(uW, uv, 0.0).gb;
+	float exposure = smoothstep(0.015, 0.23, depth) * simWeight;
+	vec2 ripples = windRipple(xz, flow, footprint, G.camPos.w, exposure);
+	vec2 slope = oceanSlope * detailScale + shoreSimSlope(uv) * simWeight + exposure * ripples;
 	return normalize(vec3(-slope.x, 1.0, -slope.y));
 }
 

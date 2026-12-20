@@ -41,7 +41,11 @@ layout(set=0, binding=15) uniform sampler2DArray uOceanNorm;
 
 // ---- Terrain / sand state (ping-pong) ----
 // T: r = sand surface height (m), g = moisture [0,1], b = disturbance/compaction [0,1], a = bedrock height (m, undiggable)
+#ifdef UPDATE_HANDFUL
+layout(set=0, binding=20, rgba32f) coherent uniform image2D iTsrc;
+#else
 layout(set=0, binding=20, rgba32f) uniform image2D iTsrc;
+#endif
 layout(set=0, binding=21, rgba32f) uniform image2D iTdst;
 layout(set=0, binding=22) uniform sampler2D uT;          // sampled view of Tsrc
 // W: r = water depth (m), g = vel x (m/s), b = vel z (m/s), a = unused

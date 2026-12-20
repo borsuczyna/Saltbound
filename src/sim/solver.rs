@@ -17,6 +17,7 @@ const SPIN_UP_SECONDS: f32 = 20.0;
 struct Pipelines {
 	avalanche: vk::Pipeline,
 	tool: vk::Pipeline,
+	handful: vk::Pipeline,
 	flux: vk::Pipeline,
 	water_update: vk::Pipeline,
 	erosion: vk::Pipeline,
@@ -62,6 +63,7 @@ impl Simulation {
 		let pipelines = Pipelines {
 			avalanche: make("sand_avalanche.comp"),
 			tool: make("sand_tool.comp"),
+			handful: make("handful.comp"),
 			flux: make("water_flux.comp"),
 			water_update: make("water_update.comp"),
 			erosion: make("sand_erosion.comp"),
@@ -91,7 +93,16 @@ impl Simulation {
 		let settings = self.settings;
 		let pipelines = &self.pipelines;
 
-		if tool.mode != ToolMode::None {
+		// One workgroup handles pickup, flight and landing, including frames
+		// where the button is up. No CPU readback or inventory counter.
+		let grab = tool.mode == ToolMode::Grab;
+		let hand = push(
+			[tool.center.x, tool.center.y, tool.radius, if grab { 1.0 } else { 0.0 }],
+			[frame_dt, tool.amount, 0.0, 0.0],
+		);
+		dispatcher.compute_default(pipelines.handful, self.parity.variant(), &hand, [1, 1, 1]);
+
+		if !grab && tool.mode != ToolMode::None {
 			let constants = push(
 				[tool.center.x, tool.center.y, tool.radius, tool.mode as u32 as f32],
 				[tool.amount, tool.direction.x, tool.direction.y, (tool.radius * 1.4 / self.cell_size).round()],
@@ -158,6 +169,7 @@ impl Simulation {
 		for pipeline in [
 			pipelines.avalanche,
 			pipelines.tool,
+			pipelines.handful,
 			pipelines.flux,
 			pipelines.water_update,
 			pipelines.erosion,

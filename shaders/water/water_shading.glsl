@@ -4,6 +4,7 @@
 #define WATER_SHADING_GLSL
 
 #include "water_surface.glsl"
+#include "handful.glsl"
 #include "water_reflection.glsl"
 #include "water_refraction.glsl"
 #include "water_underwater.glsl"
@@ -44,7 +45,8 @@ vec3 waterShadeFromAbove(WaterSurfaceInput surface, out vec3 bedTerm) {
 
 	vec3 reflection = waterReflectedRadiance(surface);
 	float alpha = waterGlitterRoughness(surface.distanceToCamera, surface.depth);
-	vec3 glitter = waterSunGlitter(surface.normal, surface.viewDir, alpha);
+	vec3 glitter = waterSunGlitter(surface.normal, surface.viewDir, alpha)
+			* scoopVisibility(surface.position, G.sunDir.xyz);
 
 	float transmission = 1.0 - fresnel;
 	bedTerm = refraction.bedColor * transmission;

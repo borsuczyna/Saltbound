@@ -58,7 +58,8 @@ SandSurface buildSandSurface(SandField field, vec2 worldXZ, float footprint, flo
 	// Smooth sheen follows the last inundation, not the water table.
 	// Once the free surface covers the bed it owns the interface reflection.
 	float wash = textureLod(uFoam, worldToUv(worldXZ), 0.0).b;
-	float sheen = smoothstep(0.14, 0.95, wash - 0.11 * micro.filmBreak);
+	float mottling = sandBandNoise(worldXZ, 0.085, footprint, 8.0);
+	float sheen = smoothstep(0.14, 0.95, wash - 0.11 * micro.filmBreak + 0.10 * mottling);
 	float exposed = 1.0 - smoothstep(0.0012, 0.010, field.waterDepth);
 	film = max(film, sheen) * exposed;
 
@@ -76,12 +77,17 @@ SandSurface buildSandSurface(SandField field, vec2 worldXZ, float footprint, flo
 
 	// Wet sand is darker AND more saturated (albedo raised to a power); grain contrast softens a little.
 	vec3 dry = dryBaseColor(field, worldXZ);
+	// Fine, warm mineral speckles remain readable between the grain and dune scales.
+	float minerals = sandBandNoise(worldXZ, 0.026, fineFootprint, 2.0);
+	dry *= vec3(1.0, 0.965, 0.91) * exp(0.13 * minerals + 0.09 * mottling);
 	// Keep the mineral colours visible through the retreating film.
 	vec3 wet = dry * mix(1.0, 0.72, damp) * mix(1.0, 0.81, saturated);
 	wet *= mix(vec3(1.0), vec3(1.0, 0.97, 0.93), damp);
-	float contrastKeep = mix(1.0, 0.9, damp);
+	float contrastKeep = mix(1.14, 0.87, damp);
 	float shade = 1.0 + (micro.shade - 1.0) * contrastKeep;
-	surface.albedo = wet * shade;
+	// Freshly exposed sand dries back towards the undisturbed beach colour.
+	float cut = field.disturbance * (1.0 - film);
+	surface.albedo = wet * shade * mix(1.0, 0.87 + 0.07 * minerals, cut);
 
 	float roughness = mix(DRY_ROUGHNESS, DAMP_ROUGHNESS, damp);
 	roughness = mix(roughness, SATURATED_ROUGHNESS, saturated);

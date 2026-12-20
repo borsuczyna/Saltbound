@@ -14,7 +14,7 @@ cargo run --release
 or `run.bat`. Shaders in `shaders/**` are compiled to SPIR-V by `build.rs` on every build.
 
 Options: `--quality low|medium|high|ultra`, `--seed N`, `--validation`, `--no-validation`,
-`--screenshot out.png --frames 240 --pos x,y,z --look yawDeg,pitchDeg --sun elevationDeg --exposure e --tool dig|deposit|push --fly --debug 0..4`.
+`--screenshot out.png --frames 240 --pos x,y,z --look yawDeg,pitchDeg --sun elevationDeg --exposure e --tool dig|deposit|push|grab --fly --debug 0..4`.
 
 ## Controls
 
@@ -22,7 +22,8 @@ Options: `--quality low|medium|high|ultra`, `--seed N`, `--validation`, `--no-va
 |---|---|
 | WASD / mouse | move / look |
 | Shift, Space, Ctrl | sprint, jump / swim up, crouch / swim down |
-| Left mouse | dig sand (carried volume shown by the bar at the bottom) |
+| Hold left mouse | lift one scoop within 5 m, move it with the camera, release to drop or flick to throw |
+| Shift + left mouse | dig into inventory (bottom bar) |
 | Right mouse | deposit carried sand |
 | Middle mouse | push / bulldoze sand |
 | Mouse wheel | brush radius |

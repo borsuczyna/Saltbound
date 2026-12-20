@@ -20,13 +20,15 @@ float windRippleProfile(SandField field, vec2 position, float wavelength, float 
 	float across = dot(position, crestDirection);
 
 	// Phase warp bends crests, varies local wavelength and creates bifurcations.
-	float warp = 0.9 * sandGradientNoise(position / 0.6 + seed) + 0.4 * sandGradientNoise(position / (wavelength * 2.6) + seed * 2.0);
+	float warp = 1.2 * sandGradientNoise(position / 3.2 + seed)
+			+ 0.27 * sandGradientNoise(position / 0.82 + seed * 2.0)
+			+ 0.06 * sandGradientNoise(position / 0.29 + seed);
 	float phase = along / wavelength + warp;
 
 	// Continuity: elongated along the crest, short across it, so crests start and stop.
 	float continuity = sandGradientNoise(vec2(across / (wavelength * 6.0), phase * 0.9) + seed * 5.0);
 	float breakup = smoothstep(-0.55, 0.35, continuity);
-	float strength = 0.55 + 0.45 * sandGradientNoise(vec2(across / (wavelength * 14.0), along / (wavelength * 9.0)) + seed * 9.0);
+	float strength = 0.72 + 0.28 * sandGradientNoise(vec2(across / (wavelength * 14.0), along / (wavelength * 9.0)) + seed * 9.0);
 
 	float angle = 6.2831853 * phase;
 	float profile = (sin(angle) + 0.3 * sin(2.0 * angle + 0.7)) * 0.78;
@@ -62,7 +64,7 @@ float sandChannelDepth(vec2 position, float cutoff) {
 	float line = abs(sandGradientNoise(stretched + 71.0));
 	float region = smoothstep(0.0, 0.45, sandGradientNoise(position / 8.0 + 33.0));
 
-	return (1.0 - smoothstep(0.0, 0.07, line)) * region * fade;
+	return (1.0 - smoothstep(0.0, 0.18, line)) * region * fade;
 }
 
 float sandMesoHeight(SandField field, vec2 position, float cutoff) {
@@ -71,7 +73,7 @@ float sandMesoHeight(SandField field, vec2 position, float cutoff) {
 	// Large irregular accumulations and flats, 0.5 - 3 m across.
 	height += 0.014 * sandFbm(position, 2.6, 3, cutoff, 2.0) * (1.0 - 0.6 * field.compaction);
 	height += 0.0035 * sandPockHeight(position, cutoff) * (1.0 - 0.7 * field.compaction);
-	height -= 0.0022 * sandChannelDepth(position, cutoff) * (1.0 - field.compaction);
+	height -= 0.0009 * sandChannelDepth(position, cutoff) * (1.0 - field.compaction);
 
 	if (field.rippleAmplitude > 1e-5) {
 		float main = windRippleProfile(field, position, field.rippleWavelength, cutoff, 0.0);
