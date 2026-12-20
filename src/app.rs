@@ -43,6 +43,7 @@ fn build_terrain(island: &Island, resolution: usize, seed: u32) -> (Vec<[f32; 4]
 fn plant_flora(renderer: &mut Renderer, game: &mut Game, island: &Island, library: &FloraLibrary) {
 	let input = PlantingInput { island, rocks: &game.rocks.instances, library, seed: island.params.seed, density: game.flora.density };
 	let planting = crate::world::flora::plant(&input);
+	println!("flora: {} plants and tussocks, {} trunk colliders", planting.plants.len(), planting.trunks.len());
 	renderer.set_flora(library, &planting, &game.flora);
 	game.attach_flora(&planting);
 }
