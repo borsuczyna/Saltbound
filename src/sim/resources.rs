@@ -2,7 +2,7 @@
 
 use ash::vk;
 
-use super::images::{slot, GridSizes, SimImages, ORIGIN_CELLS};
+use super::images::{slot, GridSizes, SimImages, ORIGIN_CELLS, ROOT_CELLS};
 use super::params::create_params_buffer;
 use super::sand::SandResources;
 use super::sand_grid::{origin::origin_texels, TILE_BUFFER_BYTES};
@@ -130,6 +130,12 @@ impl SimResources {
 		let origin = origin_texels(terrain, self.resolution as usize, ORIGIN_CELLS as usize, self.domain, SEA_LEVEL);
 		fill_image(context, pool, self.images.rg32(slot::RG32_ORIGIN), bytemuck::cast_slice(&origin));
 		// The water starts still at the sea level on the first step (reset in water_prepare.comp).
+	}
+
+	/// Uploads the hold of the roots of a new planting (`R32_ROOTS`). The GPU must be idle.
+	pub fn set_root_map(&self, context: &VulkanContext, pool: vk::CommandPool, roots: &super::sand_grid::roots::RootMap) {
+		debug_assert_eq!(roots.cells, ROOT_CELLS as usize, "root map and its image differ in size");
+		fill_image(context, pool, self.images.r32(slot::R32_ROOTS), bytemuck::cast_slice(&roots.hold));
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {

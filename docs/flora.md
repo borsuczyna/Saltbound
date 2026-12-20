@@ -149,6 +149,8 @@ comparisons (about 3 texels of penumbra); beyond the map the canopy map stands i
 ## Interaction
 
 - Grass and shrubs lean away from the player's feet and from rocks (bend field), and spring back.
+- Roots hold the sand: no tool digs under a palm, a young palm or a shrub, and the sand there does
+  not slide or wash away (root plates, see "Tools, prints and wash" in `docs/sand_architecture.md`).
 - Palm trunks are fixed capsules in the physics world (`src/physics/obstacles.rs`,
   `RockBodies::set_obstacles`, group `FIXED_BODY`): the player walks round them, thrown rocks
   bounce off.

@@ -349,6 +349,13 @@ impl Renderer {
 		self.litter.set_ground(&self.context, self.pool, map);
 	}
 
+	// ---- Root plates ----
+	/// The hold of the roots of a new planting on the sand (no digging under the trees).
+	pub fn set_root_map(&mut self, roots: &crate::sim::sand_grid::roots::RootMap) {
+		unsafe { self.context.device.device_wait_idle().unwrap() };
+		self.sim_resources.set_root_map(&self.context, self.pool, roots);
+	}
+
 	pub fn device_name(&self) -> String {
 		self.context
 			.device_properties

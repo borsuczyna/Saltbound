@@ -85,6 +85,9 @@ pub struct Game {
 	pub flora_replant: bool,
 	/// Set by the panel when the plant models must be built again (leaflet width).
 	pub flora_rebuild: bool,
+	// ---- Root plates ----
+	/// Hold of the roots on the sand: craters throw nothing out under the trees.
+	pub roots: crate::sim::sand_grid::roots::RootMap,
 }
 
 impl Game {
@@ -183,6 +186,7 @@ impl Game {
 			flora: args.quality.preferred_flora(),
 			flora_replant: false,
 			flora_rebuild: false,
+			roots: crate::sim::sand_grid::roots::RootMap::empty(),
 		}
 	}
 
@@ -499,6 +503,9 @@ impl Game {
 		let mut mounds = Vec::new();
 		let mut launches = Vec::new();
 		for crater in craters {
+			// ---- Root plates ---- the roots keep their sand: less is thrown out under a tree.
+			let Some(crater) = crate::sim::sand::craters::held_by_roots(crater, &self.roots) else { continue };
+			let crater = &crater;
 			let ahead = crater.at + Vec2::new(crater.velocity.x, crater.velocity.z).normalize_or_zero() * (1.15 * crater.radius);
 			let (hollows, launch) = crate::sim::sand::craters::throw_out(crater, self.field.height_at(ahead));
 			mounds.extend(hollows);

@@ -13,9 +13,13 @@
 //       hollow then slide to the angle the sand they lay bare can stand, so a hole that gets deeper
 //       also gets wider, as a real one does.
 // pour: lays `volume` down with the same soft brush; the heap slides to its angle of repose.
+// The spade takes nothing where the roots of a tree hold the sand (sand_roots.glsl); what it takes is
+// booked as it is stored, so the volume stays exact.
 // Requires sim_params.glsl.
 #ifndef SAND_SHAPES_GLSL
 #define SAND_SHAPES_GLSL
+
+#include "sand_roots.glsl"
 
 const uint SAND_DIG = 0u;
 const uint SAND_POUR = 1u;
@@ -171,9 +175,10 @@ float sandOpDelta(uint k, vec2 p, vec4 feel, float h) {
 		float r1 = sandSegment(p, a.xy, a.zw) / b.x;
 		change = sandDent(r1, SAND_BESIDE) - sandDent(r0, SAND_BESIDE) + c.x * sandDent(r0, SAND_AROUND);
 	} else if (kind == SAND_DIG || kind == SAND_POUR) {
-		// The soft brush, scaled by touch to the volume of this step (feel.z, metres).
+		// The soft brush, scaled by touch to the volume of this step (feel.z, metres). The roots of a
+		// tree keep their sand from the spade.
 		float brush = feel.z * sandSoft(k, p);
-		return kind == SAND_DIG ? -brush : brush;
+		return kind == SAND_DIG ? -brush * sandRootGive(p, h) : brush;
 	} else if (kind == SAND_RILL) {
 		// A piece of a rill: (1 - r^2)^2 across, cut off square at its two ends. A fan (negative depth)
 		// has round ends.

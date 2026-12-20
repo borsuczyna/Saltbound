@@ -18,11 +18,12 @@
 #define RGBA32_WINDOW_WATER 7 // readback window: depth, velocity x, velocity z, surface height
 
 // ---- r32f ----
-#define SIM_R32_COUNT 7
+#define SIM_R32_COUNT 8
 #define R32_LOAD 0            // pair: pressure head of solids pressing on the water
 #define R32_DAMP 2            // pair: how wet the stones are that water ran over
 #define R32_SAND 4            // pair: sand surface height
 #define R32_SEEPAGE 6         // m/s of ground water welling up (+) or soaking in (-)
+#define R32_ROOTS 7           // hold of the roots of the trees on the sand, 0..1 (sand_roots.glsl)
 
 // ---- rg32f ---- (sampled and storage slots differ: the surface has one storage slot per mip)
 #define SIM_RG32_SAMPLED 5

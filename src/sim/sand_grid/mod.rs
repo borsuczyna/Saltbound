@@ -9,6 +9,7 @@
 
 mod movers;
 pub mod origin;
+pub mod roots;
 pub mod tools;
 
 use ash::vk;
