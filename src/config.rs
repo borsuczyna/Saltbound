@@ -79,12 +79,21 @@ impl Quality {
 	}
 
 	/// Vegetation budget: planting density, draw distances, levels of detail and the sun shadow map.
+	/// The vegetation the game starts with, whatever the quality: the look the user chose
+	/// (dense grove, far draw distance, full detail, grass shadows), with the shadow map size
+	/// of the quality.
+	pub fn preferred_flora(self) -> FloraSettings {
+		let ultra = Quality::Ultra.flora();
+		let own = self.flora();
+		FloraSettings { shadow_resolution: own.shadow_resolution, shadow_level: own.shadow_level, ..ultra }
+	}
+
 	pub fn flora(self) -> FloraSettings {
 		let (density, draw_distance, grass_distance, detail) = match self {
 			Quality::Low => (0.6, 70.0, 22.0, 0.7),
 			Quality::Medium => (0.8, 90.0, 28.0, 0.85),
 			Quality::High => (1.0, 120.0, 36.0, 1.0),
-			Quality::Ultra => (1.0, 160.0, 45.0, 1.25),
+			Quality::Ultra => (2.0, 250.0, 80.0, 2.0),
 		};
 		let (shadow_resolution, shadow_extent, shadow_level, grass_shadows) = match self {
 			Quality::Low => (1024, 40.0, 2, false),
@@ -104,7 +113,7 @@ impl Quality {
 			shadow_extent,
 			shadow_level,
 			wind: 1.0,
-			leaflet_width: 1.0,
+			leaflet_width: DEFAULT_LEAFLET_WIDTH,
 		}
 	}
 
@@ -289,6 +298,10 @@ impl Quality {
 
 /// Vegetation (src/world/flora, src/renderer/flora): how much grows, how far it is drawn and how
 /// it casts the sun's shadow.
+
+/// Width multiplier of the palm leaflets the game starts with (4 = 23.2 cm on a mature palm).
+pub const DEFAULT_LEAFLET_WIDTH: f32 = 4.0;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FloraSettings {
 	pub enabled: bool,

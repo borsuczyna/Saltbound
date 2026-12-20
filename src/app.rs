@@ -131,7 +131,7 @@ impl App {
 		Self::apply_sea_state(&mut renderer, &mut game, game_args.preset.as_deref());
 		let audio = crate::audio::AudioSystem::new(self.audio_mode());
 		game.attach_rocks(rocks);
-		let flora_library = FloraLibrary::generate();
+		let flora_library = FloraLibrary::generate_shaped(LeafletShape { width: game.flora.leaflet_width });
 		plant_flora(&mut renderer, &mut game, &island, &flora_library);
 		let mut panel = crate::panel::Panel::new(window.scale_factor() as f32);
 		renderer.init_overlay(&mut panel.context);

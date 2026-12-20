@@ -180,7 +180,7 @@ impl Game {
 			audio: crate::audio::AudioSettings::default(),
 			excavation,
 			ground: crate::world::ground_cover::GroundCover::new(args.quality.ground_cover()),
-			flora: args.quality.flora(),
+			flora: args.quality.preferred_flora(),
 			flora_replant: false,
 			flora_rebuild: false,
 		}

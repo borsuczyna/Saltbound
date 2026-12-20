@@ -243,20 +243,20 @@ impl Panel {
 				*replant = true;
 			}
 		}
-		ui.slider("Density", 0.2, 2.0, &mut flora.density);
+		ui.slider("Density", 0.2, 3.0, &mut flora.density);
 		if ui.is_item_deactivated_after_edit() {
 			*replant = true;
 		}
-		ui.slider("Draw distance (m)", 40.0, 250.0, &mut flora.draw_distance);
-		ui.slider("Grass distance (m)", 10.0, 80.0, &mut flora.grass_distance);
-		ui.slider("Detail", 0.4, 2.0, &mut flora.detail);
+		ui.slider("Draw distance (m)", 40.0, 400.0, &mut flora.draw_distance);
+		ui.slider("Grass distance (m)", 10.0, 120.0, &mut flora.grass_distance);
+		ui.slider("Detail", 0.4, 3.0, &mut flora.detail);
 		ui.separator();
 		ui.checkbox("Sun shadows", &mut flora.shadows);
 		ui.checkbox("Grass casts shadows", &mut flora.grass_shadows);
 		ui.slider("Shadow area (m)", 32.0, 96.0, &mut flora.shadow_extent);
 		ui.slider("Wind on plants", 0.0, 2.0, &mut flora.wind);
 		ui.separator();
-		ui.slider("Palm leaflet width (x)", 0.5, 4.0, &mut flora.leaflet_width);
+		ui.slider("Palm leaflet width (x)", 0.5, 6.0, &mut flora.leaflet_width);
 		if ui.is_item_deactivated_after_edit() {
 			*rebuild = true;
 		}

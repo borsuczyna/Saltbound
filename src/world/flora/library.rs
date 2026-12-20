@@ -85,6 +85,8 @@ fn grass_indices(blades: u32, segments: u32) -> Vec<u32> {
 }
 
 impl FloraLibrary {
+	/// The catalogue as designed (the tests check its determinism).
+	#[cfg(test)]
 	pub fn generate() -> Self {
 		Self::generate_shaped(LeafletShape::default())
 	}
