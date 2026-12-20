@@ -121,6 +121,7 @@ impl Renderer {
 		self.simulation.parity = Default::default();
 		self.simulation.reset_sand();
 		self.taa.invalidate_history();
+		self.global_illumination.invalidate_history();
 		for slot in &mut self.readbacks { slot.valid = false; }
 	}
 }

@@ -329,4 +329,23 @@ vec3 atmoShIrradiance(vec3 n) {
     return max(r, vec3(0.0));
 }
 
+// Radiance of the uniform ground the sky SH assumes below the horizon (stored in the .w channels).
+vec3 atmoGroundRadiance() {
+    return vec3(uSH.shCoef[0].w, uSH.shCoef[1].w, uSH.shCoef[2].w);
+}
+
+// Cosine-convolved irradiance / pi of the sky alone (upper hemisphere, no ground term). The ground
+// only projects onto Y00 and Y1-1: its basis integrals over the lower hemisphere are 2pi*0.282095
+// and -pi*0.488603. Global illumination replaces the ground with the traced terrain.
+vec3 atmoSkyIrradiance(vec3 n) {
+    float b[9];
+    atmoShBasis(n, b);
+    const float k[9] = float[9](1.0, 2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 0.25, 0.25, 0.25, 0.25, 0.25);
+    vec3 ground = atmoGroundRadiance();
+    vec3 r = vec3(0.0);
+    for (int i = 0; i < 9; ++i) r += uSH.shCoef[i].rgb * (b[i] * k[i]);
+    r -= ground * (1.7724539 * b[0] * k[0] - 1.5349850 * b[1] * k[1]);
+    return max(r, vec3(0.0));
+}
+
 #endif

@@ -16,10 +16,11 @@ layout(set=0, binding=0, std140) uniform Globals {
     vec4 oceanCfg;   // x,y,z = tile length (m) of FFT cascade 0,1,2 ; w = ocean time scale
     vec4 atmo;       // x = planet radius km, y = atmosphere top radius km, z = aerial LUT max dist (m), w = ground albedo
     vec4 misc;       // x = debug mode, y = jitter.x (ndc), z = jitter.y (ndc), w = water surface Y at camera
-    vec4 tracing;    // x = cached RTGI, y = optional glossy paths
+    vec4 tracing;    // x = heightfield global illumination, y = optional glossy paths, z = screen-space AO, w = AO radius (m)
     vec4 rock;       // xyz = optional reference boulder centre, w = enabled
     vec4 environment; // moon power, sky intensity, swell rotation (rad), cross sea
     vec4 detail;     // sand detail window: xy = origin in global detail texels, z = texel size (m), w = texels per side (0 = off)
+    vec4 giNear;     // xy = world XZ corner of the near GI level, z = its extent (m), w = current history parity
 } G;
 
 layout(push_constant) uniform PC { vec4 p0; vec4 p1; vec4 p2; vec4 p3; } pc;
@@ -80,8 +81,14 @@ layout(set=0, binding=40, rgba16f) uniform image2D iPostB;
 // (bindings 41-49 reserved for A1, none used)
 
 // ---- A4 ----
-layout(set=0, binding=70, rgba16f) uniform image2D iLightCache;  // 2x2 atlas: outgoing, indirect, snapshot, tile flags
-layout(set=0, binding=71) uniform sampler2D uLightCache;
+// Heightfield global illumination clipmap (see shaders/lighting/gi_common.glsl for the layer layout).
+layout(set=0, binding=70, rgba16f) uniform image2DArray iGiRadiance;
+layout(set=0, binding=71) uniform sampler2DArray uGiRadiance;
+layout(set=0, binding=72, rgba16f) uniform image2DArray iGiCache;
+layout(set=0, binding=73) uniform sampler2DArray uGiCache;
+// Opaque-pass indirect light (rgb) and albedo luminance (a), modulated by screen-space AO.
+layout(set=0, binding=74) uniform sampler2D uSceneAmbient;
+layout(set=0, binding=75, rgba16f) uniform image2D iSceneHdr;
 // ---- A5 ---- (TAA, reserved range 80-89)
 layout(set=0, binding=80) uniform sampler2D uTaaHistory;    // previous resolved HDR (rgb), a = linear depth
 layout(set=0, binding=81, rgba16f) uniform image2D iTaaHistoryNext;

@@ -1,0 +1,141 @@
+// Screen-space ambient occlusion for detail finer than the heightfield GI clipmap: wind ripples,
+// pocks, the rock and carried sand where they touch the beach. Ground-truth AO (Jimenez et al.
+// 2016) over a small world radius, applied only to the indirect light the opaque pass recorded in
+// uSceneAmbient, with the multi-bounce colour correction. Runs on the opaque scene before water.
+// Push constants: p0 = slice count, steps per side, world radius (m), frame rotation [0,1).
+#version 450
+
+#include "bindings.glsl"
+#include "gi_debug.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const float AO_PI = 3.14159265;
+const float AO_HALF_PI = 1.57079633;
+const float AO_MAX_RADIUS_PIXELS = 96.0;
+const float AO_MIN_RADIUS_PIXELS = 1.5;
+
+vec3 viewPositionAt(vec2 uv, float deviceDepth) {
+	vec2 ndc = uv * 2.0 - 1.0 - G.misc.yz;
+	vec4 world = G.invViewProj * vec4(ndc, deviceDepth, 1.0);
+
+	return (G.view * vec4(world.xyz / world.w, 1.0)).xyz;
+}
+
+vec3 viewPositionAtPixel(vec2 pixel) {
+	vec2 uv = pixel * G.screen.zw;
+
+	return viewPositionAt(uv, textureLod(uSceneDepth, uv, 0.0).r);
+}
+
+// Normal from the depth buffer, using the neighbour pair with the smaller depth step on each axis.
+vec3 viewNormalAt(vec2 pixel, vec3 center) {
+	vec3 left = viewPositionAtPixel(pixel - vec2(1.0, 0.0)) - center;
+	vec3 right = viewPositionAtPixel(pixel + vec2(1.0, 0.0)) - center;
+	vec3 down = viewPositionAtPixel(pixel - vec2(0.0, 1.0)) - center;
+	vec3 up = viewPositionAtPixel(pixel + vec2(0.0, 1.0)) - center;
+	vec3 horizontal = abs(left.z) < abs(right.z) ? -left : right;
+	vec3 vertical = abs(down.z) < abs(up.z) ? -down : up;
+	vec3 normal = normalize(cross(vertical, horizontal));
+
+	return dot(normal, -center) < 0.0 ? -normal : normal;
+}
+
+float interleavedGradientNoise(vec2 pixel) {
+	return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+}
+
+// Jimenez 2016 multi-bounce fit, scalar version for the albedo luminance.
+float multiBounce(float visibility, float albedo) {
+	float a = 2.0404 * albedo - 0.3324;
+	float b = -4.7951 * albedo + 0.6417;
+	float c = 2.7552 * albedo + 0.6903;
+
+	return max(visibility, ((visibility * a + b) * visibility + c) * visibility);
+}
+
+// Cosine of the highest horizon along one side of a slice, faded out towards the world radius.
+float sideHorizonCosine(vec2 pixel, vec2 direction, float radiusPixels, int steps, float jitter, vec3 center, vec3 viewDirection, float radius, float lowestCosine) {
+	float horizonCosine = lowestCosine;
+	for (int stepIndex = 0; stepIndex < steps; stepIndex++) {
+		// Quadratic spacing concentrates samples near the centre, where contact occlusion lives.
+		float fraction = (float(stepIndex) + jitter + 0.5) / float(steps);
+		vec2 samplePixel = pixel + direction * max(radiusPixels * fraction * fraction, 1.0);
+		vec3 toSample = viewPositionAtPixel(samplePixel) - center;
+		float distanceSquared = dot(toSample, toSample);
+		float sampleCosine = dot(toSample, viewDirection) * inversesqrt(max(distanceSquared, 1.0e-8));
+		float falloff = clamp(1.0 - distanceSquared / (radius * radius), 0.0, 1.0);
+		horizonCosine = max(horizonCosine, mix(lowestCosine, sampleCosine, falloff));
+	}
+
+	return horizonCosine;
+}
+
+float screenAmbientVisibility(vec2 pixel, vec3 center, vec3 normal, int sliceCount, int steps, float radius) {
+	vec3 viewDirection = normalize(-center);
+	float radiusPixels = radius * G.proj[1][1] * 0.5 * G.screen.y / max(-center.z, 1.0e-3);
+	if (radiusPixels < AO_MIN_RADIUS_PIXELS) {
+		return 1.0;
+	}
+	radiusPixels = min(radiusPixels, AO_MAX_RADIUS_PIXELS);
+
+	float noise = interleavedGradientNoise(pixel + 37.0 * pc.p0.w);
+	float jitter = fract(noise * 1.618 + pc.p0.w);
+	float visibility = 0.0;
+	for (int sliceIndex = 0; sliceIndex < sliceCount; sliceIndex++) {
+		float angle = (float(sliceIndex) + noise) * AO_PI / float(sliceCount);
+		vec2 screenDirection = vec2(cos(angle), sin(angle));
+
+		// Slice plane through the view vector and the screen direction, in view space.
+		vec2 offsetUv = (pixel + screenDirection) * G.screen.zw;
+		vec3 sliceDirection = viewPositionAt(offsetUv, textureLod(uSceneDepth, pixel * G.screen.zw, 0.0).r) - center;
+		vec3 orthogonal = normalize(sliceDirection - dot(sliceDirection, viewDirection) * viewDirection);
+		vec3 axis = cross(orthogonal, viewDirection);
+		vec3 projectedNormal = normal - axis * dot(normal, axis);
+		float projectedLength = length(projectedNormal);
+		float cosineNormal = clamp(dot(projectedNormal, viewDirection) / max(projectedLength, 1.0e-5), -1.0, 1.0);
+		float gamma = sign(dot(orthogonal, projectedNormal)) * acos(cosineNormal);
+
+		float cosineMinus = sideHorizonCosine(pixel, -screenDirection, radiusPixels, steps, jitter, center, viewDirection, radius, cos(gamma - AO_HALF_PI));
+		float cosinePlus = sideHorizonCosine(pixel, screenDirection, radiusPixels, steps, jitter, center, viewDirection, radius, cos(gamma + AO_HALF_PI));
+		float horizonMinus = gamma + max(-acos(cosineMinus) - gamma, -AO_HALF_PI);
+		float horizonPlus = gamma + min(acos(cosinePlus) - gamma, AO_HALF_PI);
+
+		float arcMinus = -cos(2.0 * horizonMinus - gamma) + cosineNormal + 2.0 * horizonMinus * sin(gamma);
+		float arcPlus = -cos(2.0 * horizonPlus - gamma) + cosineNormal + 2.0 * horizonPlus * sin(gamma);
+		visibility += projectedLength * 0.25 * (arcMinus + arcPlus);
+	}
+
+	return clamp(visibility / float(sliceCount), 0.0, 1.0);
+}
+
+void main() {
+	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(texel, ivec2(G.screen.xy)))) {
+		return;
+	}
+
+	vec2 pixel = vec2(texel) + 0.5;
+	vec2 uv = pixel * G.screen.zw;
+	vec4 ambient = textureLod(uSceneAmbient, uv, 0.0);
+	float deviceDepth = textureLod(uSceneDepth, uv, 0.0).r;
+	if (deviceDepth >= 0.99999 || ambient.a <= 0.0) {
+		return;
+	}
+
+	vec3 center = viewPositionAt(uv, deviceDepth);
+	vec3 normal = viewNormalAt(pixel, center);
+	int sliceCount = int(pc.p0.x + 0.5);
+	int steps = int(pc.p0.y + 0.5);
+	float visibility = screenAmbientVisibility(pixel, center, normal, sliceCount, steps, pc.p0.z);
+
+	vec4 color = imageLoad(iSceneHdr, texel);
+	if (int(G.misc.x + 0.5) == GI_DEBUG_SCREEN_AO) {
+		imageStore(iSceneHdr, texel, vec4(vec3(visibility), color.a));
+		return;
+	}
+
+	float occlusion = multiBounce(visibility, ambient.a);
+	color.rgb = max(color.rgb + ambient.rgb * (occlusion - 1.0), vec3(0.0));
+	imageStore(iSceneHdr, texel, color);
+}

@@ -13,6 +13,8 @@ pub struct RenderTargets {
 	pub width: u32,
 	pub height: u32,
 	pub hdr: Image,
+	/// Indirect light (rgb) and albedo luminance (a) of the opaque pass; kept in `GENERAL`.
+	pub ambient: Image,
 	pub depth: Image,
 	/// Sampled copy of `hdr` (refraction input and post-processing input).
 	pub scene_color: Image,
@@ -37,7 +39,13 @@ impl RenderTargets {
 		let color_usage = vk::ImageUsageFlags::COLOR_ATTACHMENT
 			| vk::ImageUsageFlags::TRANSFER_SRC
 			| vk::ImageUsageFlags::SAMPLED;
-		let hdr = Image::new(context, &ImageDesc::new_2d(width, height, HDR_FORMAT, color_usage));
+		// Storage: screen-space ambient occlusion rewrites the opaque scene in place.
+		let hdr = Image::new(
+			context,
+			&ImageDesc::new_2d(width, height, HDR_FORMAT, color_usage | vk::ImageUsageFlags::STORAGE),
+		);
+		let ambient_usage = vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED;
+		let ambient = Image::new(context, &ImageDesc::new_2d(width, height, HDR_FORMAT, ambient_usage));
 		let depth = Image::new(
 			context,
 			&ImageDesc::new_2d(
@@ -92,7 +100,7 @@ impl RenderTargets {
 		submit_once(context, pool, |command_buffer| {
 			let general = vk::ImageLayout::GENERAL;
 			let undefined = vk::ImageLayout::UNDEFINED;
-			for image in [&scene_color, &post_a, &post_b, &taa_history, &taa_history_next, &taa_output] {
+			for image in [&scene_color, &ambient, &post_a, &post_b, &taa_history, &taa_history_next, &taa_output] {
 				transition_image(context, command_buffer, image, undefined, general);
 			}
 			transition_image(context, command_buffer, &hdr, undefined, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
@@ -122,6 +130,7 @@ impl RenderTargets {
 			width,
 			height,
 			hdr,
+			ambient,
 			depth,
 			scene_color,
 			scene_depth,
@@ -137,6 +146,7 @@ impl RenderTargets {
 	pub fn destroy(&self, context: &VulkanContext) {
 		for image in [
 			&self.hdr,
+			&self.ambient,
 			&self.depth,
 			&self.scene_color,
 			&self.scene_depth,

@@ -2,6 +2,7 @@
 // same material: rough (Oren-Nayar) diffuse, cached indirect light, wet film specular and sky
 // reflection, and sparse grain glints. Returns linear HDR radiance before fog / aerial perspective.
 // Requires (include before this file): terrain_lighting.glsl, path_trace.glsl, sand_material.glsl, pbr.glsl.
+// Callers that write the screen-space AO target pass SandShading.ambient to sceneAmbientOutput().
 #ifndef SAND_SHADING_GLSL
 #define SAND_SHADING_GLSL
 
@@ -13,8 +14,8 @@ struct SandLighting {
 	vec3 worldPos;
 	vec3 viewDir;           // from the surface towards the camera
 	float viewDistance;
+	vec3 heightNormal;      // smooth heightfield normal under the surface (GI lookup frame)
 	float shadow;           // sun visibility from geometry (heightfield, clumps, particles, rock)
-	float ambientOcclusion;
 	vec3 sunVisibility;     // water column transmittance * caustics (1 above water)
 	vec3 ambientVisibility; // water column transmittance for sky light (1 above water)
 	float columnDepth;      // water depth above the surface (m)
@@ -37,14 +38,13 @@ float roughDiffuse(vec3 normal, vec3 viewDir, vec3 sunDir) {
 	return nDotL * (a + b * azimuth * sinAlpha * tanBeta);
 }
 
-// ==== INDIRECT LIGHT BLOCK ====================================================
-// Diffuse indirect light comes from the terrain irradiance cache (shaders/lighting/terrain_lighting.glsl).
-vec3 sandIndirectLight(vec3 worldPos, vec3 normal, vec3 albedo, float ambientOcclusion, vec3 ambientVisibility) {
-	return terrainIndirect(worldPos, normal, albedo, ambientOcclusion) * ambientVisibility;
-}
-// ==== END INDIRECT LIGHT BLOCK ================================================
+struct SandShading {
+	vec3 color;           // total outgoing radiance
+	vec3 ambient;         // indirect diffuse part (screen-space AO darkens only this)
+	float skyVisibility;  // 0..1 open sky above the surface
+};
 
-vec3 shadeSand(SandSurface surface, SandLighting lighting) {
+SandShading shadeSand(SandSurface surface, SandLighting lighting) {
 	vec3 normal = surface.normal;
 	vec3 viewDir = lighting.viewDir;
 	vec3 sunDir = normalize(G.sunDir.xyz);
@@ -57,7 +57,10 @@ vec3 shadeSand(SandSurface surface, SandLighting lighting) {
 	vec3 sunLight = sunIlluminance * lighting.sunVisibility * lighting.shadow;
 	float diffuseTerm = roughDiffuse(normal, viewDir, sunDir) * surface.occlusion;
 	vec3 diffuse = surface.albedo / PBR_PI * sunLight * diffuseTerm * (1.0 - surfaceFresnel);
-	vec3 ambient = sandIndirectLight(lighting.worldPos, normal, surface.albedo, lighting.ambientOcclusion, lighting.ambientVisibility);
+	// Diffuse indirect light: heightfield GI (shaders/lighting/terrain_lighting.glsl).
+	float skyVisibility;
+	vec3 ambient = terrainIndirect(lighting.worldPos, normal, lighting.heightNormal, surface.albedo, surface.occlusion, skyVisibility);
+	ambient *= lighting.ambientVisibility;
 
 	float traceWeight = glossyEnabled() && !lighting.submerged ? 1.0 - smoothstep(13.0, 23.0, lighting.viewDistance) : 0.0;
 
@@ -78,12 +81,17 @@ vec3 shadeSand(SandSurface surface, SandLighting lighting) {
 		vec3 traced = ptRadiance(lighting.worldPos + specularNormal * 0.018, gloss, true, 5.0);
 		environment = mix(environment, traced, traceWeight * surface.filmWeight);
 	}
-	vec3 skyReflection = environment * reflectionWeight * mix(0.4, 1.0, lighting.ambientOcclusion);
+	vec3 skyReflection = environment * reflectionWeight * mix(0.4, 1.0, skyVisibility);
 
 	float nDotL = max(dot(normal, sunDir), 0.0);
 	vec3 sparkleLight = sunLight * sandGlint(surface, viewDir, sunDir) * 0.02 * nDotL;
 
-	return diffuse + ambient + sunSpecular + skyReflection + sparkleLight;
+	SandShading shading;
+	shading.color = diffuse + ambient + sunSpecular + skyReflection + sparkleLight;
+	shading.ambient = ambient;
+	shading.skyVisibility = skyVisibility;
+
+	return shading;
 }
 
 #endif

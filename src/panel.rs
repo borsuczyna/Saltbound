@@ -93,8 +93,9 @@ impl Panel {
 					ui.text_wrapped("New waves travel from the edge of the simulation. Allow time for them to reach the beach.");
 				}
 				if let Some(_tab) = ui.tab_item("Light") {
-					ui.checkbox("Cached diffuse RTGI",&mut game.path_trace);
-					if game.path_trace { ui.checkbox("Glossy rays (expensive)",&mut game.glossy_rays); }
+					ui.checkbox("Global illumination",&mut game.global_illumination);
+					ui.checkbox("Contact shadows (screen AO)",&mut game.screen_ao);
+					if game.global_illumination { ui.checkbox("Glossy rays (expensive)",&mut game.glossy_rays); }
 					ui.checkbox("Shoreline rock",&mut game.rock);
 					ui.separator();
 					ui.checkbox("Manual exposure",&mut game.fixed_exposure);
@@ -133,7 +134,12 @@ impl Panel {
 					let mut fov=game.camera.fov_y.to_degrees();
 					if ui.slider("Vertical FOV",40.0,100.0,&mut fov) { game.camera.fov_y=fov.to_radians(); }
 					ui.separator();
-					for (mode,label) in [(0,"Final image"),(1,"Moisture"),(2,"Water depth"),(3,"Disturbance"),(4,"Normals"),(5,"FFT ocean only"),(7,"Wave elevation"),(8,"Flow and foam"),(9,"Foam and RTGI tiles")] {
+					for (mode,label) in [(0,"Final image"),(1,"Moisture"),(2,"Water depth"),(3,"Disturbance"),(4,"Normals"),(5,"FFT ocean only"),(7,"Wave elevation"),(8,"Flow and foam"),(9,"Foam state")] {
+						ui.radio_button(label,&mut game.debug_mode,mode);
+					}
+					ui.separator();
+					ui.text_disabled("Global illumination");
+					for (mode,label) in [(16,"Indirect light only"),(17,"Sky visibility (AO)"),(18,"Terrain bounce only"),(19,"Screen AO only")] {
 						ui.radio_button(label,&mut game.debug_mode,mode);
 					}
 				}

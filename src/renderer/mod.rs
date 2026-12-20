@@ -3,7 +3,7 @@
 mod atmosphere;
 mod bindings;
 mod frame;
-mod lighting;
+mod global_illumination;
 pub mod frame_sync;
 pub mod globals;
 mod gpu_profiler;
@@ -12,6 +12,7 @@ mod overlay;
 mod post;
 mod readback;
 mod scene;
+mod screen_ao;
 mod screenshot;
 mod taa; // ---- A5 ----
 mod targets;
@@ -21,7 +22,7 @@ use ash::vk;
 use glam::{Mat4, Vec2, Vec3};
 use winit::window::Window;
 
-use crate::config::{OceanSettings, SimSettings};
+use crate::config::{GiSettings, OceanSettings, SimSettings};
 use crate::sim::dispatch::Dispatcher;
 use crate::sim::tools::ToolCommand;
 use crate::sim::{SimResources, Simulation};
@@ -32,7 +33,8 @@ use crate::vulkan::swapchain::Swapchain;
 use crate::vulkan::VulkanContext;
 
 use atmosphere::AtmosphereResources;
-use lighting::LightingResources;
+use global_illumination::GlobalIllumination;
+use screen_ao::ScreenAo;
 use frame_sync::{FrameSync, FRAMES_IN_FLIGHT};
 use globals::{Globals, GlobalsInput, GLOBALS_STRIDE};
 use gpu_profiler::GpuProfiler;
@@ -56,8 +58,9 @@ pub struct FrameInput {
 	pub underwater: bool,
 	pub exposure: f32,
 	pub debug_mode: u32,
-	pub path_trace: bool,
+	pub global_illumination: bool,
 	pub glossy_rays: bool,
+	pub screen_ao: bool,
 	pub rock: Option<Vec3>,
 	pub tool: ToolCommand,
 	pub sand_fill: f32,
@@ -100,7 +103,8 @@ pub struct Renderer {
 	sim_resources: SimResources,
 	ocean: OceanResources,
 	atmosphere: AtmosphereResources,
-	lighting: LightingResources,
+	global_illumination: GlobalIllumination,
+	screen_ao: ScreenAo,
 	targets: RenderTargets,
 	scene: ScenePipelines,
 	post: PostPipelines,
@@ -125,6 +129,7 @@ impl Renderer {
 		domain_size: f32,
 		terrain: &[[f32; 4]],
 		seed: u32,
+		gi_settings: GiSettings,
 	) -> Self {
 		let context = VulkanContext::new(window, validation);
 		let pool = create_command_pool(&context);
@@ -134,7 +139,8 @@ impl Renderer {
 		let targets = RenderTargets::new(&context, pool, size.width, size.height);
 
 		let atmosphere = AtmosphereResources::new(&context, pool, &descriptors);
-		let lighting = LightingResources::new(&context, pool, &descriptors);
+		let global_illumination = GlobalIllumination::new(&context, pool, &descriptors, gi_settings);
+		let screen_ao = ScreenAo::new(&context, descriptors.pipeline_layout, gi_settings.screen_ao);
 		let ocean = OceanResources::new(&context, pool, &descriptors, OceanSettings::default(), seed);
 		let sim_resources = SimResources::new(&context, pool, resolution, terrain);
 		let simulation =
@@ -167,7 +173,8 @@ impl Renderer {
 			sim_resources,
 			ocean,
 			atmosphere,
-			lighting,
+			global_illumination,
+			screen_ao,
 			targets,
 			scene,
 			post,
@@ -199,7 +206,7 @@ impl Renderer {
 		let sources = bindings::sources(
 			&self.globals_buffer,
 			&self.atmosphere,
-			&self.lighting,
+			&self.global_illumination,
 			&self.ocean,
 			&self.sim_resources,
 			&self.targets,
@@ -227,8 +234,10 @@ impl Renderer {
 			ocean_time_scale: 1.0,
 			debug_mode: 0,
 			environment: crate::environment::Environment::new(10.0,Vec2::X),
-			path_trace: false,
+			global_illumination: false,
 			glossy_rays: false,
+			screen_ao_radius: 0.0,
+			gi_near: [0.0, 0.0, 1.0, 0.0],
 			rock: None,
 			surface_height_at_camera: 0.0,
 			jitter_ndc: [0.0, 0.0], // ---- A5 ----
@@ -295,7 +304,8 @@ impl Drop for Renderer {
 		self.sim_resources.destroy(context);
 		self.ocean.destroy(context);
 		self.atmosphere.destroy(context);
-		self.lighting.destroy(context);
+		self.global_illumination.destroy(context);
+		self.screen_ao.destroy(context);
 		self.targets.destroy(context);
 		self.swapchain.destroy(context);
 		self.descriptors.destroy(context);

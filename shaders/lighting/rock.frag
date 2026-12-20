@@ -1,6 +1,8 @@
 #version 450
 #include "path_trace.glsl"
+#include "scene_ambient.glsl"
 layout(location=0) out vec4 outColor;
+layout(location=1) out vec4 outAmbient;
 
 void main() {
 	vec2 uv = gl_FragCoord.xy * G.screen.zw;
@@ -29,10 +31,9 @@ void main() {
 	vec3 direct = atmoSunIlluminanceAtGround(sun.y)*ptSunVisibility(p+hit.normal*0.012,sun);
 	float nl = max(dot(n,sun),0.0);
 	vec3 reflection = reflect(ray,n);
-	vec3 indirect = atmoShIrradiance(n);
+	vec3 indirect = giEnabled() ? giObjectIrradiance(p,n) : atmoShIrradiance(n);
 	float f = fresnelSchlickRoughness(max(dot(n,view),0.0),0.035,rough);
 	vec3 specular = f*ptSky(reflection);
-	if (ptEnabled()) indirect = cachedAmbient(p,n);
 	if (glossyEnabled()) {
 		specular = ptStoneSpecular(p,hit.normal,n,view,rough);
 	}
@@ -41,4 +42,5 @@ void main() {
 	vec3 fog, tr;
 	atmoAerial(uv,hit.t,fog,tr);
 	outColor = vec4(color*tr+fog,1.0);
+	outAmbient = sceneAmbientOutput(albedo*(1.0-f)*indirect*tr, albedo);
 }

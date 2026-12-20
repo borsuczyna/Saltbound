@@ -13,9 +13,12 @@
 #include "sand_shading.glsl"
 #include "sand_clump.glsl"
 #include "sand_particles.glsl"
+#include "gi_debug.glsl"
+#include "scene_ambient.glsl"
 
 layout(location = 0) in vec3 inWorldPos;
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outAmbient;
 
 vec3 debugView(int mode, SandField field, float sediment, vec3 normal) {
 	if (mode == 1) {
@@ -50,21 +53,15 @@ void main() {
 	vec3 normal = surface.normal;
 
 	int debugMode = int(G.misc.x + 0.5);
-	if (debugMode == 9 && ptEnabled()) {
-		ivec2 tile = ivec2(0,256)+clamp(ivec2(uv*32.0),ivec2(0),ivec2(31));
-		float changed = texelFetch(uLightCache,tile,0).r;
-		float source = texelFetch(uLightCache,tile+ivec2(32,0),0).r;
-		float gather = texelFetch(uLightCache,tile+ivec2(64,0),0).r;
-		outColor = vec4(changed,source-changed,gather-source,1.0);
-		return;
-	}
+	outAmbient = vec4(0.0);
 	if (debugMode >= 1 && debugMode <= 4) {
 		outColor = vec4(debugView(debugMode, field, sediment, normal), 1.0);
 		return;
 	}
 
 	vec3 sunDir = normalize(G.sunDir.xyz);
-	float shadow = terrainSunShadow(worldPos, normalize(heightfieldNormal(worldPos.xz)));
+	vec3 heightNormal = normalize(heightfieldNormal(worldPos.xz));
+	float shadow = terrainSunShadow(worldPos, heightNormal);
 	shadow *= scoopVisibility(worldPos, sunDir) * ptRockVisibility(worldPos, sunDir);
 	shadow *= sandClumpSunVisibility(worldPos, sunDir) * sandParticleSunVisibility(worldPos, sunDir);
 
@@ -82,23 +79,30 @@ void main() {
 	lighting.worldPos = worldPos;
 	lighting.viewDir = viewDir;
 	lighting.viewDistance = viewDistance;
+	lighting.heightNormal = heightNormal;
 	lighting.shadow = shadow;
-	lighting.ambientOcclusion = terrainAmbientOcclusion(worldPos, normal) * surface.occlusion;
 	lighting.sunVisibility = sunVisibility;
 	lighting.ambientVisibility = ambientVisibility;
 	lighting.columnDepth = columnDepth;
 	lighting.submerged = submerged;
 
-	vec3 color = shadeSand(surface, lighting);
+	SandShading shading = shadeSand(surface, lighting);
+	vec3 color = shading.color;
+	vec3 ambient = shading.ambient;
+	if (debugMode >= GI_DEBUG_FIRST && debugMode <= GI_DEBUG_LAST) {
+		color = giDebugColor(debugMode, ambient, shading.skyVisibility, terrainBounce(worldPos, surface.albedo) * ambientVisibility);
+	}
 
+	vec3 transmittance = vec3(1.0);
 	if (cameraIsUnderwater()) {
 		color = applyUnderwaterFog(color, viewDistance, atmoShIrradiance(vec3(0.0, 1.0, 0.0)));
+		transmittance = beerLambert(WATER_ABSORPTION + vec3(0.02), viewDistance);
 	} else {
 		vec3 inscatter;
-		vec3 transmittance;
 		atmoAerial(gl_FragCoord.xy * G.screen.zw, viewDistance, inscatter, transmittance);
 		color = color * transmittance + inscatter;
 	}
 
 	outColor = vec4(color, 1.0);
+	outAmbient = sceneAmbientOutput(ambient * transmittance, surface.albedo);
 }

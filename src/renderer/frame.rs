@@ -42,7 +42,7 @@ impl Renderer {
 		};
 		unsafe { self.context.device.reset_fences(&[self.frames[slot].in_flight]).unwrap() };
 
-		let mode = (input.path_trace, input.rock.is_some());
+		let mode = (input.global_illumination, input.rock.is_some());
 		if mode != self.lighting_mode {
 			self.taa.invalidate_history();
 			self.lighting_mode = mode;
@@ -106,6 +106,7 @@ impl Renderer {
 	fn upload_globals(&mut self, slot: usize, input: &FrameInput) {
 		self.simulation.sand.window.update(input.window_center);
 		let view = super::taa::swayed_view(input.view, self.frame_counter); // ---- A5 ----
+		let gi_near = self.global_illumination.begin_frame(input.camera_position, input.global_illumination);
 		let globals = Globals::new(&GlobalsInput {
 			view,
 			proj: input.proj,
@@ -124,8 +125,10 @@ impl Renderer {
 			ocean_lengths: self.ocean_settings.cascade_lengths,
 			ocean_time_scale: self.ocean_settings.time_scale,
 			debug_mode: input.debug_mode,
-			path_trace: input.path_trace,
+			global_illumination: input.global_illumination,
 			glossy_rays: input.glossy_rays,
+			screen_ao_radius: self.screen_ao.radius(input.screen_ao),
+			gi_near,
 			rock: input.rock,
 			surface_height_at_camera: input.surface_height,
 			// ---- A5 ----
@@ -174,12 +177,19 @@ impl Renderer {
 			profiler.mark(context, command_buffer, slot, label)
 		});
 		let variant = self.simulation.parity.variant();
-		self.lighting.record_frame(&dispatcher, variant, input);
-		self.profiler.mark(context, command_buffer, slot, "light_cache");
+		if input.global_illumination {
+			self.global_illumination.record(&dispatcher, variant);
+			self.profiler.mark(context, command_buffer, slot, "gi");
+		}
 
 		self.scene.record_opaque(&dispatcher, &self.targets, variant, self.resolution, input.rock.is_some());
 		self.profiler.mark(context, command_buffer, slot, "opaque");
-		self.copy_scene_for_water(command_buffer);
+		self.copy_depth_for_water(command_buffer);
+		if self.screen_ao.radius(input.screen_ao) > 0.0 {
+			self.screen_ao.record(&dispatcher, variant, &self.targets);
+			self.profiler.mark(context, command_buffer, slot, "screen_ao");
+		}
+		self.copy_color_for_water(command_buffer);
 		self.scene.record_water(&dispatcher, &self.targets, variant);
 		self.profiler.mark(context, command_buffer, slot, "water");
 		self.copy_color_for_post(command_buffer);
@@ -228,46 +238,52 @@ impl Renderer {
 		(origin.x as usize, origin.y as usize)
 	}
 
-	/// Copies colour and depth after the opaque pass so the water pass can sample them.
-	fn copy_scene_for_water(&self, command_buffer: vk::CommandBuffer) {
+	/// Copies the opaque depth for screen-space ambient occlusion and water refraction.
+	fn copy_depth_for_water(&self, command_buffer: vk::CommandBuffer) {
+		use vk::ImageLayout as Layout;
 		let context = &self.context;
 		let targets = &self.targets;
-		let color_layout = (vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
-		let depth_layout = (vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
-		transition_image(context, command_buffer, &targets.hdr, color_layout.0, color_layout.1);
-		transition_image(context, command_buffer, &targets.depth, depth_layout.0, depth_layout.1);
+		transition_image(context, command_buffer, &targets.depth, Layout::DEPTH_ATTACHMENT_OPTIMAL, Layout::TRANSFER_SRC_OPTIMAL);
 		transition_image(
 			context,
 			command_buffer,
 			&targets.scene_depth,
-			vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
-			vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-		);
-		copy_full_image(
-			context,
-			command_buffer,
-			&targets.hdr,
-			vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-			&targets.scene_color,
-			vk::ImageLayout::GENERAL,
+			Layout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+			Layout::TRANSFER_DST_OPTIMAL,
 		);
 		copy_full_image(
 			context,
 			command_buffer,
 			&targets.depth,
-			vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+			Layout::TRANSFER_SRC_OPTIMAL,
 			&targets.scene_depth,
-			vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+			Layout::TRANSFER_DST_OPTIMAL,
 		);
-		transition_image(context, command_buffer, &targets.hdr, color_layout.1, color_layout.0);
-		transition_image(context, command_buffer, &targets.depth, depth_layout.1, depth_layout.0);
+		transition_image(context, command_buffer, &targets.depth, Layout::TRANSFER_SRC_OPTIMAL, Layout::DEPTH_ATTACHMENT_OPTIMAL);
 		transition_image(
 			context,
 			command_buffer,
 			&targets.scene_depth,
-			vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-			vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+			Layout::TRANSFER_DST_OPTIMAL,
+			Layout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
 		);
+	}
+
+	/// Copies the opaque colour so the water pass can sample the scene behind it.
+	fn copy_color_for_water(&self, command_buffer: vk::CommandBuffer) {
+		use vk::ImageLayout as Layout;
+		let context = &self.context;
+		let targets = &self.targets;
+		transition_image(context, command_buffer, &targets.hdr, Layout::COLOR_ATTACHMENT_OPTIMAL, Layout::TRANSFER_SRC_OPTIMAL);
+		copy_full_image(
+			context,
+			command_buffer,
+			&targets.hdr,
+			Layout::TRANSFER_SRC_OPTIMAL,
+			&targets.scene_color,
+			Layout::GENERAL,
+		);
+		transition_image(context, command_buffer, &targets.hdr, Layout::TRANSFER_SRC_OPTIMAL, Layout::COLOR_ATTACHMENT_OPTIMAL);
 	}
 
 	/// Copies the finished HDR image into the sampled scene colour used by post-processing.
