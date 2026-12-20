@@ -13,6 +13,7 @@
 #include "sand_shading.glsl"
 #include "sand_clump.glsl"
 #include "sand_particles.glsl"
+#include "sand_detail_surface.glsl"
 
 layout(location = 0) in vec3 inWorldPos;
 layout(location = 0) out vec4 outColor;
@@ -46,7 +47,12 @@ void main() {
 	float sediment = texture(uS, uv).r;
 
 	SandField field = sampleSandField(worldPos.xz);
+	// ---- Sand detail window: detail normals, edited-surface relief and moisture ----
+	SandDetailSurface detail = sampleSandDetailSurface(worldPos.xz, field.baseSlope, footprint);
+	applySandDetailToField(field, detail);
+	// ---- /Sand detail window ----
 	SandSurface surface = buildSandSurface(field, worldPos.xz, footprint, fineFootprint);
+	surface.occlusion *= detail.occlusion;
 	vec3 normal = surface.normal;
 
 	int debugMode = int(G.misc.x + 0.5);
@@ -64,7 +70,7 @@ void main() {
 	}
 
 	vec3 sunDir = normalize(G.sunDir.xyz);
-	float shadow = terrainSunShadow(worldPos, normalize(heightfieldNormal(worldPos.xz)));
+	float shadow = sandSurfaceSunShadow(worldPos);
 	shadow *= scoopVisibility(worldPos, sunDir) * ptRockVisibility(worldPos, sunDir);
 	shadow *= sandClumpSunVisibility(worldPos, sunDir) * sandParticleSunVisibility(worldPos, sunDir);
 

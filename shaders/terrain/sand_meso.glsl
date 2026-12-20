@@ -72,8 +72,10 @@ float sandMesoHeight(SandField field, vec2 position, float cutoff) {
 
 	// Large irregular accumulations and flats, 0.5 - 3 m across.
 	height += 0.014 * sandFbm(position, 2.6, 3, cutoff, 2.0) * (1.0 - 0.6 * field.compaction);
-	height += 0.0035 * sandPockHeight(position, cutoff) * (1.0 - 0.7 * field.compaction);
-	height -= 0.0009 * sandChannelDepth(position, cutoff) * (1.0 - field.compaction);
+	if (field.reliefScale > 0.0) {
+		height += 0.0035 * sandPockHeight(position, cutoff) * (1.0 - 0.7 * field.compaction) * field.reliefScale;
+		height -= 0.0009 * sandChannelDepth(position, cutoff) * (1.0 - field.compaction) * field.reliefScale;
+	}
 
 	if (field.rippleAmplitude > 1e-5) {
 		float main = windRippleProfile(field, position, field.rippleWavelength, cutoff, 0.0);

@@ -7,10 +7,11 @@ use crate::vulkan::VulkanContext;
 
 /// Quads per side of every clipmap level (multiple of 4).
 pub const CLIPMAP_QUADS: u32 = 256;
-/// Level k has vertex spacing `finest * 2^k`; seven levels span the whole 160 m domain.
+/// Level k has vertex spacing `finest * 2^k`; seven levels span the whole 160 m domain (213 m).
 pub const CLIPMAP_LEVELS: u32 = 7;
-/// Finest vertex spacing as a fraction of the sim cell (1/4 of 10.4 cm = about 2.6 cm at ultra).
-pub const FINEST_SPACING_PER_CELL: f32 = 0.25;
+/// Finest vertex spacing as a fraction of the sim cell: one sand detail texel (1/8 of 10.4 cm =
+/// 1.3 cm at ultra), so footprints and cut lips near the camera are real geometry.
+pub const FINEST_SPACING_PER_CELL: f32 = 0.125;
 
 /// Push constants read by terrain.vert: quads per side, level count, finest spacing in cells.
 pub fn clipmap_constants() -> Push {

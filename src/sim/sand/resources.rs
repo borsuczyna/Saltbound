@@ -2,6 +2,7 @@
 
 use ash::vk;
 
+use super::detail_resources::DetailEditingResources;
 use super::window::{detail_resolution_for, TEXELS_PER_CELL};
 use crate::vulkan::commands::{submit_once, transition_image};
 use crate::vulkan::image::ImageDesc;
@@ -40,6 +41,8 @@ pub struct SandResources {
 	pub particles: Buffer,
 	pub particle_control: Buffer,
 	pub clumps: Buffer,
+	/// Detail editing: activity tiles and work buffer (bindings 102-103).
+	pub editing: DetailEditingResources,
 }
 
 impl SandResources {
@@ -84,6 +87,7 @@ impl SandResources {
 			particles: storage_buffer(particle_capacity as u64 * PARTICLE_STRIDE),
 			particle_control: storage_buffer(PARTICLE_CONTROL_SIZE),
 			clumps: storage_buffer(CLUMP_BUFFER_SIZE),
+			editing: DetailEditingResources::new(context, detail_resolution),
 		};
 		resources.initialise(context, pool);
 		resources
@@ -119,6 +123,7 @@ impl SandResources {
 				device.cmd_fill_buffer(command_buffer, buffer.buffer, 0, vk::WHOLE_SIZE, 0);
 			}
 			device.cmd_fill_buffer(command_buffer, self.particle_control.buffer, 0, 4, self.particle_capacity);
+			self.editing.record_initialise(context, command_buffer);
 		});
 	}
 
@@ -129,5 +134,6 @@ impl SandResources {
 		self.particles.destroy(context);
 		self.particle_control.destroy(context);
 		self.clumps.destroy(context);
+		self.editing.destroy(context);
 	}
 }

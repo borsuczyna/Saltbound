@@ -46,9 +46,12 @@ impl Parity {
 }
 
 /// Scene state the sand system needs besides the tool.
-pub struct SandScene {
+pub struct SandScene<'a> {
 	pub player_feet: glam::Vec3,
+	/// The player walks on the ground: feet leave prints in the sand.
+	pub player_walking: bool,
 	pub rock: Option<glam::Vec3>,
+	pub resources: &'a super::sand::SandResources,
 }
 
 pub struct Simulation {
@@ -125,7 +128,9 @@ impl Simulation {
 		);
 		dispatcher.compute_default(pipelines.handful, self.parity.variant(), &hand, [1, 1, 1]);
 
-		if !grab && tool.mode != ToolMode::None {
+		// Inside the sand detail window the detail stamps edit the sand (sand_detail_stamp.comp).
+		let detail_tool = super::sand::detail_stamps::detail_handles_tool(tool, &self.sand.window);
+		if !grab && tool.mode != ToolMode::None && !detail_tool {
 			let constants = push(
 				[tool.center.x, tool.center.y, tool.radius, tool.mode as u32 as f32],
 				[tool.amount, tool.direction.x, tool.direction.y, (tool.radius * 1.4 / self.cell_size).round()],
@@ -202,7 +207,9 @@ impl Simulation {
 			tool,
 			window: &self.sand.window,
 			player_feet: sand_scene.player_feet,
+			player_walking: sand_scene.player_walking,
 			rock: sand_scene.rock,
+			resources: sand_scene.resources,
 		};
 		self.sand.stages.record(&sand_frame, mark);
 		self.sand.window.mark_synced();

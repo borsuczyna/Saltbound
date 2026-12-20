@@ -67,6 +67,8 @@ pub struct FrameInput {
 	pub window_center: Vec2,
 	/// Player feet position (world), drives footprints and the sand detail window.
 	pub player_feet: Vec3,
+	/// The player walks on the ground (not flying, swimming or in the air): feet leave prints.
+	pub player_walking: bool,
 	pub surface_height: f32,
 }
 

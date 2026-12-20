@@ -10,6 +10,10 @@
 
 pub mod clump;
 pub mod detail_editing;
+pub mod detail_relaxation;
+pub mod detail_resources;
+pub mod detail_stamps;
+pub mod footsteps;
 pub mod particles;
 pub mod resources;
 pub mod sync;
@@ -32,6 +36,10 @@ pub struct SandFrame<'a> {
 	pub window: &'a DetailWindow,
 	/// Player feet position (world), for footprints.
 	pub player_feet: glam::Vec3,
+	/// The player walks on the ground (not flying, swimming or jumping): feet leave prints.
+	pub player_walking: bool,
+	/// GPU resources of the sand system (handles for indirect dispatches, transfers).
+	pub resources: &'a SandResources,
 	/// Optional reference rock centre (world).
 	pub rock: Option<glam::Vec3>,
 }
@@ -66,6 +74,7 @@ impl SandSystem {
 	/// Forces the whole window to be rebuilt from the sim heightfield (island regenerated).
 	pub fn reset(&mut self) {
 		self.window.reset();
+		self.stages.editing.reset();
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {

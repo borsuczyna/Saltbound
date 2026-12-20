@@ -5,6 +5,9 @@
 // Each of the 8 neighbour pairs exchanges sand through granularTransfer(), which is evaluated
 // with identical operands from both cells, so what one cell loses the other gains exactly.
 // Also diffuses moisture laterally and raises disturbance where sand moved.
+// Pairs with both cells well inside the sand detail window are skipped: there the detail
+// relaxation (sand_detail_relax.comp) owns slope stability at 1/8 cell resolution, and coarse
+// avalanching would smear crisp cut walls and footprints through the detail sync.
 //
 // Push constants: p0 = (rate 0..0.2, moistureDiffusion, disturbanceGain, 0)
 // Dispatch: ceil(N/8) x ceil(N/8) x 1. The app runs several ping-pong iterations per frame.
@@ -19,6 +22,19 @@ const ivec2 NEIGHBOUR_OFFSETS[8] = ivec2[8](
 );
 const float DIAGONAL_WEIGHT = 0.7;
 const float MAX_COLUMN_FRACTION = 0.1;
+
+// ---- Sand detail window ----
+// Window cells further than this from the window edge are relaxed by the detail grid.
+const int DETAIL_OWNED_MARGIN_CELLS = 3;
+
+bool detailOwnsCell(ivec2 cell) {
+	int windowCells = int(G.detail.w + 0.5) / 8;
+	ivec2 local = cell - ivec2(G.detail.xy + 0.5) / 8;
+
+	return windowCells > 0 && all(greaterThanEqual(local, ivec2(DETAIL_OWNED_MARGIN_CELLS)))
+		&& all(lessThan(local, ivec2(windowCells - DETAIL_OWNED_MARGIN_CELLS)));
+}
+// ---- /Sand detail window ----
 
 // Sand height moved from donor to receiver (>= 0). Symmetric in its inputs: both cells of
 // a pair call it with the same arguments in the same order.
@@ -61,13 +77,14 @@ void main() {
 
 	vec4 self = loadT(cell);
 	float selfWater = loadW(cell).r;
+	bool selfDetailOwned = detailOwnsCell(cell);
 
 	float totalIn = 0.0;
 	float totalOut = 0.0;
 
 	for (int index = 0; index < 8; ++index) {
 		ivec2 neighbourCell = cell + NEIGHBOUR_OFFSETS[index];
-		if (!cellInBounds(neighbourCell)) {
+		if (!cellInBounds(neighbourCell) || (selfDetailOwned && detailOwnsCell(neighbourCell))) {
 			continue;
 		}
 
