@@ -1,0 +1,92 @@
+//! Sand system on top of the coarse simulation: a high-resolution detail window around the
+//! player, held clumps and granular particles. See `docs/sand_architecture.md`.
+//!
+//! Pass order every frame (after the coarse sand / water solver):
+//! 1. `DetailSync::record_measure_and_apply` - pushes coarse changes into the detail window.
+//! 2. `DetailEditing::record` - stamps (dig, deposit, footprints, rock contact) and relaxation.
+//! 3. `ClumpSystem::record` - cutting, carrying and releasing held clumps.
+//! 4. `ParticleSystem::record` - granular flight, sliding and deposition.
+//! 5. `DetailSync::record_resolve` - averages the detail window back into the sim heightfield.
+
+pub mod clump;
+pub mod detail_editing;
+pub mod particles;
+pub mod resources;
+pub mod sync;
+pub mod window;
+
+use super::dispatch::Dispatcher;
+use super::tools::ToolCommand;
+use crate::vulkan::descriptors::GlobalDescriptors;
+use crate::vulkan::VulkanContext;
+
+pub use resources::SandResources;
+pub use window::DetailWindow;
+
+/// Everything a sand stage needs to record its passes for one frame.
+pub struct SandFrame<'a> {
+	pub dispatcher: &'a Dispatcher<'a>,
+	pub variant: usize,
+	pub frame_dt: f32,
+	pub tool: &'a ToolCommand,
+	pub window: &'a DetailWindow,
+	/// Player feet position (world), for footprints.
+	pub player_feet: glam::Vec3,
+	/// Optional reference rock centre (world).
+	pub rock: Option<glam::Vec3>,
+}
+
+/// The detail window placement plus the GPU stages working on it. The two are separate fields
+/// so a frame description can borrow the window while the stages record.
+pub struct SandSystem {
+	pub window: DetailWindow,
+	pub stages: SandStages,
+}
+
+pub struct SandStages {
+	sync: sync::DetailSync,
+	editing: detail_editing::DetailEditing,
+	clumps: clump::ClumpSystem,
+	particles: particles::ParticleSystem,
+}
+
+impl SandSystem {
+	pub fn new(context: &VulkanContext, descriptors: &GlobalDescriptors, sim_resolution: u32, domain_size: f32) -> Self {
+		Self {
+			window: DetailWindow::new(sim_resolution, domain_size),
+			stages: SandStages {
+				sync: sync::DetailSync::new(context, descriptors),
+				editing: detail_editing::DetailEditing::new(context, descriptors),
+				clumps: clump::ClumpSystem::new(context, descriptors),
+				particles: particles::ParticleSystem::new(context, descriptors),
+			},
+		}
+	}
+
+	/// Forces the whole window to be rebuilt from the sim heightfield (island regenerated).
+	pub fn reset(&mut self) {
+		self.window.reset();
+	}
+
+	pub fn destroy(&self, context: &VulkanContext) {
+		let stages = &self.stages;
+		stages.sync.destroy(context);
+		stages.editing.destroy(context);
+		stages.clumps.destroy(context);
+		stages.particles.destroy(context);
+	}
+}
+
+impl SandStages {
+	/// Records every sand stage in order. `mark` labels GPU profiler stages.
+	pub fn record(&mut self, frame: &SandFrame, mark: &mut dyn FnMut(&'static str)) {
+		self.sync.record_measure_and_apply(frame);
+		self.editing.record(frame);
+		mark("sand_detail");
+		self.clumps.record(frame);
+		self.particles.record(frame);
+		mark("sand_particles");
+		self.sync.record_resolve(frame);
+		mark("sand_resolve");
+	}
+}

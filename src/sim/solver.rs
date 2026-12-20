@@ -3,6 +3,7 @@
 use ash::vk;
 
 use super::dispatch::{push, push_wide, Dispatcher};
+use super::sand::{SandFrame, SandSystem};
 use super::tools::{ToolCommand, ToolMode};
 use crate::config::SimSettings;
 use crate::vulkan::descriptors::GlobalDescriptors;
@@ -44,8 +45,15 @@ impl Parity {
 	}
 }
 
+/// Scene state the sand system needs besides the tool.
+pub struct SandScene {
+	pub player_feet: glam::Vec3,
+	pub rock: Option<glam::Vec3>,
+}
+
 pub struct Simulation {
 	pipelines: Pipelines,
+	pub sand: SandSystem,
 	pub parity: Parity,
 	pub settings: SimSettings,
 	resolution: u32,
@@ -78,6 +86,7 @@ impl Simulation {
 		};
 		Self {
 			pipelines,
+			sand: SandSystem::new(context, descriptors, resolution, domain_size),
 			parity: Parity::default(),
 			settings,
 			resolution,
@@ -95,7 +104,14 @@ impl Simulation {
 
 	/// Records every simulation pass for this frame.
 	/// `mark` is called after each stage with its name (used by the GPU profiler).
-	pub fn record(&mut self, dispatcher: &Dispatcher, frame_dt: f32, tool: &ToolCommand, mark: &mut dyn FnMut(&'static str)) {
+	pub fn record(
+		&mut self,
+		dispatcher: &Dispatcher,
+		frame_dt: f32,
+		tool: &ToolCommand,
+		sand_scene: &SandScene,
+		mark: &mut dyn FnMut(&'static str),
+	) {
 		let groups = self.groups();
 		let settings = self.settings;
 		let pipelines = &self.pipelines;
@@ -178,6 +194,19 @@ impl Simulation {
 		self.parity.terrain ^= 1;
 		mark("sim_erosion");
 
+		// Detail window, clumps and particles work on the final coarse terrain of the frame.
+		let sand_frame = SandFrame {
+			dispatcher,
+			variant: self.parity.variant(),
+			frame_dt,
+			tool,
+			window: &self.sand.window,
+			player_feet: sand_scene.player_feet,
+			rock: sand_scene.rock,
+		};
+		self.sand.stages.record(&sand_frame, mark);
+		self.sand.window.mark_synced();
+
 		let advect = push([frame_dt, 0.0, 0.0, 0.0], [0.0; 4]);
 		dispatcher.compute_default(pipelines.sediment_advect, self.parity.variant(), &advect, groups);
 		mark("sim_sediment");
@@ -190,7 +219,13 @@ impl Simulation {
 		mark("sim_caustics");
 	}
 
+	/// Rebuilds the detail window from the sim heightfield (after the island is replaced).
+	pub fn reset_sand(&mut self) {
+		self.sand.reset();
+	}
+
 	pub fn destroy(&self, context: &VulkanContext) {
+		self.sand.destroy(context);
 		let pipelines = &self.pipelines;
 		for pipeline in [
 			pipelines.avalanche,

@@ -62,6 +62,19 @@ pub mod binding {
 	pub const TAA_DEPTH: u32 = 82;
 	pub const TAA_OUTPUT_STORE: u32 = 83;
 	// ---- /A5 ----
+	// ---- Sand (90-109) ----
+	pub const SAND_DETAIL_STORE: u32 = 90;
+	pub const SAND_DETAIL: u32 = 91;
+	pub const SAND_DETAIL_AUX_STORE: u32 = 92;
+	pub const SAND_DETAIL_AUX: u32 = 93;
+	pub const SAND_DETAIL_SYNC_STORE: u32 = 94;
+	pub const SAND_DEPOSIT_STORE: u32 = 95;
+	pub const COARSE_DEPOSIT_STORE: u32 = 96;
+	pub const SAND_PARTICLES: u32 = 97;
+	pub const SAND_PARTICLE_CONTROL: u32 = 98;
+	pub const SAND_CLUMPS: u32 = 99;
+	pub const CLUMP_SURFACE_STORE: u32 = 100;
+	pub const CLUMP_SURFACE: u32 = 101;
 }
 
 /// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
@@ -97,6 +110,7 @@ pub struct BindingSources<'a> {
 	pub taa_depth: &'a Image,
 	pub taa_output: &'a Image,
 	// ---- /A5 ----
+	pub sand: &'a crate::sim::sand::SandResources,
 }
 
 pub struct Samplers {
@@ -178,6 +192,22 @@ impl GlobalDescriptors {
 			add(index, Kind::STORAGE_IMAGE);
 		}
 		// ---- /A5 ----
+		for index in [
+			SAND_DETAIL_STORE,
+			SAND_DETAIL_AUX_STORE,
+			SAND_DETAIL_SYNC_STORE,
+			SAND_DEPOSIT_STORE,
+			COARSE_DEPOSIT_STORE,
+			CLUMP_SURFACE_STORE,
+		] {
+			add(index, Kind::STORAGE_IMAGE);
+		}
+		for index in [SAND_DETAIL, SAND_DETAIL_AUX, CLUMP_SURFACE] {
+			add(index, Kind::COMBINED_IMAGE_SAMPLER);
+		}
+		for index in [SAND_PARTICLES, SAND_PARTICLE_CONTROL, SAND_CLUMPS] {
+			add(index, Kind::STORAGE_BUFFER);
+		}
 
 		unsafe {
 			let layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&layout_bindings);
@@ -197,9 +227,9 @@ impl GlobalDescriptors {
 			let count = SET_VARIANTS as u32;
 			let pool_sizes = [
 				vk::DescriptorPoolSize::default().ty(Kind::UNIFORM_BUFFER_DYNAMIC).descriptor_count(count),
-				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 20),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 28),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 4),
+				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 24),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 36),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 8),
 			];
 			let pool_info = vk::DescriptorPoolCreateInfo::default()
 				.max_sets(count)
@@ -376,6 +406,19 @@ impl GlobalDescriptors {
 		list.push(sampled(TAA_DEPTH, sources.taa_depth, samplers.nearest_clamp));
 		list.push(storage(TAA_OUTPUT_STORE, sources.taa_output));
 		// ---- /A5 ----
+		let sand = sources.sand;
+		list.push(storage(SAND_DETAIL_STORE, &sand.detail));
+		list.push(sampled(SAND_DETAIL, &sand.detail, samplers.linear_repeat));
+		list.push(storage(SAND_DETAIL_AUX_STORE, &sand.detail_aux));
+		list.push(sampled(SAND_DETAIL_AUX, &sand.detail_aux, samplers.linear_repeat));
+		list.push(storage(SAND_DETAIL_SYNC_STORE, &sand.detail_sync));
+		list.push(storage(SAND_DEPOSIT_STORE, &sand.detail_deposit));
+		list.push(storage(COARSE_DEPOSIT_STORE, &sand.coarse_deposit));
+		list.push(storage(CLUMP_SURFACE_STORE, &sand.clump_surface));
+		list.push(sampled(CLUMP_SURFACE, &sand.clump_surface, samplers.linear_clamp));
+		list.push(buffer(SAND_PARTICLES, Kind::STORAGE_BUFFER, &sand.particles, vk::WHOLE_SIZE));
+		list.push(buffer(SAND_PARTICLE_CONTROL, Kind::STORAGE_BUFFER, &sand.particle_control, vk::WHOLE_SIZE));
+		list.push(buffer(SAND_CLUMPS, Kind::STORAGE_BUFFER, &sand.clumps, vk::WHOLE_SIZE));
 		list
 	}
 

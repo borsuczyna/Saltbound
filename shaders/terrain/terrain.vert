@@ -2,11 +2,13 @@
 // buffers). Instance = level; level k has spacing s0 * 2^k and covers +-(M/2) cells around the
 // camera, skipping quads owned by the finer level. Vertices morph onto the coarser grid towards
 // the outer edge of each level, and height is a pure function of world XZ, so levels meet without
-// cracks. Height = bicubic sim height + band-limited procedural sand relief.
+// cracks. Height = sand surface (detail window near the player, bicubic sim height elsewhere)
+// + band-limited procedural sand relief.
 // Push constants: p0.x = quads per side M, p0.y = level count, p0.z = finest spacing in sim cells.
 #version 450
 
 #include "sand_meso.glsl"
+#include "sand_detail.glsl"
 
 layout(location = 0) out vec3 outWorldPos;
 
@@ -73,7 +75,7 @@ void main() {
 	vec2 morphedWorld = gridOrigin + (vec2(vertexIndex) - oddness * morph) * spacing;
 	morphedWorld = clamp(morphedWorld, vec2(-domainHalf), vec2(domainHalf));
 
-	float height = sampleBaseHeight(morphedWorld).height + sandDisplacement(morphedWorld, cameraXZ);
+	float height = sandSurfaceHeight(morphedWorld) + sandDisplacement(morphedWorld, cameraXZ);
 	vec3 worldPos = vec3(morphedWorld.x, height, morphedWorld.y);
 
 	vec4 clipPos = G.viewProj * vec4(worldPos, 1.0);

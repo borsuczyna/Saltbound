@@ -119,6 +119,7 @@ impl Renderer {
 		unsafe { self.context.device.device_wait_idle().unwrap() };
 		self.sim_resources.reset(&self.context, self.pool, terrain);
 		self.simulation.parity = Default::default();
+		self.simulation.reset_sand();
 		self.taa.invalidate_history();
 		for slot in &mut self.readbacks { slot.valid = false; }
 	}

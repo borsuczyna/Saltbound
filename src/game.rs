@@ -270,6 +270,7 @@ impl Game {
 			hud_dim: !mouse_captured,
 			show_hud: self.environment.hud,
 			window_center: Vec2::new(self.player.feet.x, self.player.feet.z),
+			player_feet: self.player.feet,
 			surface_height: surface.unwrap_or(0.0),
 		}
 	}

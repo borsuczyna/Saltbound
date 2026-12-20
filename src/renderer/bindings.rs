@@ -49,5 +49,6 @@ pub fn sources<'a>(
 		taa_depth: &targets.taa_depth,
 		taa_output: &targets.taa_output,
 		// ---- /A5 ----
+		sand: &sim.sand,
 	}
 }

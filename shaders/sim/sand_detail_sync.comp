@@ -1,0 +1,197 @@
+#version 450
+// Keeps the sand detail window and the sim heightfield T consistent. One invocation per sim cell
+// of the window; each owns its 8 x 8 detail texel block and its slot in iSandDetailSync, so the
+// passes never race. Bedrock, moisture and disturbance stay in T.
+//
+// Push constants:
+//   p0 = (window origin cell x, z, previous origin cell x, z)
+//   p1 = (mode, reset 0/1, 0, 0)
+//     mode 0 MEASURE: record the coarse change since the last resolve, flag cells that entered.
+//     mode 1 APPLY:   initialise entered blocks from the bicubic sim height; push coarse changes
+//                     (bilinear between cell centres) into the other blocks. Afterwards every block
+//                     mean equals its sim cell height exactly.
+//     mode 2 RESOLVE: average each block back into T (in place, iTsrc) and remember the value.
+//                     Run after every detail edit of the frame. Lowered sand under standing water
+//                     keeps the water surface level (the void refills with water).
+// Dispatch: ceil(N_c / 8) x ceil(N_c / 8) x 1, N_c = detail texels per side / 8.
+
+#include "sand_detail.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const int MODE_MEASURE = 0;
+const int MODE_APPLY = 1;
+const int MODE_RESOLVE = 2;
+const int BLOCK = DETAIL_TEXELS_PER_CELL;
+const float BLOCK_AREA = float(BLOCK * BLOCK);
+const float CHANGE_EPSILON = 1.0e-7;
+const float SUBMERGED_DEPTH = 0.002;
+
+ivec2 originCell() {
+	return ivec2(pc.p0.xy + 0.5);
+}
+
+ivec2 previousOriginCell() {
+	return ivec2(pc.p0.zw + 0.5);
+}
+
+bool wasInPreviousWindow(ivec2 cell) {
+	ivec2 local = cell - previousOriginCell();
+	return all(greaterThanEqual(local, ivec2(0))) && all(lessThan(local, ivec2(detailCells())));
+}
+
+ivec2 blockTexel(ivec2 cell, int index) {
+	return cell * BLOCK + ivec2(index % BLOCK, index / BLOCK);
+}
+
+float loadDetail(ivec2 globalTexel) {
+	return imageLoad(iSandDetail, detailSlot(globalTexel)).r;
+}
+
+void storeDetail(ivec2 globalTexel, float height) {
+	imageStore(iSandDetail, detailSlot(globalTexel), vec4(height));
+}
+
+float blockMean(ivec2 cell) {
+	float sum = 0.0;
+	for (int index = 0; index < BLOCK * BLOCK; index++) {
+		sum += loadDetail(blockTexel(cell, index));
+	}
+
+	return sum / BLOCK_AREA;
+}
+
+void measure(ivec2 cell, bool reset) {
+	float coarse = imageLoad(iTsrc, cell).r;
+	ivec2 slot = detailCellSlot(cell);
+
+	if (reset || !wasInPreviousWindow(cell)) {
+		imageStore(iSandDetailSync, slot, vec4(coarse, 0.0, 1.0, 0.0));
+		return;
+	}
+
+	float synced = imageLoad(iSandDetailSync, slot).r;
+	imageStore(iSandDetailSync, slot, vec4(synced, coarse - synced, 0.0, 0.0));
+}
+
+void initialiseBlock(ivec2 cell, float coarse) {
+	float heights[BLOCK * BLOCK];
+	float sum = 0.0;
+	for (int index = 0; index < BLOCK * BLOCK; index++) {
+		heights[index] = sampleBaseHeight(detailTexelToWorld(blockTexel(cell, index))).height;
+		sum += heights[index];
+	}
+
+	// The bicubic surface averages to almost, but not exactly, the cell value.
+	float correction = coarse - sum / BLOCK_AREA;
+	for (int index = 0; index < BLOCK * BLOCK; index++) {
+		ivec2 texel = blockTexel(cell, index);
+		storeDetail(texel, heights[index] + correction);
+		imageStore(iSandDetailAux, detailSlot(texel), vec4(0.0));
+	}
+}
+
+// Coarse change of a neighbour, or of the cell itself where the neighbour has no history.
+float neighbourChange(ivec2 cell, ivec2 offset, float ownChange) {
+	ivec2 neighbour = cell + offset;
+	if (!detailCellInWindow(neighbour)) {
+		return ownChange;
+	}
+
+	vec4 sync = imageLoad(iSandDetailSync, detailCellSlot(neighbour));
+
+	return sync.b > 0.5 ? ownChange : sync.g;
+}
+
+void pushCoarseChange(ivec2 cell, vec4 sync) {
+	float changes[9];
+	bool anyChange = false;
+	for (int row = 0; row < 3; row++) {
+		for (int column = 0; column < 3; column++) {
+			float change = neighbourChange(cell, ivec2(column - 1, row - 1), sync.g);
+			changes[row * 3 + column] = change;
+			anyChange = anyChange || abs(change) > CHANGE_EPSILON;
+		}
+	}
+	if (!anyChange) {
+		return;
+	}
+
+	// Bilinear interpolation of the change field between sim cell centres.
+	float sum = 0.0;
+	float heights[BLOCK * BLOCK];
+	for (int index = 0; index < BLOCK * BLOCK; index++) {
+		ivec2 local = ivec2(index % BLOCK, index / BLOCK);
+		vec2 position = (vec2(local) + 0.5) / float(BLOCK) - 0.5;  // -0.5 .. 0.5 around the centre
+		ivec2 side = ivec2(sign(position));
+		vec2 weight = abs(position);
+
+		float own = changes[4];
+		float alongX = changes[4 + side.x];
+		float alongZ = changes[4 + side.y * 3];
+		float diagonal = changes[4 + side.x + side.y * 3];
+		float change = mix(mix(own, alongX, weight.x), mix(alongZ, diagonal, weight.x), weight.y);
+
+		heights[index] = loadDetail(blockTexel(cell, index)) + change;
+		sum += heights[index];
+	}
+
+	float target = sync.r + sync.g;
+	float correction = target - sum / BLOCK_AREA;
+	for (int index = 0; index < BLOCK * BLOCK; index++) {
+		storeDetail(blockTexel(cell, index), heights[index] + correction);
+	}
+}
+
+void apply(ivec2 cell) {
+	ivec2 slot = detailCellSlot(cell);
+	vec4 sync = imageLoad(iSandDetailSync, slot);
+
+	if (sync.b > 0.5) {
+		initialiseBlock(cell, sync.r);
+	} else {
+		pushCoarseChange(cell, sync);
+	}
+}
+
+void resolve(ivec2 cell) {
+	ivec2 slot = detailCellSlot(cell);
+	vec4 sand = imageLoad(iTsrc, cell);
+	float mean = blockMean(cell);
+	float change = mean - sand.r;
+
+	if (abs(change) > CHANGE_EPSILON) {
+		imageStore(iTsrc, cell, vec4(mean, sand.gba));
+
+		vec4 water = imageLoad(iW, cell);
+		if (change < 0.0 && water.r > SUBMERGED_DEPTH) {
+			water.r -= change;
+			imageStore(iW, cell, water);
+		}
+	}
+
+	imageStore(iSandDetailSync, slot, vec4(mean, 0.0, 0.0, 0.0));
+}
+
+void main() {
+	ivec2 local = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(local, ivec2(detailCells())))) {
+		return;
+	}
+
+	ivec2 cell = originCell() + local;
+	if (!cellInBounds(cell)) {
+		return;
+	}
+
+	int mode = int(pc.p1.x + 0.5);
+	bool reset = pc.p1.y > 0.5;
+
+	if (mode == MODE_MEASURE) {
+		measure(cell, reset);
+	} else if (mode == MODE_APPLY) {
+		apply(cell);
+	} else {
+		resolve(cell);
+	}
+}

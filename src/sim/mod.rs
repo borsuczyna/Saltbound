@@ -2,6 +2,7 @@
 
 pub mod dispatch;
 pub mod resources;
+pub mod sand;
 pub mod solver;
 pub mod tools;
 

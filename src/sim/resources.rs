@@ -2,6 +2,7 @@
 
 use ash::vk;
 
+use super::sand::SandResources;
 use crate::vulkan::commands::submit_once;
 use crate::vulkan::image::ImageDesc;
 use crate::vulkan::upload::fill_image;
@@ -20,6 +21,7 @@ pub struct SimResources {
 	pub caustics: Image,
 	pub counters: Buffer,
 	pub handful: Buffer,
+	pub sand: SandResources,
 }
 
 fn storage_sampled_usage() -> vk::ImageUsageFlags {
@@ -43,6 +45,7 @@ impl SimResources {
 		let single = vk::Format::R32_SFLOAT;
 		let resources = Self {
 			resolution,
+			sand: SandResources::new(context, pool, resolution),
 			terrain: [make(rgba), make(rgba)],
 			water: make(rgba),
 			flux: make(rgba),
@@ -70,6 +73,7 @@ impl SimResources {
 	/// Re-initialises every image (used when the island is regenerated).
 	pub fn reset(&self, context: &VulkanContext, pool: vk::CommandPool, terrain: &[[f32; 4]]) {
 		self.initialise(context, pool, terrain);
+		self.sand.initialise(context, pool);
 	}
 
 	fn initialise(&self, context: &VulkanContext, pool: vk::CommandPool, terrain: &[[f32; 4]]) {
@@ -130,5 +134,6 @@ impl SimResources {
 		self.caustics.destroy(context);
 		self.handful.destroy(context);
 		self.counters.destroy(context);
+		self.sand.destroy(context);
 	}
 }

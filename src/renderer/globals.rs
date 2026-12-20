@@ -4,7 +4,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 
 /// Size of one uniform slot (aligned for dynamic offsets).
-pub const GLOBALS_STRIDE: u64 = 512;
+pub const GLOBALS_STRIDE: u64 = 768;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -26,9 +26,10 @@ pub struct Globals {
 	pub trace: [f32; 4],
 	pub rock: [f32; 4],
 	pub environment: [f32; 4],
+	pub detail: [f32; 4],
 }
 
-// Shared with shaders/common/bindings.glsl. Dynamic uniform slots are 512 bytes.
+// Shared with shaders/common/bindings.glsl. Dynamic uniform slots are 768 bytes.
 const _: () = assert!(std::mem::size_of::<Globals>() <= GLOBALS_STRIDE as usize);
 
 /// Everything needed to fill the uniform block for one frame.
@@ -56,6 +57,8 @@ pub struct GlobalsInput {
 	pub surface_height_at_camera: f32,
 	/// ---- A5 ---- sub-pixel TAA jitter in NDC units (0 when TAA is off).
 	pub jitter_ndc: [f32; 2],
+	/// Sand detail window (`G.detail`), zero when unused.
+	pub sand_detail: [f32; 4],
 }
 
 impl Globals {
@@ -96,6 +99,7 @@ impl Globals {
 			atmosphere: [6360.0, 6460.0, 16000.0, 0.3],
 			trace: [input.path_trace as u32 as f32, input.glossy_rays as u32 as f32, 0.0, 0.0],
 			rock: input.rock.map_or([0.0; 4], |p| [p.x, p.y, p.z, 1.0]),
+			detail: input.sand_detail,
 			misc: [
 				input.debug_mode as f32,
 				input.jitter_ndc[0],

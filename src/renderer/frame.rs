@@ -8,6 +8,7 @@ use super::post::PostSettings;
 use super::readback::{record_copies, WINDOW_SIZE};
 use super::{Feedback, FrameInput, Renderer, WindowUpdate};
 use crate::sim::dispatch::Dispatcher;
+use crate::sim::solver::SandScene;
 use crate::vulkan::commands::{memory_barrier, transition_image, transition_raw};
 use crate::vulkan::swapchain::Swapchain;
 
@@ -103,6 +104,7 @@ impl Renderer {
 	}
 
 	fn upload_globals(&mut self, slot: usize, input: &FrameInput) {
+		self.simulation.sand.window.update(input.window_center);
 		let view = super::taa::swayed_view(input.view, self.frame_counter); // ---- A5 ----
 		let globals = Globals::new(&GlobalsInput {
 			view,
@@ -128,6 +130,7 @@ impl Renderer {
 			surface_height_at_camera: input.surface_height,
 			// ---- A5 ----
 			jitter_ndc: self.taa.jitter_ndc(self.frame_counter, self.targets.width, self.targets.height),
+			sand_detail: self.simulation.sand.window.globals(),
 		});
 		self.globals_buffer.write(slot * GLOBALS_STRIDE as usize, bytemuck::bytes_of(&globals));
 		self.previous_view_proj = input.proj * view;
@@ -166,7 +169,10 @@ impl Renderer {
 		self.atmosphere.record_frame(&dispatcher, neutral_variant);
 		self.profiler.mark(context, command_buffer, slot, "atmosphere");
 		let profiler = &mut self.profiler;
-		self.simulation.record(&dispatcher, dt, &input.tool, &mut |label| profiler.mark(context, command_buffer, slot, label));
+		let sand_scene = SandScene { player_feet: input.player_feet, rock: input.rock };
+		self.simulation.record(&dispatcher, dt, &input.tool, &sand_scene, &mut |label| {
+			profiler.mark(context, command_buffer, slot, label)
+		});
 		let variant = self.simulation.parity.variant();
 		self.lighting.record_frame(&dispatcher, variant, input);
 		self.profiler.mark(context, command_buffer, slot, "light_cache");

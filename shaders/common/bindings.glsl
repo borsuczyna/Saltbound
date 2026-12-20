@@ -19,6 +19,7 @@ layout(set=0, binding=0, std140) uniform Globals {
     vec4 tracing;    // x = cached RTGI, y = optional glossy paths
     vec4 rock;       // xyz = optional reference boulder centre, w = enabled
     vec4 environment; // moon power, sky intensity, swell rotation (rad), cross sea
+    vec4 detail;     // sand detail window: xy = origin in global detail texels, z = texel size (m), w = texels per side (0 = off)
 } G;
 
 layout(push_constant) uniform PC { vec4 p0; vec4 p1; vec4 p2; vec4 p3; } pc;
@@ -87,5 +88,21 @@ layout(set=0, binding=81, rgba16f) uniform image2D iTaaHistoryNext;
 layout(set=0, binding=82) uniform sampler2D uTaaDepth;      // copy of depth AFTER the water pass
 layout(set=0, binding=83, rgba16f) uniform image2D iTaaOutput;  // sharpened resolve, copied back to scene colour
 // ---- /A5 ----
+
+// ---- Sand (90-109): high-resolution detail window, granular particles, held clumps ----
+// The detail window is a toroidal N_d x N_d grid of ABSOLUTE sand heights covering N_d/8 sim
+// cells around the player (texel = cell / 8). See shaders/common/sand_detail.glsl and
+// docs/sand_architecture.md. Every binding below is declared in one place only.
+layout(set=0, binding=90, r32f) uniform image2D iSandDetail;            // absolute sand height (m), toroidal
+layout(set=0, binding=91) uniform sampler2D uSandDetail;                // same image, linear + repeat sampler
+layout(set=0, binding=92, rgba8) uniform image2D iSandDetailAux;        // r = fresh moisture, g = compaction, b = footprint age, a = reserved
+layout(set=0, binding=93) uniform sampler2D uSandDetailAux;             // same image, linear + repeat sampler
+layout(set=0, binding=94, rgba32f) uniform image2D iSandDetailSync;     // per window sim cell (toroidal): r = synced height, g = change, b = entered flag
+layout(set=0, binding=95, r32ui) uniform uimage2D iSandDeposit;         // detail grid, fixed point 1e-6 m of height (atomics)
+layout(set=0, binding=96, r32ui) uniform uimage2D iCoarseDeposit;       // sim grid, fixed point 1e-6 m of height (atomics), outside the window
+layout(set=0, binding=100, rgba32f) uniform image2DArray iClumpSurface; // held clump surfaces (see sand_clump.glsl)
+layout(set=0, binding=101) uniform sampler2DArray uClumpSurface;
+// Storage buffers 97 (particles), 98 (particle control) and 99 (clumps) are declared in
+// sand_particles.glsl and sand_clump.glsl.
 
 #endif

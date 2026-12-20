@@ -65,6 +65,8 @@ pub struct FrameInput {
 	pub show_hud: bool,
 	/// World XZ position the CPU terrain mirror window should be centred on.
 	pub window_center: Vec2,
+	/// Player feet position (world), drives footprints and the sand detail window.
+	pub player_feet: Vec3,
 	pub surface_height: f32,
 }
 
@@ -230,6 +232,7 @@ impl Renderer {
 			rock: None,
 			surface_height_at_camera: 0.0,
 			jitter_ndc: [0.0, 0.0], // ---- A5 ----
+			sand_detail: [0.0; 4],
 		});
 		self.globals_buffer.write(0, bytemuck::bytes_of(&globals));
 		submit_once(&self.context, self.pool, |command_buffer| {
