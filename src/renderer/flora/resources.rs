@@ -1,12 +1,13 @@
-//! GPU buffers and images of the vegetation (bindings 180-187): plant geometry, instances, models,
+//! GPU buffers and images of the vegetation (bindings 180-188): plant geometry, instances, models,
 //! the visible list, the frame state with the indirect draws, the bend field, the sun shadow map
-//! (two layers: plants, rocks) and the canopy map.
+//! (two layers: plants, rocks), the canopy map and how each plant stands on the ground.
 
 use ash::vk;
 
 use super::canopy::CANOPY_RESOLUTION;
 use super::gpu_layout::{
-	DrawCommand, GpuInstance, GpuModel, BEND_CELLS, BEND_CELL_BYTES, HEADER_SIZE, MAX_INSTANCES, MAX_MODELS, SLOTS_PER_MODEL,
+	DrawCommand, GpuInstance, GpuModel, BEND_CELLS, BEND_CELL_BYTES, GROUND_STATE_BYTES, HEADER_SIZE, MAX_INSTANCES, MAX_MODELS,
+	SLOTS_PER_MODEL,
 };
 use crate::vulkan::commands::{submit_once, transition_image};
 use crate::vulkan::image::ImageDesc;
@@ -33,6 +34,8 @@ pub struct FloraResources {
 	/// Frame state followed by the indirect draw commands.
 	pub frame: Buffer,
 	pub bend: Buffer,
+	/// Where each plant stands now: settled, or uprooted and lying (binding 188).
+	pub ground: Buffer,
 	pub shadow: ShadowMap,
 	/// Comparison sampler of the shadow map (lit outside it).
 	pub shadow_sampler: vk::Sampler,
@@ -102,6 +105,7 @@ impl FloraResources {
 		let draw_bytes = (MAX_MODELS * SLOTS_PER_MODEL * std::mem::size_of::<DrawCommand>()) as u64;
 		let visible_bytes = (MAX_INSTANCES * SLOTS_PER_MODEL * 8) as u64;
 		let bend_bytes = (BEND_CELLS * BEND_CELLS) as u64 * BEND_CELL_BYTES;
+		let ground_bytes = MAX_INSTANCES as u64 * GROUND_STATE_BYTES;
 		let canopy_usage = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
 		let canopy = Image::new(context, &ImageDesc::new_2d(CANOPY_RESOLUTION, CANOPY_RESOLUTION, vk::Format::R8G8B8A8_UNORM, canopy_usage));
 		let resources = Self {
@@ -112,6 +116,7 @@ impl FloraResources {
 			visible: storage(context, visible_bytes, vk::BufferUsageFlags::empty()),
 			frame: storage(context, HEADER_SIZE + draw_bytes, vk::BufferUsageFlags::INDIRECT_BUFFER),
 			bend: storage(context, bend_bytes, vk::BufferUsageFlags::empty()),
+			ground: storage(context, ground_bytes, vk::BufferUsageFlags::empty()),
 			shadow: ShadowMap::new(context, pool, shadow_resolution),
 			shadow_sampler: create_shadow_sampler(context),
 			canopy,
@@ -121,7 +126,7 @@ impl FloraResources {
 			transition_image(context, command_buffer, &resources.canopy, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL);
 			let open = vk::ClearColorValue { float32: [0.0; 4] };
 			device.cmd_clear_color_image(command_buffer, resources.canopy.image, vk::ImageLayout::GENERAL, &open, &[resources.canopy.subresource_range()]);
-			for buffer in [&resources.frame, &resources.bend, &resources.visible] {
+			for buffer in [&resources.frame, &resources.bend, &resources.visible, &resources.ground] {
 				device.cmd_fill_buffer(command_buffer, buffer.buffer, 0, vk::WHOLE_SIZE, 0);
 			}
 		});
@@ -138,6 +143,13 @@ impl FloraResources {
 		upload(context, pool, &self.indices, indices);
 	}
 
+	/// Every plant stands where it was planted again (a new planting).
+	pub fn clear_ground(&self, context: &VulkanContext, pool: vk::CommandPool) {
+		submit_once(context, pool, |command_buffer| unsafe {
+			context.device.cmd_fill_buffer(command_buffer, self.ground.buffer, 0, vk::WHOLE_SIZE, 0);
+		});
+	}
+
 	/// A shadow map of another size (quality changed).
 	pub fn resize_shadow(&mut self, context: &VulkanContext, pool: vk::CommandPool, resolution: u32) {
 		self.shadow.destroy(context);
@@ -145,7 +157,7 @@ impl FloraResources {
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {
-		for buffer in [&self.vertices, &self.indices, &self.instances, &self.models, &self.visible, &self.frame, &self.bend] {
+		for buffer in [&self.vertices, &self.indices, &self.instances, &self.models, &self.visible, &self.frame, &self.bend, &self.ground] {
 			buffer.destroy(context);
 		}
 		self.shadow.destroy(context);

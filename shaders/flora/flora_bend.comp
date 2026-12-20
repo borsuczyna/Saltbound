@@ -1,14 +1,23 @@
 // Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
 // Source: src/world/life/field.wgsl
 #version 450
-// How far grass and shrubs lean: one damped spring per cell of the bend window (flora_bend.glsl),
-// driven by the wind with drifting gusts, pushed aside by the player's feet and by rocks lying in
-// or rolling through the grass. Dispatch: (cells / 8, cells / 8).
+// How far grass and shrubs lean: two damped springs per cell of the bend window (flora_bend.glsl).
+// The first is driven by the wind with drifting gusts, pushed aside by the player's feet and by
+// rocks lying in or rolling through the grass; the second by the drag of the swash and the waves,
+// which grows with the depth times the square of the speed of the water, and lays grass flat in a
+// strong uprush; both spring back when the push is gone. Dispatch: (cells / 8, cells / 8).
 
 #define FLORA_BEND_WRITER
 #include "flora_bend.glsl"
-#include "sim_images.glsl"
+#include "sim_state.glsl"
 #include "rock_field.glsl"
+
+// Depth of water that wets a whole tussock or the lower stems of a shrub (m): deeper water does not
+// drag harder on them.
+const float WATER_WETTED = 0.45;
+// Drag (depth x speed^2, m^3/s^2) that bends a stem half way to flat.
+const float WATER_HALF_DRAG = 0.06;
+const float WATER_FLAT = 2.4;
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -45,6 +54,33 @@ vec2 bendPush(vec2 worldXZ, vec2 centre, float radius, float strength) {
 
 	float closeness = 1.0 - gap / radius;
 	return away / gap * strength * closeness * (2.0 - closeness);
+}
+
+// Lean the running water pushes the stems to, along the flow.
+vec2 waterGoal(vec2 worldXZ) {
+	vec2 uv = simUv(worldXZ);
+	float depth = simWaterDepth(uv);
+	if (depth < 0.003) {
+		return vec2(0.0);
+	}
+
+	vec2 velocity = simFlow(uv).xy;
+	float speedSquared = dot(velocity, velocity);
+	if (speedSquared < 1.0e-4) {
+		return vec2(0.0);
+	}
+
+	float drag = min(depth, WATER_WETTED) * speedSquared;
+	return velocity * inversesqrt(speedSquared) * (WATER_FLAT * drag / (drag + WATER_HALF_DRAG));
+}
+
+// Semi-implicit Euler in two half steps: stable for the stiffest spring at the longest frame.
+void springStep(inout vec2 lean, inout vec2 rate, vec2 goal, float omega, float zeta, float dt) {
+	float step = 0.5 * dt;
+	for (int iteration = 0; iteration < 2; iteration++) {
+		rate += step * (omega * omega * (goal - lean) - 2.0 * zeta * omega * rate);
+		lean += step * rate;
+	}
 }
 
 void main() {
@@ -88,23 +124,30 @@ void main() {
 	const float omega = 6.2831853 * 0.8;
 	const float zeta = 0.45;
 	uint key = floraBendKey(cell);
-	int storage = slot.y * size + slot.x;
+	int storage = (slot.y * size + slot.x) * FLORA_BEND_WORDS;
 	uvec4 stored = floraBendCells[storage];
+	uvec4 storedWater = floraBendCells[storage + FLORA_BEND_WATER];
 	vec2 lean = unpackHalf2x16(stored.x);
 	vec2 rate = unpackHalf2x16(stored.y);
+	vec2 waterLean = unpackHalf2x16(storedWater.x);
+	vec2 waterRate = unpackHalf2x16(storedWater.y);
+	vec2 water = waterGoal(worldXZ);
 	float dt = clamp(floraFrame.clock.y, 0.0, 0.05);
-	bool fresh = stored.z != key || stored.w == 0u || any(isnan(lean)) || any(greaterThan(abs(lean), vec2(8.0)));
+	bool broken = any(isnan(lean)) || any(greaterThan(abs(lean), vec2(8.0))) || any(isnan(waterLean)) || any(greaterThan(abs(waterLean), vec2(8.0)));
+	bool fresh = stored.z != key || stored.w == 0u || broken;
 	if (fresh) {
 		lean = goal;
 		rate = vec2(0.0);
+		waterLean = water;
+		waterRate = vec2(0.0);
 	} else {
-		// Semi-implicit Euler in two steps: stable for the stiffest spring at the longest frame.
-		float step = 0.5 * dt;
-		for (int iteration = 0; iteration < 2; iteration++) {
-			rate += step * (omega * omega * (goal - lean) - 2.0 * zeta * omega * rate);
-			lean += step * rate;
-		}
+		springStep(lean, rate, goal, omega, zeta, dt);
+		// The drag of a wave front bends the stems within a fraction of a second; after it they
+		// rise again more slowly, the water damping them.
+		bool pushed = dot(water, water) > dot(waterLean, waterLean);
+		springStep(waterLean, waterRate, water, 6.2831853 * (pushed ? 1.6 : 0.7), pushed ? 0.6 : 0.85, dt);
 	}
 
 	floraBendCells[storage] = uvec4(packHalf2x16(lean), packHalf2x16(rate), key, 1u);
+	floraBendCells[storage + FLORA_BEND_WATER] = uvec4(packHalf2x16(waterLean), packHalf2x16(waterRate), 0u, 0u);
 }

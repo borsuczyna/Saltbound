@@ -3,10 +3,12 @@
 //! Per frame, before the simulation (`record_prepare`):
 //! 1. the frame state (shadow projection, frustum, levels of detail, wind, player) and the draw
 //!    template with zero instance counts are written into binding 184 (vkCmdUpdateBuffer),
-//! 2. the bend field follows wind, feet and rocks (`flora_bend.comp`),
-//! 3. every instance is culled for the view and the sun and sorted into the draws of its model
+//! 2. the bend field follows wind, feet, rocks and the swash (`flora_bend.comp`),
+//! 3. low plants settle with the sand, or are uprooted and topple where it was dug away from
+//!    under them (`flora_ground.comp`),
+//! 4. every instance is culled for the view and the sun and sorted into the draws of its model
 //!    and level (`flora_cull.comp`),
-//! 4. the plants are drawn into layer 0 of the shadow map, and the rocks into layer 1 when they
+//! 5. the plants are drawn into layer 0 of the shadow map, and the rocks into layer 1 when they
 //!    or the projection changed (`sun_shadow_rocks.vert/frag`).
 //!
 //! After the opaque pass (`record_draw`) the plants are drawn into the same targets with two
@@ -120,6 +122,7 @@ impl FloraRenderer {
 		}
 		let instances: Vec<_> = plants.iter().map(gpu_instance).collect();
 		resources::upload(context, pool, &self.resources.instances, bytemuck::cast_slice(&instances));
+		self.resources.clear_ground(context, pool);
 		self.layout = Some(DrawLayout::new(library, &counts));
 		self.instance_count = plants.len() as u32;
 		let canopy = canopy::canopy_texels(library, &plants, domain_size);
@@ -177,8 +180,10 @@ impl FloraRenderer {
 		let none = push([0.0; 4], [0.0; 4]);
 		if active {
 			let groups = BEND_CELLS / 8;
+			let instance_groups = self.instance_count.div_ceil(64);
 			dispatcher.compute_default(self.pipelines.bend, variant, &none, [groups, groups, 1]);
-			dispatcher.compute_default(self.pipelines.cull, variant, &none, [self.instance_count.div_ceil(64), 1, 1]);
+			dispatcher.compute_default(self.pipelines.ground, variant, &none, [instance_groups, 1, 1]);
+			dispatcher.compute_default(self.pipelines.cull, variant, &none, [instance_groups, 1, 1]);
 			if settings.shadows {
 				self.record_plant_shadows(dispatcher, variant);
 			}

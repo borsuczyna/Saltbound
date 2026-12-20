@@ -60,25 +60,29 @@ Bindings (see `shaders/common/bindings.glsl`):
 | 182 | models: bounds, crown, height, swing, stiffness, first draw slots, level height |
 | 183 | visible list: (instance, dither band + level + heightfield sun visibility) |
 | 184 | frame state (`flora_frame.glsl`: shadow projection, frustum, levels, wind, bend window, player) followed by the indexed indirect draws |
-| 185 | bend field, 128 x 128 cells of 25 cm around the camera, toroidal |
+| 185 | bend field, 128 x 128 cells of 25 cm around the camera, toroidal; two springs per cell (wind, feet and rocks; the swash) |
 | 186 | `uSunShadow`, the sun shadow map (D16, layer 0 plants, layer 1 rocks) |
 | 187 | `uFloraCanopy`, canopy cover and heights over the domain (RGBA8 256^2) |
-| 188-189 | free (impostors) |
+| 188 | how each plant stands on the ground (`flora_ground.glsl`): foot now, rooted or uprooted, toppling direction, angle and rate, fall velocity |
+| 189 | free (impostors) |
 
 Per frame, before the simulation (`FloraRenderer::record_prepare`):
 
 1. the frame state and the draw template (zero instance counts) go into binding 184;
 2. `flora_bend.comp`: one damped spring per bend cell (0.8 Hz, damping 0.45, swash `field.wgsl`),
    driven by the wind with gust patches running downwind, pushed aside by the player's feet and by
-   rocks lying in or rolling through the grass;
-3. `flora_cull.comp`, one thread per instance: frustum, draw distance with a dithered fade,
+   rocks lying in or rolling through the grass; and a second spring for the drag of the swash and
+   the waves (see Interaction);
+3. `flora_ground.comp`, one thread per instance: low plants settle with the sand or are uprooted
+   and topple (see Interaction);
+4. `flora_cull.comp`, one thread per instance (at its current foot and tilt): frustum, draw distance with a dithered fade,
    level by distance / level height (switches at 2.4 and 6.5, swash `Flora.ts`, scaled by the detail
    setting; palms count half their height, so their folded leaflets end at ~20 m on Ultra and the
    middle level at ~53 m) with an 18 % dithered crossfade; grass near (28 blades) / far (10 wider blades) at
    12 m; for the sun every instance touching the shadow map at level 0/1 near (quality; palms at
    least 1) and 2 beyond 30 m. Entries are appended with atomics into the range of their draw. The heightfield's
    sun visibility at foot and top is stored in the entry, so dunes shade plants for free;
-4. the plants are drawn into the plant layer of the shadow map (depth only, slope-scaled bias),
+5. the plants are drawn into the plant layer of the shadow map (depth only, slope-scaled bias),
    and the rock proxies into the rock layer (`sun_shadow_rocks.vert/frag` march the distance
    field along the sunlight) whenever the rocks or the projection changed.
 
@@ -88,11 +92,16 @@ depth (TAA and screen AO treat plants like any opaque surface).
 
 Vertex shaders: `flora_vertex.glsl` (wind from swash `plant.wgsl`: whole-plant sway with the square
 of the height share, gusts, frond swing and bob growing with the share along the rachis, leaflet
-flutter about the midrib; the model's stiffness divides sway and swing (palm 1, young palm 3.5,
+flutter about the midrib; the model's stiffness divides sway and swing (palm 1, young palm 5,
 shrub 3) and the flutter by its square root, so small plants barely sway while their leaves still
-flutter; low plants add the bend field, divided by the stiffness for woody ones) and `flora_grass_blade.glsl` (swash
-marram: blades spread by a low-discrepancy sequence, arching out, dead ones flopping, quiver; the
-foot follows the live sand, buried tussocks sink and dug-out ones vanish).
+flutter; low plants add the bend field, divided by the stiffness for woody ones. Low plants pivot
+at the ground: their sway share is the vertex's own height share (a young palm's fronds carry the
+sway weight 1 of a crown that sits at the sand), all their motion fades out over the lowest 35 cm
+above the foot, and the lean of the bend field bends them with the square of the height share,
+so nothing moves at the foot. Finally the vertex is carried to where the plant stands now:
+`flora_ground.glsl`) and `flora_grass_blade.glsl` (swash marram: blades spread by a low-discrepancy
+sequence, arching out, dead ones flopping, quiver; the foot follows the live sand, buried tussocks
+sink, uprooted ones are built upright on their fallen foot and laid over).
 
 `flora.frag` (`flora_material.glsl`, `flora_bark.glsl`, `flora_leaf.glsl`, `flora_lighting.glsl`;
 all procedural, no texture files):
@@ -149,6 +158,28 @@ comparisons (about 3 texels of penumbra); beyond the map the canopy map stands i
 ## Interaction
 
 - Grass and shrubs lean away from the player's feet and from rocks (bend field), and spring back.
+- **Water**: the second spring of every bend cell follows the drag of the swash and the waves,
+  `2.4 * D / (D + 0.06)` along the flow with `D = min(depth, 0.45 m) * speed^2` (water state of the
+  simulation: `simWaterDepth`, `simFlow`): about 1 rad of lean in 5 cm of water at 1 m/s, grass laid
+  flat in a strong uprush. It follows a wave within a fraction of a second (1.6 Hz, damping 0.6)
+  and springs back more slowly once the water has passed (0.7 Hz, damping 0.85). Grass adds it to
+  its lean; shrubs and young palms take it divided by the square root of their stiffness (0.7 /
+  sqrt(stiffness): about 0.95 rad for a shrub, 0.75 for a young palm); frond tips and leaves of any
+  plant within a metre of the ground are dragged along the flow too.
+- **Digging** (`flora_ground.comp`, binding 188, per instance; mature palms excluded, digging under
+  their trunks is blocked by the sand tools): the sand under the foot and at 8 points round the
+  roots is compared with the undisturbed beach (`simSandOrigin`). A rooted plant settles with the
+  sand where it was lowered a little (never lifted again: new sand buries it). Lowered under the
+  foot by more than 8 cm (grass) / 15 cm (shrubs) / 22 cm (young palms), or round the roots (14 /
+  30 / 32 cm out) by more than 13 / 24 / 32 cm, it is uprooted: it drops onto the sand left under
+  it (gravity) and topples about its foot towards the hole (a rod falling about its end, angular
+  acceleration 1.5 g sin(angle) / length, with foliage drag) until its bulk (the tussock, the crown
+  of a shrub or young palm, kept a share of its radius above the ground) rests on the ground or
+  against the wall of the hole, at most 1.35-1.5 rad. It stays there; sand poured over it buries it.
+  A lying plant no longer sways or bends, its leaves stir at 12 % of the wind. The state lives on the
+  GPU only (no bodies); a new planting resets it. Mature palms never move.
+- Uprooted plants do not collide with the player, rocks or litter, and the canopy map keeps them
+  standing (it only darkens the ground far away).
 - Palm trunks are fixed capsules in the physics world (`src/physics/obstacles.rs`,
   `RockBodies::set_obstacles`, group `FIXED_BODY`): the player walks round them, thrown rocks
   bounce off.
@@ -163,7 +194,7 @@ detail (level switch scale), sun shadows, grass shadows, shadow area, wind.
 
 | Pass | Estimate |
 |---|---|
-| bend + cull (compute, ~1.5k instances) | < 0.05 ms |
+| bend (two springs, water lookups) + ground (9 sand lookups per low plant) + cull (~1.5k plants, up to 16k tussocks) | < 0.08 ms |
 | shadow map, plant layer (2048^2, ~40 palms at LOD1 (~7.5k triangles) + shrubs + near grass) | 0.3-0.5 ms |
 | rock layer (only when the projection steps or rocks move) | ~0.1 ms when redrawn |
 | view: meshes (~0.8-1.2 M triangles: ~10-15 palms at LOD0 within 20 m) + grass (~0.15 M) with two-sided leaf shading, procedural bark | 1.0-1.7 ms |
@@ -182,5 +213,7 @@ detail setting (or `level_height` in `gpu_layout.rs`) is the lever if the grove 
 - No impostors yet: beyond LOD2 plants fade out at the draw distance (bindings 188-189 kept free).
 - No motion vectors: TAA reprojects plants by depth like everything else, so fast fronds may
   ghost slightly.
-- The bend field only covers 32 m around the camera; palms themselves do not bend away from
-  rocks, and rocks do not uproot plants.
+- The bend field only covers 32 m around the camera (so does the drag of the swash); palms
+  themselves do not bend away from rocks, and rocks do not uproot plants.
+- Uprooted plants topple about their foot, which stays where it grew (it only drops): they do not
+  slide down the wall of a hole, roll, float off in the swash or collide with bodies.
