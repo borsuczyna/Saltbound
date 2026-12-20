@@ -76,11 +76,10 @@ vec3 ptSky(vec3 d) {
 	return atmoSkyRadiance(d);
 }
 
+// Mean dry granite albedo (rock_material.glsl) with a gentle variation for secondary paths.
 vec3 ptStoneColor(vec3 p) {
-	vec3 q = p - G.rock.xyz;
-	vec2 uv = q.xz + q.y * vec2(0.73,-0.55);
-	float vein = sandGradientNoise(uv*5.0) + 0.25*sandGradientNoise(uv*22.0);
-	return mix(vec3(0.125,0.10,0.083), vec3(0.38,0.30,0.23), smoothstep(-0.52,0.65,vein));
+	float variation = sandGradientNoise(p.xz * 5.0 + p.y * vec2(0.73, -0.55));
+	return vec3(0.225, 0.198, 0.165) * (1.0 + 0.15 * variation);
 }
 
 // Next-event estimation of the sun at secondary hits. Short heightfield

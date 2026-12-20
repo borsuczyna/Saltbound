@@ -174,6 +174,8 @@ impl Renderer {
 		self.profiler.mark(context, command_buffer, slot, "ocean");
 		self.atmosphere.record_frame(&dispatcher, neutral_variant);
 		self.profiler.mark(context, command_buffer, slot, "atmosphere");
+		self.rocks.record_prepare(&dispatcher, neutral_variant, input.rock.is_some());
+		self.profiler.mark(context, command_buffer, slot, "rocks_prepare");
 		let profiler = &mut self.profiler;
 		let sand_scene = SandScene {
 			player_feet: input.player_feet,
@@ -196,6 +198,8 @@ impl Renderer {
 		self.acoustics.record(&dispatcher, variant, slot, self.resolution, self.domain_size, &acoustic_input);
 		self.profiler.mark(context, command_buffer, slot, "audio");
 		// ---- /Audio ----
+		self.rocks.record_wetness(&dispatcher, variant, dt);
+		self.profiler.mark(context, command_buffer, slot, "rocks_wetness");
 		if input.global_illumination {
 			self.global_illumination.record(&dispatcher, variant);
 			self.profiler.mark(context, command_buffer, slot, "gi");

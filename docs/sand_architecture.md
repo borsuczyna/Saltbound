@@ -156,3 +156,62 @@ tool routing), `footsteps.rs` (gait), `detail_relaxation.rs`, `detail_resources.
   moisture, cavity occlusion, and a 16-step sun march over the detail heights before the coarse
   march (`terrainSunShadowFrom`). Finest clipmap spacing is one detail texel (1.3 cm on ultra);
   vertices farther out box-filter the detail by a camera-distance rule (crack free).
+## Rocks
+
+Granite boulders of the reference film (study and measurements: `B:/Saltbound_work/film/rocks/REPORT.md`).
+Owner: rock agent. Files: `src/world/rocks/*` (archetypes, placement, sand bowls),
+`src/renderer/rocks/*` (GPU layout, resources, per-frame recording), `shaders/rocks/*`,
+`shaders/common/rock_field.glsl`. `shaders/lighting/rock_geometry.glsl` is now a thin adapter
+that keeps `ptRock()` / `ptRockVisibility()` for the path tracer and GI.
+
+Representation:
+- 8 archetypes (pillow_cross, split_boulder, egg_block, slab, wedge, tafoni, loaf, cobble) built
+  from ellipsoid lobes, a rounded random polytope (flat weathered faces), a flat base, lumps,
+  pits and joint cracks (`shaders/rocks/rock_shape.glsl`). Each is baked once into a 128^3 tile
+  of an r16f distance atlas (512 x 256 x 128, local box [-1, 1]^3, `rock_bake.comp`).
+- Up to 64 instances: archetype + quaternion + uniform scale + material parameters
+  (`RockInstance`, 64 B). Placement is deterministic (`placement.rs`): composed groups for the
+  presets plus a power-law scatter, embedded 10-30 % of their height in the sand.
+- Sand bowls: when the terrain is built the moat and the raised rim are stamped into the sand
+  around every rock, volume conserving (`sand_bed.rs`), so the sand systems see ordinary sand.
+- Drawing: one proxy box per instance (`rock_field.vert`, 36 vertices, no buffers), sphere
+  traced in `rock_field.frag`, which writes the exact depth.
+
+Frame order (`src/renderer/frame.rs`):
+1. `rocks_prepare` (before the sim): upload of pending instances, one-time bake, world / sun
+   acceleration grids (`rock_grid.comp`, every frame), sim-grid rock height map
+   (`rock_height_map.comp`, only after an upload or a terrain reset).
+2. sim (unchanged).
+3. `rocks_wetness` (after the sim): per-instance octahedral wetness maps follow the water
+   (`rock_wetness.comp`): wet below the water surface plus run-up, drying with tau = 14 s.
+4. opaque pass: rock proxies after the terrain.
+
+Shared GLSL API (`shaders/common/rock_field.glsl`, include it anywhere after `bindings.glsl`):
+- `rockEnabled()`, `rockCount()`, `rockCenter/Scale/Radius/ArchetypeIndex(i)`,
+  `rockToLocal / rockToWorld`, `rockDirectionToLocal / ToWorld`.
+- `rockDistance(p)`, `rockNormal(p)`: signed distance (m) and outward normal of the nearest rock.
+- `rockRayIntersect(o, d, maxT, out t, out n, out index)`: closest hit.
+- `rockSunVisibility(o, d)`: soft [0, 1] visibility through all rocks (sun direction uses the
+  sun grid; other directions test every bounding sphere). Use it for shadows on sand, clumps,
+  particles and water.
+- `rockTopHeight(xz)`: top of the rock above xz or `ROCK_NO_HEIGHT`.
+- `rockWaterBedCell(cell, sand)`, `rockWaterBedUv(uv, sand)`: the obstacle bed for the water
+  (rock top where a rock rests on the sand, else the sand).
+- `rockImpactPower(cell, velocity, depth)`: foam source where the flow runs into a rock face.
+- `rockSurfaceWetness(index, local)`: [0, 1] wetness of a surface point.
+
+Bindings: 120 field buffer (archetypes + instances), 121 grids, 122 / 123 distance atlas
+(sampler / image), 124 / 125 sim-grid height map (r top, g bottom, b water bed, a coverage),
+126 / 127 wetness atlas. 128-129 are reserved. The Globals UBO is unchanged (`G.rock.w` = enabled).
+
+Water hook (NOT applied, the water shaders belong to the water engineer). Rocks become
+obstacles in the shallow-water solver with three one-line edits, proposed in
+`B:/Saltbound_work/film/rocks/water_hook_proposal.diff`:
+- `water_flux.comp`: `#include "rock_field.glsl"`; use `rockWaterBedCell(cell, sand)` instead of
+  the raw sand height for `bedHeight`, `neighbourBed` and in `surfaceOffset`.
+- `foam.comp`: the same for `eta` and `jump`, plus `power += rockImpactPower(cell, water.gb, water.r);`
+  before the bubbles are advected (foam caps upstream of rocks, wakes downstream).
+- then set `ROCK_WATER_SOLVER_SEES_ROCKS = true` in `rock_field.glsl` so the wetness and the
+  rock shading read the water surface on the same bed.
+The water renderer (`water_common.glsl`) can keep the plain sand bed: inside a rock cell the
+water depth is zero and the rock hides the surface.

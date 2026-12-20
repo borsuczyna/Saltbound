@@ -13,6 +13,7 @@ use crate::sim::sand::pour::{self, SandPour};
 use crate::sim::tools::{deposit_profile_integral, Inventory, ToolCommand, ToolMode};
 use crate::world::heightfield::HeightField;
 use crate::world::island::Island;
+use crate::world::rocks::RockField;
 
 const MIN_RADIUS: f32 = 0.25;
 const MAX_RADIUS: f32 = 3.0;
@@ -47,6 +48,7 @@ pub struct Game {
 	pub glossy_rays: bool,
 	pub rock: bool,
 	pub rock_position: Vec3,
+	pub rocks: RockField,
 	pub show_stats: bool,
 	/// Set by the panel's "Send big wave" button; consumed by the app, which starts the wave.
 	pub big_wave_requested: bool,
@@ -142,6 +144,7 @@ impl Game {
 			glossy_rays: args.glossy_rays,
 			rock,
 			rock_position,
+			rocks: RockField { instances: Vec::new() },
 			show_stats: true,
 			big_wave_requested: false,
 			big_wave_in_flight: false,
@@ -153,6 +156,14 @@ impl Game {
 			audio: crate::audio::AudioSettings::default(),
 			excavation,
 		}
+	}
+
+	/// Takes over the island's rock field; the reference position becomes the rock nearest to the player.
+	pub fn attach_rocks(&mut self, rocks: RockField) {
+		if let Some(nearest) = rocks.nearest(self.player.feet) {
+			self.rock_position = nearest.center;
+		}
+		self.rocks = rocks;
 	}
 
 	/// Place the optional lighting reference at the first waterline beyond spawn.

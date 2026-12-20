@@ -2,6 +2,7 @@
 
 pub mod heightfield;
 pub mod island;
+pub mod rocks;
 pub mod noise;
 
 pub mod coast;

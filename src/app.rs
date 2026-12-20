@@ -16,9 +16,27 @@ use crate::input::Input;
 use crate::renderer::Renderer;
 use crate::world::heightfield::HeightField;
 use crate::world::island::{Island, IslandParams};
+use crate::world::rocks::RockField;
 
 const DOMAIN_SIZE: f32 = 160.0;
 const BUILD_STAMP: u64 = parse_stamp(env!("BUILD_STAMP"));
+
+/// Initial terrain of an island with the bowls of its rock field stamped into the sand.
+fn build_terrain(island: &Island, resolution: usize, seed: u32) -> (Vec<[f32; 4]>, RockField) {
+	let mut terrain = island.generate(resolution);
+	let rocks = RockField::generate(island, seed);
+	rocks.stamp_sand(&mut terrain, resolution, DOMAIN_SIZE);
+	if std::env::var("SALTBOUND_ROCK_LOG").is_ok() {
+		for (index, rock) in rocks.instances.iter().enumerate() {
+			let archetype = crate::world::rocks::archetypes::ARCHETYPES[rock.archetype].name;
+			println!(
+				"rock {index}: {archetype} centre {:.2?} scale {:.2} radius {:.2} embedded {:.2} m, {:.0} kg",
+				rock.center, rock.scale, rock.radius, rock.embed_depth, rock.mass
+			);
+		}
+	}
+	(terrain, rocks)
+}
 
 /// Compile-time parse of the build timestamp (seconds) used to identify the running binary.
 const fn parse_stamp(text: &str) -> u64 {
@@ -73,7 +91,7 @@ impl App {
 		let window = Arc::new(event_loop.create_window(attributes).unwrap());
 		let resolution = self.args.quality.sim_resolution();
 		let island = Island::new(IslandParams { seed: self.args.seed, domain_size: DOMAIN_SIZE, ..Default::default() });
-		let terrain = island.generate(resolution as usize);
+		let (terrain, rocks) = build_terrain(&island, resolution as usize, self.args.seed);
 		let mut renderer = Renderer::new(
 			&window,
 			self.args.validation,
@@ -83,6 +101,7 @@ impl App {
 			self.args.seed,
 			self.args.quality.global_illumination(),
 		);
+		renderer.set_rocks(&rocks.instances);
 		println!("renderer ready on {} ({resolution}x{resolution} simulation)", renderer.device_name());
 		let field = HeightField::new(resolution as usize, DOMAIN_SIZE, terrain);
 		let mut game_args = self.args.clone();
@@ -92,6 +111,7 @@ impl App {
 		let mut game = Game::new(&island, field, &game_args);
 		Self::apply_sea_state(&mut renderer, &mut game, game_args.preset.as_deref());
 		let audio = crate::audio::AudioSystem::new(self.audio_mode());
+		game.attach_rocks(rocks);
 		let mut panel = crate::panel::Panel::new(window.scale_factor() as f32);
 		renderer.init_overlay(&mut panel.context);
 		Running {
@@ -185,9 +205,10 @@ impl App {
 		if regenerate {
 			let seed = running.game.frame.wrapping_add(self.args.seed).wrapping_mul(2654435761);
 			running.island = Island::new(IslandParams { seed, domain_size: DOMAIN_SIZE, ..Default::default() });
-			let terrain = running.island.generate(running.renderer.resolution as usize);
+			let (terrain, rocks) = build_terrain(&running.island, running.renderer.resolution as usize, seed);
 			running.renderer.reset_terrain(&terrain);
-			running.game.rock_position = crate::game::Game::shore_rock(&running.island);
+			running.renderer.set_rocks(&rocks.instances);
+			running.game.attach_rocks(rocks);
 			running.game.field = HeightField::new(running.renderer.resolution as usize, DOMAIN_SIZE, terrain);
 		}
 
@@ -323,13 +344,15 @@ impl App {
 		};
 		let resolution = running.renderer.resolution as usize;
 		running.island = Island::new(IslandParams { seed: self.args.seed, domain_size: DOMAIN_SIZE, ..Default::default() });
-		let terrain = running.island.generate(resolution);
+		let (terrain, rocks) = build_terrain(&running.island, resolution, self.args.seed);
 		running.renderer.reset_terrain(&terrain);
+		running.renderer.set_rocks(&rocks.instances);
 		let field = HeightField::new(resolution, DOMAIN_SIZE, terrain);
 		let mut game_args = self.args.clone();
 		game_args.preset = Some(next.name.to_string());
 		running.game = Game::new(&running.island, field, &game_args);
 		Self::apply_sea_state(&mut running.renderer, &mut running.game, game_args.preset.as_deref());
+		running.game.attach_rocks(rocks);
 	}
 }
 

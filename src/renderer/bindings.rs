@@ -3,6 +3,7 @@
 use super::atmosphere::AtmosphereResources;
 use super::globals::GLOBALS_STRIDE;
 use super::global_illumination::GlobalIllumination;
+use super::rocks::RockResources;
 use super::ocean::OceanResources;
 use super::targets::RenderTargets;
 use crate::sim::SimResources;
@@ -17,6 +18,7 @@ pub fn sources<'a>(
 	sim: &'a SimResources,
 	targets: &'a RenderTargets,
 	acoustic_bins: &'a Buffer,
+	rocks: &'a RockResources,
 ) -> BindingSources<'a> {
 	BindingSources {
 		globals,
@@ -57,5 +59,6 @@ pub fn sources<'a>(
 		water_climate: &sim.climate,
 		// ---- Audio ----
 		acoustic_bins,
+		rocks,
 	}
 }

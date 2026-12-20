@@ -1,0 +1,76 @@
+#version 450
+// Surface wetness of every rock, stored per instance as an octahedral map of rock-local
+// directions (rock_field.glsl, rockSurfaceWetness). Each texel finds its surface point by marching
+// inward from outside the rock, then compares it with the simulated water next to it:
+//   submerged or reached by run-up (v^2 / 2g of the flow against the face) or spray -> wetness 1,
+//   otherwise the film of water evaporates: wetness decays with the time constant p0.z.
+// The time a texel stays dark therefore follows the recent water line, like in the reference.
+//
+// Push constants: p0 = (dt, reset (1 = initialise from sea level), drying time constant (s), 0).
+// Dispatch: (64 / 8, 64 / 8, instance count). Run every frame after the water simulation.
+
+#include "rock_field.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const float GRAVITY = 9.81;
+const float WET_DEPTH = 0.004;
+const float PROBE_OUTSET = 0.12;
+const int SURFACE_STEPS = 40;
+
+// Rock-local surface point seen from outside along `direction` (towards the centre).
+vec3 surfacePointAlong(int archetype, vec3 direction) {
+	vec3 point = direction * 1.75;
+	for (int stepIndex = 0; stepIndex < SURFACE_STEPS; stepIndex++) {
+		float distanceToSurface = rockLocalDistance(archetype, point);
+		if (distanceToSurface < 0.002 || dot(point, direction) < 0.0) {
+			break;
+		}
+
+		point -= direction * distanceToSurface * ROCK_MARCH_STEP_FACTOR;
+	}
+
+	return point;
+}
+
+void main() {
+	int index = int(gl_GlobalInvocationID.z);
+	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+	if (index >= rockCount() || any(greaterThanEqual(texel, ivec2(ROCK_WETNESS_TILE)))) {
+		return;
+	}
+
+	ivec2 atlasTexel = rockWetnessTileOrigin(index) + texel;
+	int archetype = rockArchetypeIndex(index);
+	vec3 direction = rockOctahedralDecode((vec2(texel) + 0.5) / float(ROCK_WETNESS_TILE));
+	vec3 local = surfacePointAlong(archetype, direction);
+	vec3 worldPos = rockToWorld(index, local);
+	vec3 worldNormal = rockDirectionToWorld(index, rockLocalNormal(archetype, local));
+
+	float dt = pc.p0.x;
+	if (pc.p0.y > 0.5) {
+		imageStore(iRockWetness, atlasTexel, vec4(worldPos.y < G.sea.x ? 1.0 : 0.0));
+		return;
+	}
+
+	// Probe the water just outside the face: the cell under the rock itself is dry.
+	float horizontal = length(worldNormal.xz);
+	vec2 outward = horizontal > 0.2 ? worldNormal.xz / horizontal : vec2(0.0);
+	vec2 probeXZ = worldPos.xz + outward * PROBE_OUTSET;
+	vec2 uv = probeXZ / G.sim.x + 0.5;
+	vec4 water = textureLod(uW, uv, 0.0);
+	float sandHeight = textureLod(uT, uv, 0.0).r;
+
+	bool reached = false;
+	if (water.r > WET_DEPTH) {
+		float surface = rockSimulatedBedUv(uv, sandHeight) + water.r;
+		float approach = max(-dot(water.gb, outward), 0.0);
+		float runUp = approach * approach / (2.0 * GRAVITY);
+		float spray = 0.08 * textureLod(uFoam, uv, 0.0).r;
+		reached = worldPos.y < surface + runUp + spray;
+	}
+
+	float wetness = imageLoad(iRockWetness, atlasTexel).r;
+	wetness = reached ? 1.0 : wetness * exp(-dt / max(pc.p0.z, 0.1));
+	imageStore(iRockWetness, atlasTexel, vec4(wetness));
+}

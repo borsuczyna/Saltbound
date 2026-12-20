@@ -92,6 +92,15 @@ pub mod binding {
 	pub const SAND_CLUMP_GRAINS: u32 = 104;
 	// ---- Audio (130-139) ----
 	pub const ACOUSTIC_BINS: u32 = 130;
+	// ---- Rocks (120-129) ----
+	pub const ROCK_FIELD: u32 = 120;
+	pub const ROCK_GRIDS: u32 = 121;
+	pub const ROCK_SDF: u32 = 122;
+	pub const ROCK_SDF_STORE: u32 = 123;
+	pub const ROCK_HEIGHT: u32 = 124;
+	pub const ROCK_HEIGHT_STORE: u32 = 125;
+	pub const ROCK_WETNESS: u32 = 126;
+	pub const ROCK_WETNESS_STORE: u32 = 127;
 }
 
 /// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
@@ -134,6 +143,7 @@ pub struct BindingSources<'a> {
 	pub water_climate: &'a Buffer,
 	// ---- Audio ----
 	pub acoustic_bins: &'a Buffer,
+	pub rocks: &'a crate::renderer::rocks::RockResources,
 }
 
 pub struct Samplers {
@@ -246,6 +256,16 @@ impl GlobalDescriptors {
 		// ---- /Sand particles ----
 		// ---- Audio ----
 		add(ACOUSTIC_BINS, Kind::STORAGE_BUFFER);
+		// ---- Rocks ----
+		for index in [ROCK_FIELD, ROCK_GRIDS] {
+			add(index, Kind::STORAGE_BUFFER);
+		}
+		for index in [ROCK_SDF, ROCK_HEIGHT, ROCK_WETNESS] {
+			add(index, Kind::COMBINED_IMAGE_SAMPLER);
+		}
+		for index in [ROCK_SDF_STORE, ROCK_HEIGHT_STORE, ROCK_WETNESS_STORE] {
+			add(index, Kind::STORAGE_IMAGE);
+		}
 
 		unsafe {
 			let layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&layout_bindings);
@@ -266,8 +286,8 @@ impl GlobalDescriptors {
 			let pool_sizes = [
 				vk::DescriptorPoolSize::default().ty(Kind::UNIFORM_BUFFER_DYNAMIC).descriptor_count(count),
 				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 36),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 52),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 24),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 56),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 32),
 			];
 			let pool_info = vk::DescriptorPoolCreateInfo::default()
 				.max_sets(count)
@@ -475,6 +495,16 @@ impl GlobalDescriptors {
 		list.push(buffer(SAND_CLUMP_GRAINS, Kind::STORAGE_BUFFER, &sand.clump_grains, vk::WHOLE_SIZE));
 		// ---- Audio ----
 		list.push(buffer(ACOUSTIC_BINS, Kind::STORAGE_BUFFER, sources.acoustic_bins, vk::WHOLE_SIZE));
+		// ---- Rocks ----
+		let rocks = sources.rocks;
+		list.push(buffer(ROCK_FIELD, Kind::STORAGE_BUFFER, &rocks.field, vk::WHOLE_SIZE));
+		list.push(buffer(ROCK_GRIDS, Kind::STORAGE_BUFFER, &rocks.grids, vk::WHOLE_SIZE));
+		list.push(sampled(ROCK_SDF, &rocks.sdf_atlas, samplers.linear_clamp));
+		list.push(storage(ROCK_SDF_STORE, &rocks.sdf_atlas));
+		list.push(sampled(ROCK_HEIGHT, &rocks.height_map, samplers.linear_clamp));
+		list.push(storage(ROCK_HEIGHT_STORE, &rocks.height_map));
+		list.push(sampled(ROCK_WETNESS, &rocks.wetness, samplers.linear_clamp));
+		list.push(storage(ROCK_WETNESS_STORE, &rocks.wetness));
 		list
 	}
 

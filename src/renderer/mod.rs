@@ -14,6 +14,7 @@ mod overlay;
 mod particle_draw;
 mod post;
 mod readback;
+pub mod rocks;
 mod scene;
 mod screen_ao;
 mod screenshot;
@@ -116,6 +117,7 @@ pub struct Renderer {
 	atmosphere: AtmosphereResources,
 	global_illumination: GlobalIllumination,
 	screen_ao: ScreenAo,
+	rocks: rocks::RockRenderer,
 	targets: RenderTargets,
 	scene: ScenePipelines,
 	post: PostPipelines,
@@ -157,6 +159,7 @@ impl Renderer {
 		let sim_resources = SimResources::new(&context, pool, resolution, terrain);
 		let simulation =
 			Simulation::new(&context, &descriptors, SimSettings::default(), resolution, domain_size);
+		let rocks = rocks::RockRenderer::new(&context, pool, &descriptors, resolution);
 		let scene = ScenePipelines::new(&context, &descriptors);
 		let post = PostPipelines::new(&context, &descriptors);
 		let taa = Taa::new(&context, descriptors.pipeline_layout); // ---- A5 ----
@@ -188,6 +191,7 @@ impl Renderer {
 			atmosphere,
 			global_illumination,
 			screen_ao,
+			rocks,
 			targets,
 			scene,
 			post,
@@ -225,6 +229,7 @@ impl Renderer {
 			&self.sim_resources,
 			&self.targets,
 			&self.acoustics.bins,
+			&self.rocks.resources,
 		);
 		self.descriptors.write(&self.context, &sources);
 	}
@@ -287,6 +292,11 @@ impl Renderer {
 		self.write_descriptors();
 	}
 
+	/// Replaces the rock field (uploaded with the next frame).
+	pub fn set_rocks(&mut self, instances: &[crate::world::rocks::RockInstance]) {
+		self.rocks.set_instances(instances);
+	}
+
 	pub fn device_name(&self) -> String {
 		self.context
 			.device_properties
@@ -322,6 +332,7 @@ impl Drop for Renderer {
 		self.atmosphere.destroy(context);
 		self.global_illumination.destroy(context);
 		self.screen_ao.destroy(context);
+		self.rocks.destroy(context);
 		self.targets.destroy(context);
 		self.swapchain.destroy(context);
 		self.descriptors.destroy(context);

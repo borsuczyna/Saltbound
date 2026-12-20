@@ -25,6 +25,7 @@ pub struct Args {
 	pub global_illumination: bool,
 	pub screen_ao: bool,
 	pub glossy_rays: bool,
+	/// Rock field on (default) or off (`--no-rocks`).
 	pub rock: bool,
 	/// Scripted tool use for tests: "dig", "deposit" held from frame 5 on.
 	pub script_tool: Option<String>,
@@ -60,7 +61,7 @@ impl Args {
 			global_illumination: true,
 			screen_ao: true,
 			glossy_rays: false,
-			rock: false,
+			rock: true,
 			script_tool: None,
 			debug_mode: 0,
 			no_audio: false,
@@ -94,6 +95,7 @@ impl Args {
 					args.glossy_rays = true;
 				}
 				"--rock" => args.rock = true,
+				"--no-rocks" => args.rock = false,
 				"--fly" => args.fly = true,
 				"--tool" => args.script_tool = Some(value()),
 				// ---- A5 ----
