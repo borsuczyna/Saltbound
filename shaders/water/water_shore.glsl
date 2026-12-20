@@ -65,6 +65,19 @@ float shoreFilmCoverage(float depth, vec2 xz) {
 // Two overlapping short backtraces in world space. Rotating world coordinates
 // by the local flow angle stretches the pattern without bound far from (0,0).
 // Only the bounded offsets depend on velocity. The returning phase has zero weight.
+// Broken rings on the millimetre/centimetre scale. These modulate the
+// transported surface population only. No bubbles can appear from noise.
+float bubbleRim(vec2 p, float footprint) {
+	vec2 grid = p * 62.0;
+	vec2 id = floor(grid);
+	vec2 jitter = vec2(waterHash(id), waterHash(id + 7.3)) - 0.5;
+	float radius = 0.09 + 0.20 * waterHash(id - 9.2);
+	float d = abs(length(fract(grid) - 0.5 - jitter * 0.31) - radius);
+	float aa = clamp(footprint * 31.0, 0.01, 0.22);
+	float rim = 1.0 - smoothstep(0.015, 0.055 + aa, d);
+	return rim * (0.055 / (0.055 + aa)) * (1.0 - smoothstep(0.004, 0.013, footprint));
+}
+
 float shoreLace(vec2 p, float footprint) {
 	float patches = waterValueNoise(p * 3.2);
 	float cells = waterValueNoise(p * 10.0 + patches * 1.7);
@@ -73,7 +86,8 @@ float shoreLace(vec2 p, float footprint) {
 	float threads = 1.0 - smoothstep(0.01, 0.13, abs(pores - 0.5));
 	float resolved = 1.0 - smoothstep(0.006, 0.032, footprint);
 	float detail = (grain - 0.5) * (1.0 - smoothstep(0.003, 0.012, footprint));
-	return 0.52 * patches + 0.34 * cells + 0.14 * mix(0.5, threads, resolved) + 0.21 * detail;
+	float lace = 0.52 * patches + 0.34 * cells + 0.14 * mix(0.5, threads, resolved);
+	return lace + 0.21 * detail + 0.55 * bubbleRim(p, footprint);
 }
 
 float shoreFoamCoverage(vec2 xz, vec2 uv, float simWeight) {
@@ -93,10 +107,10 @@ float shoreFoamCoverage(vec2 xz, vec2 uv, float simWeight) {
 	float pattern = mix(a, b, abs(2.0 * phases.x - 1.0));
 
 	// Sparse patches in the wake, perforated whitewater at the crest.
-	float threshold = mix(0.75, 0.34, amount);
+	float threshold = mix(0.75, 0.31, sqrt(amount));
 	float coverage = smoothstep(threshold - 0.09, threshold + 0.09, pattern);
-	coverage *= smoothstep(0.01, 0.23, amount) * (0.50 + 0.39 * amount);
-	float distant = 0.68 * amount * smoothstep(0.03, 0.55, amount);
+	coverage *= smoothstep(0.01, 0.15, amount) * (0.42 + 0.47 * amount);
+	float distant = 0.75 * amount;
 	coverage = mix(coverage, distant, smoothstep(0.04, 0.22, footprint));
 	return mix(ocean, coverage, simWeight);
 }

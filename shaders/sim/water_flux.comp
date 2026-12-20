@@ -61,17 +61,22 @@ float updateFaceFlux(ivec2 cell, ivec2 offset, float oldFlux, float surfaceHeigh
 	return clamp(accelerated / friction, 0.0, faceDepth * maxSpeed);
 }
 
-// Water surface elevation of a cell (clamped addressing).
-float surfaceAt(ivec2 cell) {
-	return loadT(cell).r + loadW(cell).r;
+// A dry sand bank is not a spike in the water surface. Mirror the wet
+// elevation there, so uprush is free to cross the old contact line.
+float surfaceOffset(ivec2 cell, float centre) {
+	vec4 w = loadW(cell);
+	return (loadT(cell).r + w.r - centre) * smoothstep(0.0, 0.012, w.r);
 }
 
-// |mean of the 4 neighbouring surface heights - own surface| in metres.
-float surfaceCurvature(ivec2 cell, float ownSurface) {
-	float neighbourMean = 0.25 * (surfaceAt(cell + ivec2(-1, 0)) + surfaceAt(cell + ivec2(1, 0))
-			+ surfaceAt(cell + ivec2(0, -1)) + surfaceAt(cell + ivec2(0, 1)));
-
-	return abs(neighbourMean - ownSurface);
+float surfaceCurvature(ivec2 cell, float centre) {
+	float lap = 0.0;
+	for (int face = 0; face < 4; ++face) {
+		lap += surfaceOffset(cell + EDGE_OFFSETS[face], centre);
+	}
+	// Leave smooth, resolved crests alone. Keep the full grid noise damper
+	// at sharp jumps, scaling the activation with local change in slope.
+	float curvature = 0.25 * abs(lap);
+	return curvature * smoothstep(0.003, 0.028, curvature / cellSize());
 }
 
 void main() {

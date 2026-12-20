@@ -51,8 +51,8 @@ layout(set=0, binding=25, rgba32f) uniform image2D iFlux; // outflow (m^2/s) tow
 layout(set=0, binding=26, r32f) uniform image2D iSsrc;    // suspended sediment (m of sand equivalent column)
 layout(set=0, binding=27, r32f) uniform image2D iSdst;
 layout(set=0, binding=28) uniform sampler2D uS;
-layout(set=0, binding=29, r32f) uniform image2D iFoamSrc; // foam amount
-layout(set=0, binding=30, r32f) uniform image2D iFoamDst;
+layout(set=0, binding=29, rgba16f) uniform image2D iFoamSrc; // surface bubbles, entrained air, recent wash, source
+layout(set=0, binding=30, rgba16f) uniform image2D iFoamDst;
 layout(set=0, binding=31) uniform sampler2D uFoam;
 layout(set=0, binding=32, std430) buffer Counters { uint c[16]; } uCnt;  // [0]=removed sand (fixed point 1e-6 m^3), [1]=deposited, [2]=water in, ...
 layout(set=0, binding=33) uniform sampler2D uSceneColor;  // copy of HDR scene before water

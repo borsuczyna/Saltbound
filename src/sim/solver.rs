@@ -113,6 +113,7 @@ impl Simulation {
 		let substep_dt = (frame_dt / substeps as f32).min(settings.max_substep);
 		let spin_up = if self.frames_recorded < SPIN_UP_FRAMES { SPIN_UP_EXTRA_SUBSTEPS } else { 0 };
 		self.frames_recorded += 1;
+		let foam = push([substep_dt, settings.foam_gain, settings.foam_decay, 0.0], [0.0; 4]);
 		for _ in 0..substeps + spin_up {
 			let flux = push_wide(
 				[substep_dt, settings.manning_roughness, settings.water_viscosity, settings.water_drag],
@@ -120,6 +121,10 @@ impl Simulation {
 				[settings.boundary_strength, settings.swell_amplitude, settings.swell_period, self.sim_time],
 			);
 			dispatcher.compute_default(pipelines.flux, self.parity.variant(), &flux, groups);
+			// Transport both bubble populations with this substep's limited
+			// face fluxes, before water_update overwrites the donor depths.
+			dispatcher.compute_default(pipelines.foam, self.parity.variant(), &foam, groups);
+			self.parity.foam ^= 1;
 			let update = push(
 				[substep_dt, settings.boundary_strength, settings.swell_amplitude, settings.swell_period],
 				[self.sim_time, 0.0, 0.0, 0.0],
@@ -139,15 +144,11 @@ impl Simulation {
 			[settings.seep_rate, settings.water_table_level, settings.moisture_drain_down, 0.0],
 		);
 		dispatcher.compute_default(pipelines.erosion, self.parity.variant(), &erosion, groups);
+		self.parity.terrain ^= 1;
 
 		let advect = push([frame_dt, 0.0, 0.0, 0.0], [0.0; 4]);
 		dispatcher.compute_default(pipelines.sediment_advect, self.parity.variant(), &advect, groups);
 		self.parity.sediment ^= 1;
-
-		let water_dt = substep_dt * (substeps + spin_up) as f32;
-		let foam = push([water_dt, settings.foam_gain, settings.foam_decay, 0.0], [0.0; 4]);
-		dispatcher.compute_default(pipelines.foam, self.parity.variant(), &foam, groups);
-		self.parity.foam ^= 1;
 
 		dispatcher.compute_default(pipelines.caustics, self.parity.variant(), &push([0.0; 4], [0.0; 4]), groups);
 	}

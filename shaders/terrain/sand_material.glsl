@@ -55,8 +55,12 @@ SandSurface buildSandSurface(SandField field, vec2 worldXZ, float footprint, flo
 	// Water film: thin, patchy; grains standing proud break through it.
 	float thickness = field.waterDepth + 0.0008 * (micro.filmBreak - 0.5);
 	float film = smoothstep(0.0002, 0.0016, thickness);
-	float sheen = 0.7 * smoothstep(0.82, 1.0, field.moisture);
-	film = max(film, sheen);
+	// Smooth sheen follows the last inundation, not the water table.
+	// Once the free surface covers the bed it owns the interface reflection.
+	float wash = textureLod(uFoam, worldToUv(worldXZ), 0.0).b;
+	float sheen = smoothstep(0.14, 0.95, wash - 0.11 * micro.filmBreak);
+	float exposed = 1.0 - smoothstep(0.0012, 0.010, field.waterDepth);
+	film = max(film, sheen) * exposed;
 
 	float microAmount = (1.0 - 0.55 * saturated) * (1.0 - 0.85 * film);
 	vec2 detailSlope = mesoSlope * (1.0 - 0.8 * film) + micro.slope * microAmount;
@@ -67,12 +71,14 @@ SandSurface buildSandSurface(SandField field, vec2 worldXZ, float footprint, flo
 	surface.normal = normalize(vec3(-totalSlope.x, 1.0, -totalSlope.y));
 	surface.specularNormal = normalize(vec3(-smoothSlope.x, 1.0, -smoothSlope.y));
 	surface.filmWeight = film;
-	surface.wetness = max(max(damp * 0.35, saturated), film);
+	surface.wetness = max(max(damp * 0.25, saturated * 0.48) * exposed, film);
 	surface.occlusion = mix(1.0, micro.occlusion, 1.0 - 0.5 * film);
 
 	// Wet sand is darker AND more saturated (albedo raised to a power); grain contrast softens a little.
 	vec3 dry = dryBaseColor(field, worldXZ);
-	vec3 wet = pow(dry, vec3(1.0 + 0.55 * damp + 0.4 * saturated));
+	// Keep the mineral colours visible through the retreating film.
+	vec3 wet = dry * mix(1.0, 0.72, damp) * mix(1.0, 0.81, saturated);
+	wet *= mix(vec3(1.0), vec3(1.0, 0.97, 0.93), damp);
 	float contrastKeep = mix(1.0, 0.9, damp);
 	float shade = 1.0 + (micro.shade - 1.0) * contrastKeep;
 	surface.albedo = wet * shade;

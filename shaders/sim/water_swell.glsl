@@ -14,10 +14,13 @@ float boundaryWeight(vec2 xz) {
 // absorbs outgoing energy instead of driving it back towards the beach.
 vec3 swellTrain(vec2 xz, vec2 outward, vec2 direction, float omega, float t, float phase) {
 	float incoming = smoothstep(-0.15, 0.45, -dot(outward, direction));
-	float angle = omega * (t - dot(xz, direction) / SHELF_C) + phase;
+	// Shorter components lag on the shelf. Keep the discharge and the
+	// phase in sync using a shallow-to-deep dispersion approximation.
+	float speed = SHELF_C / sqrt(1.0 + pow(omega * SHELF_C / 9.81, 2.0) / 3.0);
+	float angle = omega * (t - dot(xz, direction) / speed) + phase;
 	// A bound harmonic sharpens the crest without changing the mean level.
 	float eta = incoming * (cos(angle) + 0.12 * cos(2.0 * angle));
-	return eta * vec3(1.0, SHELF_C * direction);
+	return eta * vec3(1.0, speed * direction);
 }
 
 vec3 swellState(vec2 xz, float amplitude, float period, float time) {

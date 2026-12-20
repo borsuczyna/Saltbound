@@ -1,124 +1,76 @@
 #version 450
-// Foam field: iFoamSrc (sampled as uFoam) -> iFoamDst, every cell.
-// Foam is advected by the water velocity and generated from the flow itself:
-//   - breaking: high Froude number in shallow-to-moderate water,
-//   - compression: converging flow (negative divergence) at bore fronts and where swash meets backwash,
-//   - bore: steep surface gradient moving fast over a thin layer,
-//   - turbulence: strong velocity shear (vorticity) in shallow water.
-// It decays gradually, much faster on nearly dry cells, and spreads slightly (diffusion) so
-// bubbles drift into clusters. The renderer shapes the final streaks with advected noise.
-//
-// Requires uFoam to use a linear, clamp-to-edge sampler.
-// Push constants: p0 = (dt, gain (1/s), decayRate (1/s), 0)
-// Dispatch: ceil(N/8) x ceil(N/8) x 1.
-
+// After water_flux, BEFORE water_update: depth still belongs to the donor.
+// R surface bubbles, G entrained air (both per unit area), B recent wash on
+// the stationary bed, A instantaneous breaker activity for debug view 9.
+// p0 = dt, entrainment gain, surface decay rate, unused.
 #include "sim_common.glsl"
-
 layout(local_size_x = 8, local_size_y = 8) in;
 
-const float MIN_FROUDE_DEPTH = 0.02;
-const float SWASH_MAX_DEPTH = 0.08;
-const float SWASH_MIN_SPEED = 0.5;
-const float DRY_DECAY_DEPTH = 0.002;
-const float DRY_DECAY_FACTOR = 4.0;
-const float MAX_FOAM_DEPTH = 1.2;
-
-float breakingFoam(float depth, float speed) {
-	float froude = speed / sqrt(GRAV * max(depth, MIN_FROUDE_DEPTH));
-
-	return smoothstep(0.55, 1.0, froude) * (1.0 - smoothstep(0.4, 1.2, depth));
-}
-
-float swashFoam(float depth, float speed) {
-	if (depth <= 0.0 || depth >= SWASH_MAX_DEPTH || speed <= SWASH_MIN_SPEED) {
-		return 0.0;
-	}
-
-	return smoothstep(SWASH_MIN_SPEED, 1.5, speed) * (1.0 - smoothstep(0.02, SWASH_MAX_DEPTH, depth));
-}
-
-// Divergence and vorticity of the velocity field (central differences).
-void velocityDerivatives(ivec2 cell, out float divergence, out float vorticity) {
-	vec2 east = loadW(cell + ivec2(1, 0)).gb;
-	vec2 west = loadW(cell - ivec2(1, 0)).gb;
-	vec2 north = loadW(cell + ivec2(0, 1)).gb;
-	vec2 south = loadW(cell - ivec2(0, 1)).gb;
-	float inverseSpan = 0.5 / cellSize();
-
-	divergence = ((east.x - west.x) + (north.y - south.y)) * inverseSpan;
-	vorticity = ((east.y - west.y) - (north.x - south.x)) * inverseSpan;
-}
-
-// Magnitude of the water-surface gradient (m/m).
-float surfaceGradient(ivec2 cell) {
-	float east = loadT(cell + ivec2(1, 0)).r + loadW(cell + ivec2(1, 0)).r;
-	float west = loadT(cell - ivec2(1, 0)).r + loadW(cell - ivec2(1, 0)).r;
-	float north = loadT(cell + ivec2(0, 1)).r + loadW(cell + ivec2(0, 1)).r;
-	float south = loadT(cell - ivec2(0, 1)).r + loadW(cell - ivec2(0, 1)).r;
-
-	return length(vec2(east - west, north - south)) * 0.5 / cellSize();
-}
-
-float compressionFoam(float divergence, float depth, float speed) {
-	float converging = smoothstep(0.6, 3.0, -divergence);
-
-	return converging * smoothstep(0.02, 0.1, depth) * (1.0 - smoothstep(0.6, MAX_FOAM_DEPTH, depth))
-			* smoothstep(0.15, 0.6, speed);
-}
-
-float boreFoam(float gradient, float depth, float speed) {
-	return smoothstep(0.12, 0.4, gradient) * smoothstep(0.3, 1.0, speed) * smoothstep(0.01, 0.06, depth)
-			* (1.0 - smoothstep(0.5, MAX_FOAM_DEPTH, depth));
-}
-
-float turbulenceFoam(float vorticity, float depth, float speed) {
-	return smoothstep(2.0, 8.0, abs(vorticity)) * smoothstep(0.3, 0.9, speed)
-			* (1.0 - smoothstep(0.15, 0.8, depth)) * 0.6;
+// Dissipation proxy at a compressive front. The cubic velocity jump divided
+// by distance scales as specific power (m^2/s^3). A steep free surface or
+// opposed currents must coincide with compression. Neither depth nor uniform
+// translation can create air. Ignore dry samples: terrain is not a wave.
+float breakerPower(float u, float v, float elevationJump, float dx) {
+	float closing = max(u - v, 0.0);
+	float compression = smoothstep(0.65, 2.8, closing / dx);
+	float steep = smoothstep(0.07, 0.32, abs(elevationJump) / dx);
+	float impact = smoothstep(0.04, 0.38, min(u, -v));
+	return compression * max(steep, impact) * closing * closing * closing / dx;
 }
 
 void main() {
 	ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
-	if (!cellInBounds(cell)) {
+	if (!cellInBounds(cell)) return;
+
+	float dt = pc.p0.x;
+	float dx = cellSize();
+	vec4 water = imageLoad(iW, cell);
+	vec4 old = imageLoad(iFoamSrc, cell);
+	vec4 outflow = imageLoad(iFlux, cell);
+	float eta = imageLoad(iTsrc, cell).r + water.r;
+	float net = 0.0;
+	float outgoing = 0.0;
+	vec2 incoming = vec2(0.0);
+	float power = 0.0;
+
+	for (int face = 0; face < 4; ++face) {
+		ivec2 offset = EDGE_OFFSETS[face];
+		ivec2 n = cell + offset;
+		if (!cellInBounds(n)) continue;
+		vec4 other = imageLoad(iW, n);
+		// Net signed discharge cancels opposing virtual pipes. Each donor's
+		// outgoing fraction is bounded by the water solver's volume limiter.
+		float q = outflow[face] - imageLoad(iFlux, n)[face ^ 1];
+		net += q;
+		outgoing += max(q, 0.0);
+		if (q < 0.0 && other.r > 0.0) {
+			float fraction = min(1.0, -q * dt / (dx * other.r));
+			incoming += imageLoad(iFoamSrc, n).rg * fraction;
+		}
+		if (min(water.r, other.r) > 0.0001) {
+			vec2 axis = vec2(offset);
+			float jump = eta - (imageLoad(iTsrc, n).r + other.r);
+			power += 0.5 * breakerPower(dot(water.gb, axis), dot(other.gb, axis), jump, dx);
+		}
+	}
+
+	float retained = max(0.0, 1.0 - outgoing * dt / (dx * max(water.r, 1e-6)));
+	vec2 bubbles = old.rg * retained + incoming;
+	float nextDepth = max(water.r - net * dt / dx, 0.0);
+	// A recently flooded bed stays glossy for a few seconds. This state
+	// never travels with the water and is never used to generate foam.
+	float wash = max(old.b * exp(-0.45 * dt), smoothstep(0.001, 0.009, nextDepth));
+	if (nextDepth < 1e-5) {
+		imageStore(iFoamDst, cell, vec4(0.0, 0.0, wash, 0.0));
 		return;
 	}
 
-	float dt = pc.p0.x;
-	float gain = pc.p0.y;
-	float decayRate = pc.p0.z;
-
-	vec4 water = imageLoad(iW, cell);
-	float depth = water.r;
-	float speed = length(water.gb);
-
-	vec2 sourceUv = cellToUv(cell) - water.gb * dt / G.sim.x;
-	float foam = textureLod(uFoam, sourceUv, 0.0).r;
-
-	// Light diffusion towards the 4-neighbour mean (clusters bleed into their surroundings).
-	vec2 texel = vec2(1.0 / G.sim.y);
-	float mean = 0.25 * (textureLod(uFoam, sourceUv + vec2(texel.x, 0.0), 0.0).r
-			+ textureLod(uFoam, sourceUv - vec2(texel.x, 0.0), 0.0).r
-			+ textureLod(uFoam, sourceUv + vec2(0.0, texel.y), 0.0).r
-			+ textureLod(uFoam, sourceUv - vec2(0.0, texel.y), 0.0).r);
-	// Diffusion follows elapsed simulation time, independent of render FPS.
-	foam = mix(foam, mean, 1.0 - exp(-2.2 * dt));
-
-	float divergence;
-	float vorticity;
-	velocityDerivatives(cell, divergence, vorticity);
-
-	float decay = decayRate * mix(DRY_DECAY_FACTOR, 1.0, smoothstep(DRY_DECAY_DEPTH, 0.035, depth));
-	foam *= exp(-decay * dt);
-
-	// Supercritical but smooth backwash should carry bubbles, not turn
-	// the entire sheet white. Concentrate production at breaking fronts.
-	float compression = compressionFoam(divergence, depth, speed);
-	float bore = boreFoam(surfaceGradient(cell), depth, speed);
-	float spilling = breakingFoam(depth, speed) * (0.15 + 0.85 * max(compression, bore));
-	float source = 2.5 * compression + 1.8 * bore + spilling
-			+ 0.35 * swashFoam(depth, speed) + 0.8 * turbulenceFoam(vorticity, depth, speed);
-	source *= smoothstep(0.003, 0.025, depth);
-	// Fill the remaining clear fraction. A strong breaker still leaves holes.
-	foam += (1.0 - foam) * (1.0 - exp(-gain * source * dt));
-
-	imageStore(iFoamDst, cell, vec4(clamp(foam, 0.0, 1.0)));
+	// Most entrained bubbles surface over ~0.3 s, some burst underwater.
+	// Use a bounded rate so an impact can't fill an entire inlet instantly.
+	float injection = min(18.0, pc.p0.y * 3.5 * power);
+	float air = min(1.0, bubbles.g);
+	air += (1.0 - air) * (1.0 - exp(-injection * dt));
+	float released = air * (1.0 - exp(-3.6 * dt));
+	float surface = bubbles.r * exp(-pc.p0.z * dt) + 0.86 * released;
+	imageStore(iFoamDst, cell, vec4(min(surface, 1.0), air - released, wash, injection / 18.0));
 }

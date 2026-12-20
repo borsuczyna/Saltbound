@@ -83,8 +83,8 @@ void main() {
 	float ambientOcclusion = terrainAmbientOcclusion(worldPos, normal) * surface.occlusion;
 
 	// Water column above the sand: attenuates and focuses the light.
-	float columnDepth = waterColumnDepth(worldPos.y, field.waterDepth);
-	bool submerged = field.waterDepth > MIN_WATER_DEPTH || worldPos.y < 0.0;
+	float columnDepth = field.waterDepth;
+	bool submerged = columnDepth > MIN_WATER_DEPTH;
 	vec3 sunVisibility = vec3(1.0);
 	vec3 ambientVisibility = vec3(1.0);
 	if (submerged) {
@@ -104,6 +104,7 @@ void main() {
 	// Specular: the glossy film sees the smooth normal, grains show through where it is thin.
 	vec3 specularNormal = normalize(mix(normal, surface.specularNormal, surface.filmWeight));
 	vec3 sunSpecular = sunLight * specularGgx(specularNormal, viewDir, sunDir, surface.roughness, f0);
+	sunSpecular *= 1.0 - smoothstep(0.0012, 0.01, columnDepth);
 
 	vec3 reflected = reflect(-viewDir, specularNormal);
 	reflected.y = abs(reflected.y);

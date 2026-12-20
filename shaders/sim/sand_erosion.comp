@@ -1,7 +1,7 @@
 #version 450
 // Per-cell sand/water exchange: infiltration, moisture, disturbance decay, hydraulic
-// erosion and deposition. Everything is in place and touches only the own cell of
-// iTsrc (height, moisture, disturbance), iW (depth only) and iSsrc (suspended sediment).
+// erosion and deposition. Seepage samples neighbouring terrain. Keep the
+// input immutable and publish bed changes to iTdst. W and S are cell-local.
 //
 // Push constants:
 //   p0 = (dt, erodeK, depositK, capacityK)
@@ -99,7 +99,10 @@ void main() {
 	moisture = clamp(updateMoisture(moisture, depth, sandHeight, dt), 0.0, 1.0);
 
 	float speed = length(water.gb);
-	float capacity = capacityK * max(speed - CRITICAL_SPEED, 0.0) * min(depth, MAX_CAPACITY_DEPTH);
+	// Aerated breakers lift extra sediment. Still pools only deposit it.
+	float air = imageLoad(iFoamSrc, cell).g;
+	float capacity = capacityK * max(speed - CRITICAL_SPEED, 0.0)
+			* min(depth, MAX_CAPACITY_DEPTH) * (1.0 + 1.6 * air);
 	float cohesionFactor = 1.0 - 0.6 * dampCohesion(moisture);
 
 	if (capacity > sediment) {
@@ -114,9 +117,10 @@ void main() {
 
 		sandHeight += deposited;
 		sediment -= deposited;
+		disturbance = max(disturbance, min(1.0, 100.0 * deposited));
 	}
 
-	imageStore(iTsrc, cell, vec4(sandHeight, moisture, disturbance, sand.a));
+	imageStore(iTdst, cell, vec4(sandHeight, moisture, disturbance, sand.a));
 	imageStore(iW, cell, vec4(depth, water.gba));
 	imageStore(iSsrc, cell, vec4(sediment));
 }

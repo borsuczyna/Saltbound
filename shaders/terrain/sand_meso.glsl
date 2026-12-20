@@ -80,7 +80,12 @@ float sandMesoHeight(SandField field, vec2 position, float cutoff) {
 		height += field.rippleAmplitude * rippleHeight;
 	}
 
-	return height;
+	// Suppress centimetre-scale displacement where a millimetre-thick
+	// sheet must stay connected to the simulated bed. Let it return on
+	// the dry bank. Keep the grain layer in the fragment material.
+	float washZone = smoothstep(0.46, 0.90, field.moisture);
+	float waterCover = smoothstep(0.0, 0.0012, field.waterDepth);
+	return height * (1.0 - max(0.68 * washZone, waterCover));
 }
 
 // Height gradient of the meso layer by forward differences (dh/dx, dh/dz).

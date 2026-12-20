@@ -55,8 +55,10 @@ vec3 waterShadeFromAbove(WaterSurfaceInput surface, out vec3 bedTerm) {
 	// Keep some light from below in the aerated layer at the breaker.
 	vec3 foamNormal = normalize(mix(surface.normal, vec3(0.0, 1.0, 0.0), 0.45));
 	vec3 foamColor = waterFoamColor(foamNormal);
-	float aeration = foamMask * smoothstep(0.025, 0.35, surface.depth);
-	color += foamColor * (0.24 * aeration);
+	float air = textureLod(uFoam, surface.simUV, 0.0).g * surface.simWeight;
+	float scattering = 1.0 - exp(-1.6 * air);
+	bedTerm *= 1.0 - scattering;
+	color += foamColor * (0.58 * scattering * transmission);
 
 	vec3 nonBed = mix(color, foamColor, foamMask);
 	bedTerm *= 1.0 - foamMask;

@@ -46,7 +46,7 @@ impl SimResources {
 			water: make(rgba),
 			flux: make(rgba),
 			sediment: [make(single), make(single)],
-			foam: [make(single), make(single)],
+			foam: [make(vk::Format::R16G16B16A16_SFLOAT), make(vk::Format::R16G16B16A16_SFLOAT)],
 			caustics: make(vk::Format::R16_SFLOAT),
 			counters: Buffer::device_local(
 				context,
