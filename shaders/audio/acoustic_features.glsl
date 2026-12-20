@@ -152,7 +152,9 @@ AcousticFeatures evaluateAcousticFeatures(ivec2 cell, vec4 rock) {
 	// Breaking: the solver's breaker activity marks compressive fronts that entrain air.
 	features.values[FEATURE_BREAKING] = foam.a * min(depth, 1.5) * (0.5 + speed);
 	features.values[FEATURE_ENTRAINED_AIR] = foam.g * min(depth, 1.0);
-	features.values[FEATURE_FOAM_POP] = foam.r;
+	// Foam bubbles burst audibly where the foam is stranded in the swash; foam floating on deeper
+	// water (most of the sea surface) is drowned out and must not crackle all the time.
+	features.values[FEATURE_FOAM_POP] = foam.r * thin;
 
 	// Bore: a fast front advancing into shallower water, or water rising quickly.
 	float advancing = smoothstep(0.02, 0.25, dot(velocity, -depthGradient));

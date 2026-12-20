@@ -15,6 +15,7 @@
 #include "gi_debug.glsl"
 #include "scene_ambient.glsl"
 #include "sand_detail_surface.glsl"
+#include "scatter.glsl"
 
 layout(location = 0) in vec3 inWorldPos;
 layout(location = 0) out vec4 outColor;
@@ -53,7 +54,8 @@ void main() {
 	SandDetailSurface detail = sampleSandDetailSurface(worldPos.xz, field.baseSlope, footprint);
 	applySandDetailToField(field, detail);
 	// ---- /Sand detail window ----
-	SandSurface surface = buildSandSurface(field, worldPos.xz, footprint, fineFootprint);
+	SandSurface surface = buildSandSurface(field, worldPos.xz, footprint, fineFootprint,
+		mat2(dFdx(worldPos.xz),dFdy(worldPos.xz)), textureLod(uFoam,uv,0.0).b);
 	surface.occlusion *= detail.occlusion;
 	vec3 normal = surface.normal;
 
@@ -66,8 +68,11 @@ void main() {
 
 	vec3 sunDir = normalize(G.sunDir.xyz);
 	vec3 heightNormal = normalize(heightfieldNormal(worldPos.xz));
-	float shadow = sandSurfaceSunShadow(worldPos);
+	float shadow = sandSurfaceSunShadow(worldPos) * rippleShadow(field,worldPos.xz,footprint,sunDir);
 	shadow *= ptRockVisibility(worldPos, sunDir);
+	vec2 contact = beachContact(worldPos,field,footprint);
+	shadow *= contact.x;
+	surface.occlusion *= contact.y;
 	shadow *= sandClumpSunVisibility(worldPos, sunDir) * sandParticleSunVisibility(worldPos, sunDir);
 
 	// Water column above the sand: attenuates and focuses the light.
@@ -108,6 +113,8 @@ void main() {
 		color = color * transmittance + inscatter;
 	}
 
-	outColor = vec4(color, 1.0);
+	// Reserved alpha guides TAA only on visible, non-mirror sand.
+	float grainMask = (1.0-surface.filmWeight)*(1.0-smoothstep(0.005,0.015,fineFootprint));
+	outColor = vec4(color,1.0-grainMask);
 	outAmbient = sceneAmbientOutput(ambient * transmittance, surface.albedo);
 }

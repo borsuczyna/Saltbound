@@ -114,6 +114,11 @@ impl Panel {
 					}
 				}
 				if let Some(_tab) = ui.tab_item("Sand") {
+					ui.slider("Mineral detail",0.0,1.6,&mut e.beach[0]);
+					ui.slider("Ripple height",0.0,1.5,&mut e.beach[1]);
+					ui.slider("Beach scatter",0.0,2.0,&mut e.beach[2]);
+					ui.slider("Wet sheen",0.0,1.5,&mut e.beach[3]);
+					ui.separator();
 					ui.slider("Brush (m)",0.25,3.0,&mut game.brush_radius);
 					ui.slider("Avalanche rate",0.01,0.20,&mut sim.avalanche_rate);
 					ui.slider("Erosion",0.0,0.6,&mut sim.erode_rate);
@@ -123,6 +128,7 @@ impl Panel {
 					ui.slider("Infiltration",0.0,0.01,&mut sim.infiltration_rate);
 					ui.separator();
 					if ui.button("Reset sand and wave settings") {
+						e.beach=[1.0;4];
 						*sim=SimSettings::default(); e.swell_angle=0.0; e.cross_sea=0.0; game.brush_radius=0.7;
 					}
 					if self.confirm {

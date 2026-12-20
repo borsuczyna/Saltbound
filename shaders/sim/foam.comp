@@ -31,7 +31,8 @@ void main() {
 	vec4 water = imageLoad(iW, cell);
 	vec4 previous = imageLoad(iFoamSrc, cell);
 	vec4 outflow = imageLoad(iFlux, cell);
-	float surfaceHeight = imageLoad(iTsrc, cell).r + water.r;
+	vec4 substrate = imageLoad(iTsrc, cell);
+	float surfaceHeight = substrate.r + water.r;
 
 	float netDischarge = 0.0;
 	float outgoing = 0.0;
@@ -68,7 +69,10 @@ void main() {
 
 	// A recently flooded bed stays glossy for a few seconds. This state
 	// never travels with the water and is never used to generate foam.
-	float gloss = max(previous.b * exp(-GLOSS_DECAY_RATE * dt), smoothstep(0.001, 0.009, nextDepth));
+	// Drier, newly disturbed sand drains the film faster. This channel
+	// does not modify water depth or either population of bubbles.
+	float drain = mix(1.38,0.82,clamp(substrate.g,0.0,1.0)) + 0.23*substrate.b;
+	float gloss = max(previous.b * exp(-GLOSS_DECAY_RATE * drain * dt), smoothstep(0.001, 0.009, nextDepth));
 	if (nextDepth < 1.0e-5) {
 		imageStore(iFoamDst, cell, vec4(0.0, 0.0, gloss, 0.0));
 		return;

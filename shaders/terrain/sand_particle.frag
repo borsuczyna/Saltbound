@@ -85,6 +85,7 @@ void main() {
 	SandField field = sampleSandField(materialXZ);
 	field.moisture = moisture;
 	field.disturbance = LOOSE_DISTURBANCE;
+	field.loose = 1.0;
 	field.baseSlope = vec2(0.0);
 	field.rippleAmplitude = 0.0;
 	field.waterDepth = 1.0; // disables the water film and sheen of the ground model

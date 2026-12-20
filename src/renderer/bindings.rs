@@ -21,6 +21,7 @@ pub fn sources<'a>(
 	rocks: &'a RockResources,
 ) -> BindingSources<'a> {
 	BindingSources {
+		beach: &sim.beach,
 		globals,
 		globals_range: GLOBALS_STRIDE,
 		sky_view: &atmosphere.sky_view,

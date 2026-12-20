@@ -15,6 +15,7 @@ pub struct Environment {
 	pub bloom: f32,
 	pub vignette: f32,
 	pub hud: bool,
+	pub beach: [f32; 4],
 }
 
 impl Environment {
@@ -28,6 +29,7 @@ impl Environment {
 			sunlight: 12.0, moonlight: 1.0, sky: 1.0,
 			swell_angle: 0.0, cross_sea: 0.0,
 			bloom: 0.05, vignette: 0.15, hud: true,
+			beach: [1.0; 4],
 		};
 		// Invert the tilted orbit on the morning half of the day.
 		env.hour = 6.0 + (elevation.sin()/Self::TILT.cos()).clamp(-1.0,1.0).asin().to_degrees()/15.0;

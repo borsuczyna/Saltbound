@@ -90,6 +90,10 @@ pub mod binding {
 	pub const SAND_PARTICLE_LIGHT: u32 = 109;
 	// ---- /Sand particles ----
 	pub const SAND_CLUMP_GRAINS: u32 = 104;
+	// ---- Beach material (140-142) ----
+	pub const MINERALS: u32 = 140;
+	pub const RELIEF: u32 = 141;
+	pub const REST_HEIGHT: u32 = 142;
 	// ---- Audio (130-139) ----
 	pub const ACOUSTIC_BINS: u32 = 130;
 	// ---- Rocks (120-129) ----
@@ -105,6 +109,7 @@ pub mod binding {
 
 /// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
 pub struct BindingSources<'a> {
+	pub beach: &'a crate::sim::beach::Beach,
 	pub globals: &'a Buffer,
 	pub globals_range: vk::DeviceSize,
 	pub sky_view: &'a Image,
@@ -238,7 +243,7 @@ impl GlobalDescriptors {
 		] {
 			add(index, Kind::STORAGE_IMAGE);
 		}
-		for index in [SAND_DETAIL, SAND_DETAIL_AUX, CLUMP_SURFACE] {
+		for index in [SAND_DETAIL, SAND_DETAIL_AUX, CLUMP_SURFACE, MINERALS, RELIEF, REST_HEIGHT] {
 			add(index, Kind::COMBINED_IMAGE_SAMPLER);
 		}
 		for index in [SAND_PARTICLES, SAND_PARTICLE_CONTROL, SAND_CLUMPS, SAND_CLUMP_GRAINS] {
@@ -415,6 +420,9 @@ impl GlobalDescriptors {
 		};
 
 		list.push(buffer(GLOBALS, Kind::UNIFORM_BUFFER_DYNAMIC, sources.globals, sources.globals_range));
+		list.push(sampled(MINERALS, &sources.beach.minerals, samplers.ocean));
+		list.push(sampled(RELIEF, &sources.beach.relief, samplers.ocean));
+		list.push(sampled(REST_HEIGHT, &sources.beach.rest, samplers.linear_clamp));
 		list.push(sampled(SKY_VIEW, sources.sky_view, samplers.linear_clamp));
 		list.push(sampled(TRANSMITTANCE, sources.transmittance, samplers.linear_clamp));
 		list.push(sampled(MULTI_SCATTER, sources.multi_scatter, samplers.linear_clamp));
