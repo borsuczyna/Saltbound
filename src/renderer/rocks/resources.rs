@@ -1,9 +1,10 @@
-//! GPU buffers and images of the rock field (bindings 120-123, 126-127, see rock_field.glsl).
+//! GPU buffers and images of the rock field (bindings 120-123, 126-127, see rock_field.glsl, and
+//! 215, see rock_surface.glsl).
 //! The rocks' footprint on the water grid is the solid map of the simulation (`solid_map.comp`).
 
 use ash::vk;
 
-use super::gpu_layout::FIELD_BUFFER_SIZE;
+use super::gpu_layout::{FIELD_BUFFER_SIZE, MAX_ARCHETYPES};
 use crate::vulkan::commands::{submit_once, transition_image};
 use crate::vulkan::image::ImageDesc;
 use crate::vulkan::{Buffer, Image, VulkanContext};
@@ -16,12 +17,16 @@ pub const WETNESS_TILE: u32 = 64;
 pub const WETNESS_TILES_PER_ROW: u32 = 8;
 /// Two 64 x 64 grids of 64-bit masks.
 const GRID_BUFFER_SIZE: u64 = 2 * 64 * 64 * 8;
+/// Per archetype one wetness tile of baked surface texels, two vec4 each (rock_surface.glsl).
+const SURFACE_BUFFER_SIZE: u64 = (MAX_ARCHETYPES as u64) * (WETNESS_TILE as u64 * WETNESS_TILE as u64) * 2 * 16;
 
 pub struct RockResources {
 	/// Archetypes and instances (binding 120), written with vkCmdUpdateBuffer.
 	pub field: Buffer,
 	/// World and sun acceleration grids (binding 121).
 	pub grids: Buffer,
+	/// Surface point and normal of every archetype per wetness texel (binding 215), baked once.
+	pub surface: Buffer,
 	pub sdf_atlas: Image,
 	pub wetness: Image,
 }
@@ -46,6 +51,7 @@ impl RockResources {
 		let resources = Self {
 			field: storage_buffer(FIELD_BUFFER_SIZE as u64),
 			grids: storage_buffer(GRID_BUFFER_SIZE),
+			surface: storage_buffer(SURFACE_BUFFER_SIZE),
 			sdf_atlas: Image::new(context, &atlas),
 			wetness: Image::new(context, &ImageDesc::new_2d(wetness_size, wetness_size, vk::Format::R32_SFLOAT, usage)),
 		};
@@ -71,6 +77,7 @@ impl RockResources {
 			}
 			device.cmd_fill_buffer(command_buffer, self.field.buffer, 0, vk::WHOLE_SIZE, 0);
 			device.cmd_fill_buffer(command_buffer, self.grids.buffer, 0, vk::WHOLE_SIZE, 0);
+			device.cmd_fill_buffer(command_buffer, self.surface.buffer, 0, vk::WHOLE_SIZE, 0);
 		});
 	}
 
@@ -80,5 +87,6 @@ impl RockResources {
 		}
 		self.field.destroy(context);
 		self.grids.destroy(context);
+		self.surface.destroy(context);
 	}
 }

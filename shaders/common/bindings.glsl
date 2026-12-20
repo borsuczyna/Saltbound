@@ -113,6 +113,7 @@ layout(set=0, binding=122) uniform sampler3D uRockSdf;                 // r16f a
 layout(set=0, binding=123, r16f) uniform image3D iRockSdf;             // written once by rock_bake.comp
 layout(set=0, binding=126) uniform sampler2D uRockWetness;             // 8 x 8 tiles of 64^2 octahedral wetness [0,1]
 layout(set=0, binding=127, r32f) uniform image2D iRockWetness;
+// 215 (baked surface point and normal per archetype and wetness texel) is declared in rock_surface.glsl.
 
 // ---- Body probes (170-179): sand and water questions of the body physics ----
 // Storage buffers 170 (questions) and 171 (answers) are declared in shaders/physics/probes_common.glsl.
