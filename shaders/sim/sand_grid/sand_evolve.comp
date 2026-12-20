@@ -6,7 +6,7 @@
 // (Culmann strength of damp, packed or loose sand; sand squeezed out from below bodies), sand in
 // transit around bodies near the visitor, the beach recovering its profile under running water, and
 // the state: moisture from the water, the ground water and drying, the water film, ripples and
-// packing.
+// packing. Soil travels with the sand and holds it (soil_evolve.glsl, soil_law.glsl).
 //
 // Writes what the tools did to each cell into RG32_HIDDEN (r; g: what slid), which the fine relief
 // shows at its exact shape or cancels (shaders/sim/sand_relief/relief_refine.comp).
@@ -19,6 +19,7 @@
 #include "sand_grid_common.glsl"
 #include "sand_marks.glsl"
 #include "sand_evolve_flux.glsl"
+#include "soil_evolve.glsl"
 
 layout(local_size_x = 16, local_size_y = 16) in;
 
@@ -68,6 +69,8 @@ void main() {
 		}
 		vec4 ground = sampleGround(uv);
 		SandStrength force = sandStrengthOf(felt.x, felt.w, h - ground.y, depth, sandPerched(h - ground.x));
+		wSoil[0][k] = soilTracer(c);
+		force = soilStrength(force, soilEffect(wSoil[0][k]), felt.x, h - ground.y, depth);
 		if (force.crit > 0.8) {
 			// Damp walls stand, and so do pillars and fins of grown or packed sand (Pakpour et al. 2012:
 			// columns 2 cm thick stand 27 cm high); loose ones crumble.
@@ -143,8 +146,11 @@ void main() {
 			continue;
 		}
 		float h = wHeight[0][k];
+		wSoil[1][k] = wSoil[0][k];
 		if (wet) {
-			h += sandWash(k - 1u, k, 0u) - sandWash(k, k + 1u, 0u) + sandWash(k - 24u, k, 1u) - sandWash(k, k + 24u, 1u);
+			vec4 faces = vec4(soilWash(k - 1u, k, 0u), -soilWash(k, k + 1u, 0u), soilWash(k - 24u, k, 1u), -soilWash(k, k + 24u, 1u));
+			h += dot(faces, vec4(1.0));
+			wSoil[1][k] = soilArrives(0u, k, faces);
 		}
 		wHeight[1][k] = h;
 		wDamp[1][k] = wDamp[0][k];
@@ -187,6 +193,7 @@ void main() {
 				vec4 gain = max(vec4(w, e, n, s), vec4(0.0));
 				vec4 their = vec4(wDamp[b][k - 1u], wDamp[b][k + 1u], wDamp[b][k - 24u], wDamp[b][k + 24u]);
 				wDamp[1u - b][k] = (wDamp[b][k] * 0.03 + dot(gain, their)) / (0.03 + dot(gain, vec4(1.0)));
+				wSoil[1u - b][k] = soilArrives(b, k, vec4(w, e, n, s));
 			}
 		}
 		barrier();
@@ -204,6 +211,8 @@ void main() {
 	vec4 g = sampleGround(uv);
 	float origin = sampleOrigin(uv).x;
 	float h = wHeight[done][k];
+	float oldSoil = soilTracer(c);
+	float soil = wSoil[done][k];
 	float slid = abs(h - wHeight[1][k]) * (busy ? 1.0 : 0.0);
 	bool frozen = wRoof[k] >= SAND_FROZEN;
 	vec4 painted = old;
@@ -322,7 +331,7 @@ void main() {
 		// minutes, single marks only very slowly.
 		if (wRoof[k] > 900.0 && !frozen) {
 			float working = smoothstep(0.1, 0.7, speed) * smoothstep(1.2, 0.5, depth);
-			h += working * pDt() * (g.w / 60.0 + (origin - h) / pRecovery());
+			h += working * pDt() * (g.w / 60.0 + (origin - h) / pRecovery()) * soilErodibility(soilEffect(soil));
 		}
 	}
 
@@ -374,7 +383,9 @@ void main() {
 		// as it keeps drawing on the water that soaked in below; packed sand slower still, and it keeps
 		// some water in its fine pores.
 		float pack = sandPack(s.w);
-		float dries = 0.0042 * (0.35 + 1.3 * patches) * (1.0 + 1.5 * sandLoose(s.w)) * mix(1.0, 0.3, smoothstep(0.3, 0.45, above))
+		float holds = soilDrying(soilEffect(soil));
+		drains *= holds;
+		float dries = holds * 0.0042 * (0.35 + 1.3 * patches) * (1.0 + 1.5 * sandLoose(s.w)) * mix(1.0, 0.3, smoothstep(0.3, 0.45, above))
 			* (pack > 0.2 ? 0.33 : 1.0);
 		float lowest = max(rest, pack > 0.2 ? min(s.x, 0.20) : 0.0);
 		float quiet = 1.0 - wetness;
@@ -391,7 +402,7 @@ void main() {
 		float life = mix(mix(1.8, 2.6, smoothstep(0.035, 0.2, above)), 0.10, seeps) * (0.65 + 0.7 * patches);
 		s.y = max(s.y - dt / pFilmTime() * life * quiet, 0.0);
 		// Wind restores ripples on dry loose sand, over a quarter of an hour.
-		s.z = min(s.z + dt / 900.0 * smoothstep(0.12, 0.04, s.x) * smoothstep(0.25, 0.45, above) * quiet, max(1.0, s.z));
+		s.z = min(s.z + dt / 900.0 * smoothstep(0.12, 0.04, s.x) * smoothstep(0.25, 0.45, above) * quiet * (1.0 - soilEffect(soil)), max(1.0, s.z));
 		if (s.w > 0.0) {
 			s.w = max(s.w - dt / 1500.0, 0.0);
 		}
@@ -399,14 +410,22 @@ void main() {
 	if (frozen) {
 		s = painted;
 	}
+	// Sand that left lays open the layer below: soil down to the depth of the ground map, sand below.
+	float lost = max(oldHeight - h, 0.0);
+	if (lost > 0.0 && !frozen) {
+		soil = mix(soil, soilBelow(uv, origin - h), min(lost / SOIL_LAYER, 1.0));
+	}
+	soil = frozen ? oldSoil : sandDither(clamp(soil, 0.0, 1.0), fract(random.x * 7.31 + random.y * 3.17));
 	s = vec4(sandDither(s.x, random.x), s.y < 2.0e-4 ? 0.0 : s.y, sandDither(s.z, random.y), sandDither(s.w, fract(random.x + random.y)));
 
 	imageStore(iSimR32[simWrite(R32_SAND, PAIR_SAND)], c, vec4(h, 0.0, 0.0, 0.0));
 	imageStore(iSimRgba16[simWrite(RGBA16_SAND_STATE, PAIR_SAND_STATE)], c, s);
+	imageStore(iSoil[soilSlotOut()], c, vec4(soil));
 	// Compare what is stored, not what was computed.
 	vec2 xy = unpackHalf2x16(packHalf2x16(s.xy));
 	vec2 zw = unpackHalf2x16(packHalf2x16(s.zw));
-	if (h != oldHeight || any(notEqual(xy, old.xy)) || any(notEqual(zw, old.zw))) {
+	float storedSoil = unpackHalf2x16(packHalf2x16(vec2(soil, 0.0))).x;
+	if (h != oldHeight || any(notEqual(xy, old.xy)) || any(notEqual(zw, old.zw)) || storedSoil != oldSoil) {
 		atomicOr(wNote, SAND_CHANGED);
 	}
 	barrier();

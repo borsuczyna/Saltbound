@@ -10,6 +10,7 @@
 
 #include "rock_geometry.glsl"
 #include "gi_lookup.glsl"
+#include "ground_albedo.glsl"
 
 // Glossy paths read surface radiance from the global illumination clipmap.
 bool glossyEnabled() { return giEnabled() && G.tracing.y > 0.5; }
@@ -114,7 +115,8 @@ vec3 ptRadiance(vec3 o, vec3 d, bool includeWater, float dimension) {
 		vec2 uv = ptUV(p);
 		vec3 albedo = vec3(0.48,0.38,0.28);
 		if (h.kind == PT_BED) {
-			albedo = vec3(0.62,0.50,0.40)*mix(1.0,0.58,simSandState(uv).x);
+			float moisture = simSandState(uv).x;
+			albedo = groundMeanAlbedo(p.xz, vec3(0.62,0.50,0.40)*mix(1.0,0.58,moisture), moisture);
 		}
 		if (h.kind == PT_ROCK) albedo = ptStoneColor(p);
 		float cosine = max(dot(n,sun),0.0);

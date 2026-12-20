@@ -195,3 +195,22 @@ Shared inputs: `Island::grove_density(point)` (0 open beach .. 1 closed canopy) 
 use them, so palms stand where the ground turns to soil. `sunShadowVisibility(worldPos, normal)`
 in `shaders/common/sun_shadow.glsl` is the one way any outdoor shader asks for the sun shadow of
 plants and bodies.
+
+### Bindings of the ground cover (190-199)
+
+| Binding | Name | Kind | Written by | Read by |
+|---|---|---|---|---|
+| 190 | `uGroundMap` | RGBA8 1024^2, sampled: soil share, soil depth / 0.5 m, canopy, palm nearness | CPU (`GroundMap::bake`, per island) | sand_init, soil law, soil material, litter |
+| 191 | `uLitterMap` | RGBA8 1024^2, sampled: fine, woody, fronds, coconuts (also the fuel load) | CPU, per island | litter passes, terrain patches, GI albedo |
+| 192 | `uSoil[2]` | r16f pair at the sand grid size, sampled: soil share of the surface | sand_init, sand_evolve | everything that shades or weighs soil |
+| 193 | `iSoil[2]` | storage view of 192; halves swap with `PAIR_SAND_STATE` | sand_init, sand_evolve | |
+| 194 | `uLitterWash` | RG16F 512^2, sampled: washed share, wrack | litter_wash | litter scatter, terrain patches |
+| 195 | `iLitterWash` | storage view of 194 | litter_wash | |
+| 196 | `GroundParams` | SSBO, `vkCmdUpdateBuffer` at the start of every frame: settings, clock, pick ray, loose pieces, taken items | CPU | all of the above |
+| 197 | `LitterDraw` | SSBO + indirect: 26 draw commands, drift counters, pick answer, instances | litter_cull, litter_settle, litter_pick, litter_wash | litter.vert, CPU (pick readback) |
+| 198 | `LitterMeshes` | SSBO, static: mesh table, bounds, vertices | CPU (once) | litter passes |
+| 199 | free | | | |
+
+`ground_query.glsl` is unchanged: `groundSandState` keeps its four channels; shaders that need the
+soil read `soilShareAt(xz)` from `shaders/common/ground_soil.glsl`.
+

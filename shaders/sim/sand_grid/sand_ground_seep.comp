@@ -22,5 +22,5 @@ void main() {
 	float damp = sampleState(uv).x;
 	// Open water finds its own level.
 	float shallow = smoothstep(1.0, 0.5, depth);
-	imageStore(iSimR32[R32_SEEPAGE], c, vec4(shallow * sandExchange(table, sand, depth, damp), 0.0, 0.0, 0.0));
+	imageStore(iSimR32[R32_SEEPAGE], c, vec4(shallow * sandExchange(table, sand, depth, damp) * soilPermeability(soilShare(uv)), 0.0, 0.0, 0.0));
 }

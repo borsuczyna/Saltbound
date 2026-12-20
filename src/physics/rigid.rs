@@ -26,6 +26,12 @@ pub struct Material {
 
 pub const ROCK: Material = Material { density: 2650.0, on_sand: 0.62, on_rock: 0.68, bounce: 0.12, sand_bounce: 0.0, rolling: 0.05 };
 
+// ---- Ground cover ----
+/// Dry wood and palm leaf litter: grippy, dull, rolls badly.
+pub const LITTER_WOOD: Material = Material { density: 450.0, on_sand: 0.7, on_rock: 0.6, bounce: 0.2, sand_bounce: 0.02, rolling: 0.3 };
+/// A coconut in its husk: springy and round.
+pub const LITTER_NUT: Material = Material { density: 400.0, on_sand: 0.55, on_rock: 0.5, bounce: 0.35, sand_bounce: 0.04, rolling: 0.12 };
+
 /// Exact surface of a fixed body relative to its centre of mass, metres.
 #[derive(Clone)]
 pub struct Surface {

@@ -59,6 +59,9 @@ void main() {
 	float depth = sampleDepth(uv);
 	float speed = length(sampleFlow(uv));
 	float damp = sampleState(uv).x;
+	// Soil takes water in and gives it back more slowly, and running water wipes it less.
+	float soil = soilShare(uv);
+	float through = soilPermeability(soil);
 
 	float table = old.x;
 	float dx = pDomain() * cell;
@@ -71,17 +74,17 @@ void main() {
 	// soaks in is the water that is there, never more.
 	float high = smoothstep(0.25, 0.45, o.x - sandRestingTable(sea, o.y));
 	float covered = smoothstep(0.0008, 0.004, depth);
-	float soaks = min(max(-sandExchange(table, sand, depth, damp), 0.0), depth / max(dt, 1e-4));
+	float soaks = min(max(-sandExchange(table, sand, depth, damp) * through, 0.0), depth / max(dt, 1e-4));
 	float gain = (covered * (0.022 + 0.2 * smoothstep(0.02, 0.2, depth)) * (1.0 - high) + soaks / 0.3 * high) * dt;
 	if (table < level) {
 		table = min(table + gain, level);
 	}
-	table -= max(sandExchange(table, sand, depth, damp), 0.0) * dt / 0.4;
+	table -= max(sandExchange(table, sand, depth, damp) * through, 0.0) * dt / 0.4;
 	// Ground water cannot stand above the beach. Inside a hole the old surface counts: there the
 	// pressure of the surroundings pushes water up.
 	table = min(table, max(max(o.x, wide), sea) + 0.004 + depth);
 
 	// Recursive blur, about 1.5 m wide.
 	float loss = mix(0.25 * (l.w + r.w + u.w + d.w), o.x - sand, hidden ? 0.0 : 0.02);
-	imageStore(iSimRgba32[groundOut()], c, vec4(table, foot, old.z + dt * sandWipe(speed, depth), loss));
+	imageStore(iSimRgba32[groundOut()], c, vec4(table, foot, old.z + dt * sandWipe(speed, depth) * soilWipeRate(soil), loss));
 }

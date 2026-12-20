@@ -105,6 +105,16 @@ pub mod binding {
 	// ---- Body probes (170-179) ----
 	pub const PROBE_QUESTIONS: u32 = 170;
 	pub const PROBE_ANSWERS: u32 = 171;
+	// ---- Ground cover (190-199), see shaders/common/ground_map.glsl and shaders/litter ----
+	pub const GROUND_MAP: u32 = 190;
+	pub const LITTER_MAP: u32 = 191;
+	pub const SOIL: u32 = 192;
+	pub const SOIL_STORE: u32 = 193;
+	pub const LITTER_WASH: u32 = 194;
+	pub const LITTER_WASH_STORE: u32 = 195;
+	pub const GROUND_PARAMS: u32 = 196;
+	pub const LITTER_DRAW: u32 = 197;
+	pub const LITTER_MESHES: u32 = 198;
 }
 
 /// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
@@ -150,6 +160,8 @@ pub struct BindingSources<'a> {
 	// ---- Body probes ----
 	pub probe_questions: &'a Buffer,
 	pub probe_answers: &'a Buffer,
+	// ---- Ground cover ----
+	pub ground: &'a crate::renderer::litter::resources::GroundResources,
 }
 
 pub struct Samplers {
@@ -280,6 +292,16 @@ impl GlobalDescriptors {
 		for index in [PROBE_QUESTIONS, PROBE_ANSWERS] {
 			add(index, Kind::STORAGE_BUFFER);
 		}
+		// ---- Ground cover ----
+		for index in [GROUND_MAP, LITTER_MAP, LITTER_WASH] {
+			add(index, Kind::COMBINED_IMAGE_SAMPLER);
+		}
+		add(LITTER_WASH_STORE, Kind::STORAGE_IMAGE);
+		for index in [GROUND_PARAMS, LITTER_DRAW, LITTER_MESHES] {
+			add(index, Kind::STORAGE_BUFFER);
+		}
+		add_array(SOIL, Kind::COMBINED_IMAGE_SAMPLER, 2);
+		add_array(SOIL_STORE, Kind::STORAGE_IMAGE, 2);
 
 		unsafe {
 			let layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&layout_bindings);
@@ -299,9 +321,9 @@ impl GlobalDescriptors {
 			let count = SET_VARIANTS as u32;
 			let pool_sizes = [
 				vk::DescriptorPoolSize::default().ty(Kind::UNIFORM_BUFFER_DYNAMIC).descriptor_count(count),
-				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 72),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 96),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 32),
+				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 80),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 100),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 40),
 			];
 			let pool_info = vk::DescriptorPoolCreateInfo::default()
 				.max_sets(count)
@@ -542,6 +564,32 @@ impl GlobalDescriptors {
 		// ---- Body probes ----
 		list.push(buffer(PROBE_QUESTIONS, Kind::STORAGE_BUFFER, sources.probe_questions, vk::WHOLE_SIZE));
 		list.push(buffer(PROBE_ANSWERS, Kind::STORAGE_BUFFER, sources.probe_answers, vk::WHOLE_SIZE));
+		// ---- Ground cover ----
+		let ground = sources.ground;
+		list.push(sampled(GROUND_MAP, &ground.ground_map, samplers.linear_clamp));
+		list.push(sampled(LITTER_MAP, &ground.litter_map, samplers.linear_clamp));
+		list.push(sampled(LITTER_WASH, &ground.wash, samplers.linear_clamp));
+		list.push(storage(LITTER_WASH_STORE, &ground.wash));
+		list.push(buffer(GROUND_PARAMS, Kind::STORAGE_BUFFER, &ground.params, vk::WHOLE_SIZE));
+		list.push(buffer(LITTER_DRAW, Kind::STORAGE_BUFFER, &ground.draw, vk::WHOLE_SIZE));
+		list.push(buffer(LITTER_MESHES, Kind::STORAGE_BUFFER, &ground.meshes, vk::WHOLE_SIZE));
+		let soil_sampled = ground
+			.soil
+			.iter()
+			.map(|image| {
+				vk::DescriptorImageInfo::default()
+					.image_view(image.sampled_view)
+					.sampler(samplers.linear_clamp)
+					.image_layout(vk::ImageLayout::GENERAL)
+			})
+			.collect();
+		list.push(Resource::Images { binding: SOIL, kind: Kind::COMBINED_IMAGE_SAMPLER, infos: soil_sampled });
+		let soil_storage = ground
+			.soil
+			.iter()
+			.map(|image| vk::DescriptorImageInfo::default().image_view(image.view).image_layout(vk::ImageLayout::GENERAL))
+			.collect();
+		list.push(Resource::Images { binding: SOIL_STORE, kind: Kind::STORAGE_IMAGE, infos: soil_storage });
 		list
 	}
 

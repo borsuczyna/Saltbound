@@ -26,6 +26,7 @@ impl Renderer {
 		self.simulation.plan(simulation_dt(input), &input.environment, &input.tool, &sand);
 		feedback.acoustics = self.acoustics.collect(slot); // ---- Audio ----
 		feedback.probe_answers = self.probes.collect(slot); // ---- Body probes ----
+		feedback.litter_pick = self.litter.collect(slot); // ---- Ground cover ----
 
 		let acquired = unsafe {
 			self.context.swapchain_loader.acquire_next_image(
@@ -107,6 +108,7 @@ impl Renderer {
 			}),
 			acoustics: None, // ---- Audio ---- filled by `render`
 			probe_answers: None, // ---- Body probes ---- filled by `render`
+			litter_pick: None, // ---- Ground cover ---- filled by `render`
 		}
 	}
 
@@ -172,6 +174,9 @@ impl Renderer {
 			globals_offset: (slot as u64 * GLOBALS_STRIDE) as u32,
 		};
 		let dt = simulation_dt(input);
+		// ---- Ground cover ---- before the sand grid, which reads whether soil is on.
+		let clock = super::litter::GroundClock { dt, time: input.time, frame: self.frame_counter };
+		self.litter.record_params(&dispatcher, &input.ground, &clock);
 
 		let neutral_variant = self.simulation.parity.variant();
 		self.ocean.record(&dispatcher, neutral_variant, dt);
@@ -210,10 +215,15 @@ impl Renderer {
 			self.global_illumination.record(&dispatcher, variant);
 			self.profiler.mark(context, command_buffer, slot, "gi");
 		}
+		// ---- Ground cover ---- litter washed by the swash, culled into indirect draws, picked.
+		self.litter.record_prepare(&dispatcher, variant, slot);
+		self.profiler.mark(context, command_buffer, slot, "litter");
 
 		let particle_control = self.sim_resources.sand.particle_control.buffer;
 		self.scene.record_opaque(&dispatcher, &self.targets, variant, self.resolution, input.rock.is_some(), particle_control);
 		self.profiler.mark(context, command_buffer, slot, "opaque");
+		self.litter.record_draw(&dispatcher, &self.targets, variant); // ---- Ground cover ----
+		self.profiler.mark(context, command_buffer, slot, "litter_draw");
 		self.copy_depth_for_water(command_buffer);
 		if self.screen_ao.radius(input.screen_ao) > 0.0 {
 			self.screen_ao.record(&dispatcher, variant, &self.targets);

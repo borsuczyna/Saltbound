@@ -6,6 +6,7 @@ pub mod rocks;
 pub mod noise;
 
 pub mod coast;
+pub mod ground_cover;
 pub mod dunes;
 pub mod seabed;
 pub mod vegetation;

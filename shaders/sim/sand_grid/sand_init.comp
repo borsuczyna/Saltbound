@@ -4,7 +4,8 @@
 //
 // The state of the untouched beach, into both halves of the state pair (tiles that never wake must
 // look the same in both): the damp band that the last high waves left, with an uneven edge, the damp
-// band that the ground water holds above it, wind ripples on the dry sand. The heights come from the
+// band that the ground water holds above it, wind ripples on the dry sand, and the soil share of the
+// surface from the ground map (shaders/common/ground_soil.glsl), also into both halves. The heights come from the
 // island (uploaded into both halves of the height pair before this pass).
 //
 // Dispatch: N / 8 x N / 8, N = sand cells.
@@ -30,7 +31,12 @@ void main() {
 	// Above it the damp band that the ground water holds, as sand_evolve keeps it.
 	float table = min(sandRestingTable(sea, sampleOrigin(uv).y), max(y, sea));
 	float band = sandBand(y - table - sandUneven(p));
+	// The floor of the palm grove is soil (ground map), with no wind ripples on it.
+	float soil = textureLod(uGroundMap, uv, 0.0).r;
+	ripples *= 1.0 - soilEffect(soil);
 	vec4 state = vec4(max(max(0.74 * smoothstep(0.42, 0.20, edge), below), band), below, ripples, 0.0);
 	imageStore(iSimRgba16[RGBA16_SAND_STATE], c, state);
 	imageStore(iSimRgba16[RGBA16_SAND_STATE + 1], c, state);
+	imageStore(iSoil[0], c, vec4(soil));
+	imageStore(iSoil[1], c, vec4(soil));
 }

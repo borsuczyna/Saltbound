@@ -145,6 +145,10 @@ impl Panel {
 					ui.text_disabled("E: grab the rock under the reticle, hold to carry, release to throw.");
 					ui.text_disabled("Granite weighs 2650 kg/m3: a 60 cm rock is about 130 kg.");
 				}
+				// ---- Ground cover ----
+				if let Some(_tab) = ui.tab_item("Ground") {
+					Self::ground_tab(ui, &mut game.ground.settings);
+				}
 				// ---- Audio ----
 				if let Some(_tab) = ui.tab_item("Audio") {
 					Self::audio_tab(ui, &mut game.audio, audio);
@@ -193,5 +197,20 @@ impl Panel {
 				.overlay_text(format!("{name}  {:.0} dB", decibels(level)))
 				.build(ui);
 		}
+	}
+}
+
+// ---- Ground cover ----
+impl Panel {
+	/// Soil under the palm grove, the litter on the ground and how the water treats it.
+	fn ground_tab(ui: &imgui::Ui, settings: &mut crate::config::GroundSettings) {
+		ui.checkbox("Soil under the palms",&mut settings.soil);
+		ui.slider("Litter density",0.0,2.0,&mut settings.litter_density);
+		ui.slider("Litter draw distance (m)",4.0,25.0,&mut settings.draw_distance);
+		ui.checkbox("Water washes litter away",&mut settings.wash);
+		let mut bodies=settings.max_bodies as i32;
+		if ui.slider("Pieces in the hands and air",1,64,&mut bodies) { settings.max_bodies=bodies.max(1) as usize; }
+		ui.text_disabled("E: pick up a frond, branch or coconut under the reticle.");
+		ui.text_disabled("Soil appears after the sand restarts (new island).");
 	}
 }
