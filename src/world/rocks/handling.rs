@@ -1,40 +1,24 @@
-//! Lifting and throwing rocks (reference film 23 s and 136 s).
+//! Lifting, carrying and throwing rocks with the E key (reference film 23 s and 136 s), on top of
+//! the body physics (`physics::grip`, `physics::carry`).
 //!
-//! Aiming at a rock within reach and pressing the grab key lifts it when it is light enough
-//! (`RockInstance::movable`, under 30 kg); heavier rocks only answer with a "too heavy" hint. The
-//! lifted rock first leaves its imprint (the hole of its embedded part, one frame at its resting
-//! pose), then it is carried in front of the camera. Releasing the key throws it along the view
-//! with a fixed throw energy, so heavy rocks fly slower, plus the hand's own velocity.
+//! Pressing E while the reticle rests on a stone within reach takes it into the hands: a light
+//! one is lifted and carried, one too heavy to lift (over 80 kg) is dragged or rolled, and one too
+//! heavy even for that only answers with a hint. Releasing E throws the stone along the view as
+//! fast as an arm can throw that mass (swash `throwLimit`), scaled by the throw strength of the
+//! Rocks tab; a dragged stone is just let go. "Lift any weight" is swash's god mode: every stone
+//! can be taken, a fixed boulder comes loose at the first grip, and it still weighs what it weighs.
 
-use glam::{Vec2, Vec3};
+use glam::{DVec3, Vec3};
 
-use super::dynamics::{contact_imprint, sand_penetration, sand_response, RockDynamics};
-use super::sand_contact::RockImprint;
-use super::RockInstance;
-use crate::world::heightfield::HeightField;
+use crate::physics::carry::{throw_limit_of, MAX_MASS};
+use crate::physics::grip::{Grip, View};
+use crate::physics::rock_bodies::RockBodies;
 
 /// Farthest rock surface that can be grabbed (m).
 pub const GRAB_REACH: f32 = 2.6;
-/// Kinetic energy of a throw (J): a 1 kg cobble leaves at about 11 m/s, a 25 kg rock at 2 m/s.
-const THROW_ENERGY: f32 = 60.0;
-const MIN_THROW_SPEED: f32 = 1.5;
-const MAX_THROW_SPEED: f32 = 11.0;
-/// Share of the hand's own velocity added to the throw.
-const HAND_VELOCITY_SHARE: f32 = 0.8;
-/// Carry pose: in front of and below the eye, beyond the rock's radius.
-const CARRY_DISTANCE: f32 = 0.5;
-const CARRY_DROP: f32 = 0.3;
-const CARRY_FOLLOW_RATE: f32 = 14.0;
+/// Fastest throw however strong the arm is set, m/s.
+const FASTEST_THROW: f64 = 48.0;
 const HINT_SECONDS: f32 = 2.5;
-/// A held rock this close to the sand touches it (m).
-const SAND_TOUCH_GAP: f32 = 0.004;
-
-struct HeldRock {
-	instance: usize,
-	/// The rock still lies at its resting pose this frame (its lift imprint is being stamped).
-	lifting: bool,
-	velocity: Vec3,
-}
 
 /// The camera the hand belongs to.
 #[derive(Clone, Copy)]
@@ -45,12 +29,19 @@ pub struct Hand {
 	pub velocity: Vec3,
 }
 
+impl Hand {
+	fn view(&self) -> View {
+		let ray = self.forward.as_dvec3().normalize_or(DVec3::NEG_Z);
+		View { eye: self.eye.as_dvec3(), ray, yaw: (-ray.x).atan2(-ray.z) }
+	}
+}
+
 /// Player strength options (panel "Rocks" tab).
 #[derive(Clone, Copy)]
 pub struct HandlingSettings {
-	/// Lift every rock, whatever its mass.
+	/// Lift every rock, whatever its mass (swash god mode).
 	pub lift_any_weight: bool,
-	/// Multiplier of the throw energy (1 = a person's throw).
+	/// Multiplier of the throw energy (1 = a person's throw); the speed grows with its root.
 	pub throw_strength: f32,
 }
 
@@ -63,144 +54,85 @@ impl Default for HandlingSettings {
 #[derive(Default)]
 pub struct RockHandling {
 	pub settings: HandlingSettings,
-	held: Option<HeldRock>,
+	grip: Grip,
 	hint: Option<(String, f32)>,
 }
 
 impl RockHandling {
-	pub fn held_instance(&self) -> Option<usize> {
-		self.held.as_ref().map(|held| held.instance)
-	}
-
 	/// Short message for the window title ("too heavy to lift").
 	pub fn hint(&self) -> Option<&str> {
 		self.hint.as_ref().map(|(text, _)| text.as_str())
 	}
 
 	pub fn clear(&mut self) {
-		self.held = None;
+		self.grip = Grip::default();
 		self.hint = None;
 	}
 
-	/// Tries to lift the rock under the reticle. Returns true when a rock was lifted.
-	pub fn grab(&mut self, hand: Hand, rocks: &[RockInstance], dynamics: &mut RockDynamics, imprints: &mut Vec<RockImprint>) -> bool {
-		if self.held.is_some() {
-			return false;
-		}
-		let Some(instance) = aimed_rock(hand, rocks) else { return false };
-		let rock = &rocks[instance];
-		if !rock.movable && !self.settings.lift_any_weight {
-			self.hint = Some((format!("This rock is too heavy to lift ({:.0} kg)", rock.mass), HINT_SECONDS));
-			return false;
-		}
-
-		self.lift(instance, rocks, dynamics, imprints);
-		true
-	}
-
-	/// Lifts `instance` into the hand: a resting rock first leaves the hole of its embedded part.
-	fn lift(&mut self, instance: usize, rocks: &[RockInstance], dynamics: &mut RockDynamics, imprints: &mut Vec<RockImprint>) {
-		let rock = &rocks[instance];
-		let was_resting = !dynamics.is_moving(instance);
-		dynamics.remove(instance);
-		if was_resting {
-			// The embedded part leaves a hole; its sand goes to a rim around it.
-			imprints.push(RockImprint {
-				instance,
-				center: rock.center,
-				radius: rock.radius,
-				sink: 0.0,
-				direction: Vec2::ZERO,
-				plough: 0.0,
-				ejected_fraction: 0.0,
-				eject_speed: 0.0,
-			});
-		}
-		self.held = Some(HeldRock { instance, lifting: was_resting, velocity: Vec3::ZERO });
-	}
-
-	/// Carries the held rock towards the carry pose. It cannot pass through the sand: held against
-	/// it, it is dragged over it and leaves its trace every frame. Returns true when it moved.
-	pub fn carry(
-		&mut self,
-		hand: Hand,
-		rocks: &mut [RockInstance],
-		field: &HeightField,
-		dynamics: &RockDynamics,
-		imprints: &mut Vec<RockImprint>,
-		dt: f32,
-	) -> bool {
+	/// Takes, carries or throws for one frame. Run before the physics step.
+	pub fn update(&mut self, bodies: &mut RockBodies, hand: Hand, pressed: bool, held: bool, dt: f32) {
+		bodies.set_god(self.settings.lift_any_weight);
 		if let Some((_, seconds)) = self.hint.as_mut() {
 			*seconds -= dt;
 			if *seconds <= 0.0 {
 				self.hint = None;
 			}
 		}
-		let Some(held) = self.held.as_mut() else { return false };
-		if held.lifting {
-			held.lifting = false;
-			return false;
+		if pressed && !self.grip.active {
+			self.grab(bodies, hand);
 		}
-
-		let rock = &mut rocks[held.instance];
-		let target = hand.eye + hand.forward * (CARRY_DISTANCE + rock.radius) - Vec3::Y * CARRY_DROP;
-		let follow = 1.0 - (-CARRY_FOLLOW_RATE * dt).exp();
-		let previous = rock.center;
-		rock.center = previous.lerp(target, follow);
-		let penetration = sand_penetration(rock, dynamics.shape_points(rock.archetype), field);
-		if penetration > -SAND_TOUCH_GAP {
-			rock.center.y += penetration.max(0.0);
-			let velocity = (rock.center - previous) / dt.max(1.0e-4);
-			let response = sand_response(field, Vec2::new(rock.center.x, rock.center.z));
-			imprints.push(contact_imprint(held.instance, rock, Vec2::new(velocity.x, velocity.z), response));
+		if !self.grip.active {
+			return;
 		}
-		held.velocity = (rock.center - previous) / dt.max(1.0e-4);
-		true
+		if !held {
+			self.throw(bodies, hand);
+		} else if !self.grip.update(bodies, hand.view(), dt as f64) {
+			self.show("The rock slipped out of your hands".to_string());
+		}
 	}
 
-	/// Throws the held rock along the view. Returns the thrown instance.
-	pub fn throw(&mut self, hand: Hand, rocks: &[RockInstance], dynamics: &mut RockDynamics) -> Option<usize> {
-		let held = self.held.take()?;
-		let rock = &rocks[held.instance];
-		let energy = THROW_ENERGY * self.settings.throw_strength.max(0.0);
-		// A stronger arm also raises the top speed of light rocks (up to 3x at 9x strength).
-		let top_speed = MAX_THROW_SPEED * self.settings.throw_strength.sqrt().clamp(1.0, 3.0);
-		let speed = (2.0 * energy / rock.mass.max(0.1)).sqrt().clamp(MIN_THROW_SPEED, top_speed);
-		let velocity = hand.forward * speed + (hand.velocity + held.velocity) * HAND_VELOCITY_SHARE;
-		// Released from the fingertips: a forward spin about the horizontal axis.
-		let spin_axis = hand.forward.cross(Vec3::Y).normalize_or_zero();
-		let angular_velocity = -spin_axis * speed / rock.radius.max(0.05) * 0.25;
-		dynamics.launch(held.instance, velocity, angular_velocity);
-		Some(held.instance)
+	/// Tries to take the rock under the reticle.
+	fn grab(&mut self, bodies: &mut RockBodies, hand: Hand) {
+		let view = hand.view();
+		let Some(hit) = bodies.pick_body(view.eye, view.ray, GRAB_REACH as f64) else { return };
+		if !hit.grabbable {
+			let mass = bodies.mass_of(hit.body);
+			self.show(format!("This rock is too heavy to lift ({mass:.0} kg)"));
+			return;
+		}
+		self.grip.take(bodies, &hit, view, GRAB_REACH as f64);
+	}
+
+	/// Throws the held rock along the view; one that was only dragged is let go.
+	fn throw(&mut self, bodies: &mut RockBodies, hand: Hand) {
+		let god = bodies.god();
+		if self.grip.mass > MAX_MASS && !god {
+			self.grip.drop(bodies);
+			return;
+		}
+		let strength = self.settings.throw_strength.max(0.0) as f64;
+		let speed = (throw_limit_of(self.grip.mass, god) * strength.sqrt()).min(FASTEST_THROW);
+		self.grip.hurl(bodies, hand.view(), hand.velocity.as_dvec3(), speed);
+	}
+
+	fn show(&mut self, text: String) {
+		self.hint = Some((text, HINT_SECONDS));
 	}
 
 	/// Lifts a given rock without aiming or weight check (scripted presets).
-	pub fn take(&mut self, instance: usize, rocks: &[RockInstance], dynamics: &mut RockDynamics, imprints: &mut Vec<RockImprint>) {
-		if self.held.is_none() {
-			self.lift(instance, rocks, dynamics, imprints);
+	pub fn take(&mut self, bodies: &mut RockBodies, instance: usize, hand: Hand) {
+		if self.grip.active {
+			return;
+		}
+		if let Some(hit) = bodies.hit_at_centre(instance, hand.eye.as_dvec3()) {
+			self.grip.take(bodies, &hit, hand.view(), GRAB_REACH as f64);
 		}
 	}
-}
 
-/// The rock whose bounding sphere the view ray meets first within reach.
-fn aimed_rock(hand: Hand, rocks: &[RockInstance]) -> Option<usize> {
-	let mut best: Option<(usize, f32)> = None;
-	for (index, rock) in rocks.iter().enumerate() {
-		// The bounding sphere is generous; 80 % of it follows the visible body more closely.
-		let radius = 0.8 * rock.radius;
-		let to_center = rock.center - hand.eye;
-		let along = to_center.dot(hand.forward);
-		let miss_squared = to_center.length_squared() - along * along;
-		if along < 0.0 || miss_squared > radius * radius {
-			continue;
-		}
-		let entry = along - (radius * radius - miss_squared).sqrt();
-		if entry > GRAB_REACH {
-			continue;
-		}
-		if best.map_or(true, |(_, distance)| entry < distance) {
-			best = Some((index, entry));
+	/// Throws the held rock along `hand.forward` (scripted presets).
+	pub fn script_throw(&mut self, bodies: &mut RockBodies, hand: Hand) {
+		if self.grip.active {
+			self.throw(bodies, hand);
 		}
 	}
-	best.map(|(index, _)| index)
 }

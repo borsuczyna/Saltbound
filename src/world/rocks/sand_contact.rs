@@ -5,6 +5,11 @@
 //!   rim stamped once per detail window placement.
 //! - `RockImprint`: sand displaced by a rock body this frame (impact crater, furrow of a sliding
 //!   or rolling rock, settling into loose sand, the hole left by a lifted rock).
+//!
+//! Since the swash port the bodies never edit sand: `RockInteraction::take_frame` always hands
+//! over an empty frame, and prints, furrows and packing come from the sim's body maps, which read
+//! the rock instances (pose and `RockMotion`). The types stay only until the sim port removes
+//! their consumers.
 
 use glam::{Vec2, Vec3};
 

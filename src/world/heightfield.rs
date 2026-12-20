@@ -73,10 +73,6 @@ impl HeightField {
 		self.bilinear(point, |index| self.water_depth[index])
 	}
 
-	pub fn moisture_at(&self, point: Vec2) -> f32 {
-		self.bilinear(point, |index| self.texels[index][1])
-	}
-
 	/// Water surface elevation, or `None` where the ground is dry.
 	pub fn water_surface_at(&self, point: Vec2) -> Option<f32> {
 		let depth = self.water_depth_at(point);

@@ -44,14 +44,14 @@ pub fn drive(game: &mut Game, hand: Hand, grab: &mut GrabInput) {
 	*grab = GrabInput { pressed: false, held: game.frame < THROW_FRAME };
 	if game.frame == TAKE_FRAME {
 		if let Some(instance) = nearest_rock(game, true) {
-			game.rock_interaction.script_take(&game.rocks, instance);
+			game.rock_interaction.script_take(instance, hand);
 		}
 	}
 	if game.frame == THROW_FRAME {
 		let heading = Vec2::new(hand.forward.x, hand.forward.z).normalize_or_zero();
 		let (sin, cos) = elevation.to_radians().sin_cos();
 		let forward = Vec3::new(heading.x * cos, sin, heading.y * cos);
-		game.rock_interaction.script_throw(&game.rocks, Hand { forward, ..hand });
+		game.rock_interaction.script_throw(Hand { forward, ..hand });
 	}
 }
 

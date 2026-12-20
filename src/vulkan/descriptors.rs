@@ -105,6 +105,9 @@ pub mod binding {
 	pub const ROCK_HEIGHT_STORE: u32 = 125;
 	pub const ROCK_WETNESS: u32 = 126;
 	pub const ROCK_WETNESS_STORE: u32 = 127;
+	// ---- Body probes (170-179) ----
+	pub const PROBE_QUESTIONS: u32 = 170;
+	pub const PROBE_ANSWERS: u32 = 171;
 }
 
 /// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
@@ -149,6 +152,9 @@ pub struct BindingSources<'a> {
 	// ---- Audio ----
 	pub acoustic_bins: &'a Buffer,
 	pub rocks: &'a crate::renderer::rocks::RockResources,
+	// ---- Body probes ----
+	pub probe_questions: &'a Buffer,
+	pub probe_answers: &'a Buffer,
 }
 
 pub struct Samplers {
@@ -270,6 +276,10 @@ impl GlobalDescriptors {
 		}
 		for index in [ROCK_SDF_STORE, ROCK_HEIGHT_STORE, ROCK_WETNESS_STORE] {
 			add(index, Kind::STORAGE_IMAGE);
+		}
+		// ---- Body probes ----
+		for index in [PROBE_QUESTIONS, PROBE_ANSWERS] {
+			add(index, Kind::STORAGE_BUFFER);
 		}
 
 		unsafe {
@@ -513,6 +523,9 @@ impl GlobalDescriptors {
 		list.push(storage(ROCK_HEIGHT_STORE, &rocks.height_map));
 		list.push(sampled(ROCK_WETNESS, &rocks.wetness, samplers.linear_clamp));
 		list.push(storage(ROCK_WETNESS_STORE, &rocks.wetness));
+		// ---- Body probes ----
+		list.push(buffer(PROBE_QUESTIONS, Kind::STORAGE_BUFFER, sources.probe_questions, vk::WHOLE_SIZE));
+		list.push(buffer(PROBE_ANSWERS, Kind::STORAGE_BUFFER, sources.probe_answers, vk::WHOLE_SIZE));
 		list
 	}
 

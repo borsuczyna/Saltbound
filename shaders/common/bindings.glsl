@@ -140,4 +140,7 @@ layout(set=0, binding=125, rgba16f) uniform image2D iRockHeight;
 layout(set=0, binding=126) uniform sampler2D uRockWetness;             // 8 x 8 tiles of 64^2 octahedral wetness [0,1]
 layout(set=0, binding=127, r32f) uniform image2D iRockWetness;
 
+// ---- Body probes (170-179): sand and water questions of the body physics ----
+// Storage buffers 170 (questions) and 171 (answers) are declared in shaders/physics/probes_common.glsl.
+
 #endif

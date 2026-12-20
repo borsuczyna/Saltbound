@@ -19,6 +19,7 @@ pub fn sources<'a>(
 	targets: &'a RenderTargets,
 	acoustic_bins: &'a Buffer,
 	rocks: &'a RockResources,
+	probes: (&'a Buffer, &'a Buffer),
 ) -> BindingSources<'a> {
 	BindingSources {
 		beach: &sim.beach,
@@ -61,5 +62,8 @@ pub fn sources<'a>(
 		// ---- Audio ----
 		acoustic_bins,
 		rocks,
+		// ---- Body probes ----
+		probe_questions: probes.0,
+		probe_answers: probes.1,
 	}
 }

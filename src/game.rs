@@ -17,6 +17,8 @@ use crate::world::rocks::handling::Hand;
 use crate::world::rocks::interaction::{GrabInput, RockInteraction, RockUpload};
 use crate::world::rocks::RockField;
 
+/// Edge of the simulated square, metres (`DOMAIN_SIZE` in app.rs).
+const DOMAIN_SIZE: f32 = 160.0;
 const MIN_RADIUS: f32 = 0.25;
 const MAX_RADIUS: f32 = 3.0;
 const REACH: f32 = 14.0;
@@ -153,7 +155,7 @@ impl Game {
 			rock,
 			rock_position,
 			rocks: RockField { instances: Vec::new() },
-			rock_interaction: RockInteraction::new(),
+			rock_interaction: RockInteraction::new(DOMAIN_SIZE),
 			rock_upload: None,
 			previous_eye: None,
 			show_stats: true,
@@ -162,7 +164,7 @@ impl Game {
 			time: 0.0,
 			script_tool,
 			frame: 0,
-			domain_size: 160.0,
+			domain_size: DOMAIN_SIZE,
 			pending_pour,
 			audio: crate::audio::AudioSettings::default(),
 			excavation,
@@ -175,7 +177,7 @@ impl Game {
 			self.rock_position = nearest.center;
 		}
 		self.rocks = rocks;
-		self.rock_interaction.reset();
+		self.rock_interaction.attach(&mut self.rocks);
 		self.rock_upload = None;
 	}
 
@@ -195,6 +197,9 @@ impl Game {
 	/// Applies feedback from the GPU (sand removed, CPU terrain mirror, exposure).
 	pub fn apply_feedback(&mut self, feedback: &Feedback) {
 		self.inventory.add(feedback.removed_volume);
+		if let Some(answers) = &feedback.probe_answers {
+			self.rock_interaction.receive(std::slice::from_ref(answers));
+		}
 		if let Some(window) = &feedback.window {
 			self.field.update_window(
 				window.origin,
@@ -235,7 +240,7 @@ impl Game {
 			self.environment.running = false;
 			self.environment.hour = (self.environment.hour + scrub as f32 * dt * 0.6).rem_euclid(24.0);
 		}
-		self.player.update(input, &self.camera, &self.field, dt);
+		self.player.update(input, &self.camera, &mut self.rock_interaction.player_world(&self.field), dt);
 		self.camera.position = self.player.eye_position();
 		self.update_rocks(input, dt, mouse_captured);
 	}
@@ -248,7 +253,7 @@ impl Game {
 		let hand = Hand { eye, forward: self.camera.forward(), velocity };
 		let mut grab = GrabInput { pressed: mouse_captured && input.just_pressed(KeyCode::KeyE), held: input.held(KeyCode::KeyE) };
 		crate::rock_script::drive(self, hand, &mut grab);
-		self.rock_interaction.update(&mut self.rocks, &self.field, hand, grab, dt);
+		self.rock_interaction.update(&mut self.rocks, hand, grab, dt);
 	}
 
 	/// "Too heavy to lift" and similar feedback for the window title.
@@ -405,6 +410,7 @@ impl Game {
 		let (player_feet, player_walking) = self.footprint_source();
 		let (rock_sand, rock_upload) = self.rock_interaction.take_frame(&self.rocks);
 		self.rock_upload = rock_upload;
+		let probe_questions = self.rock_interaction.ask();
 		FrameInput {
 			view: self.camera.view_matrix(),
 			proj: self.camera.projection_matrix(aspect),
@@ -429,6 +435,7 @@ impl Game {
 			surface_height: surface.unwrap_or(0.0),
 			sand_pour: self.take_due_pour(),
 			rock_sand,
+			probe_questions,
 		}
 	}
 
