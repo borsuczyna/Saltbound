@@ -4,7 +4,7 @@ use ash::vk;
 
 use super::particle_draw::ParticleDraw;
 use super::clump_draw::ClumpDraw;
-use super::terrain_clipmap::{clipmap_constants, record_clipmap_draw};
+use super::terrain_clipmap::TerrainClipmap;
 use super::targets::{RenderTargets, DEPTH_FORMAT, HDR_FORMAT};
 use crate::sim::dispatch::{push, Dispatcher};
 use crate::vulkan::pipeline::{create_graphics_pipeline, GraphicsDesc};
@@ -19,9 +19,20 @@ pub const WATER_RINGS: u32 = 384;
 const WATER_INNER_RADIUS: f32 = 0.0;
 const WATER_OUTER_RADIUS: f32 = 24000.0;
 
+/// Where the terrain clipmap is centred, and the simulated square it covers.
+pub struct TerrainView {
+	/// Camera position x, z (m), as in `G.camPos`.
+	pub camera: glam::Vec2,
+	/// Metres per sim cell (`G.sim.z`).
+	pub cell: f32,
+	/// Metres per side of the simulated square (`G.sim.x`).
+	pub domain: f32,
+}
+
 pub struct ScenePipelines {
 	sky: vk::Pipeline,
 	terrain: vk::Pipeline,
+	clipmap: TerrainClipmap,
 	clumps: ClumpDraw,
 	rock: vk::Pipeline,
 	/// Rock proxies the camera is inside of (no conservative depth).
@@ -32,7 +43,7 @@ pub struct ScenePipelines {
 }
 
 impl ScenePipelines {
-	pub fn new(context: &VulkanContext, descriptors: &GlobalDescriptors) -> Self {
+	pub fn new(context: &VulkanContext, pool: vk::CommandPool, descriptors: &GlobalDescriptors) -> Self {
 		let layout = descriptors.pipeline_layout;
 		// Opaque shaders also write their indirect light for screen-space ambient occlusion.
 		let opaque_colors = [HDR_FORMAT, HDR_FORMAT];
@@ -69,7 +80,8 @@ impl ScenePipelines {
 			&GraphicsDesc::new("scatter.vert", "scatter.frag", &opaque_colors).with_depth(DEPTH_FORMAT, true, true),
 		);
 		let particles = ParticleDraw::new(context, descriptors);
-		Self { sky, terrain, clumps, rock, rock_inside, scatter, water, particles }
+		let clipmap = TerrainClipmap::new(context, pool);
+		Self { sky, terrain, clipmap, clumps, rock, rock_inside, scatter, water, particles }
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {
@@ -78,6 +90,7 @@ impl ScenePipelines {
 		}
 		self.particles.destroy(context);
 		self.clumps.destroy(context);
+		self.clipmap.destroy(context);
 	}
 }
 
@@ -141,7 +154,7 @@ impl ScenePipelines {
 		dispatcher: &Dispatcher,
 		targets: &RenderTargets,
 		variant: usize,
-		resolution: u32,
+		terrain: &TerrainView,
 		show_rock: bool,
 		particle_control: vk::Buffer,
 	) {
@@ -153,12 +166,9 @@ impl ScenePipelines {
 		unsafe { context.device.cmd_draw(command_buffer, 3, 1, 0, 0) };
 		dispatcher.gpu_mark("sky");
 
-		// Terrain: geometry clipmap, one instanced draw for all levels.
-		let _ = resolution;
-		let clipmap = clipmap_constants();
-		dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.terrain, variant, &clipmap);
-		record_clipmap_draw(context, command_buffer);
-		dispatcher.gpu_mark("terrain");
+		// Terrain: geometry clipmap, one indexed draw per level (marks terrain/level_k).
+		dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.terrain, variant, &none);
+		self.clipmap.record(dispatcher, terrain.camera, terrain.cell, terrain.domain);
 		// One instanced proxy per 32 cm cell. Cull and place against the live bed in scatter.vert.
 		let grid = 48;
 		let scatter = push([grid as f32, 0.0, 0.0, 0.0], [0.0; 4]);

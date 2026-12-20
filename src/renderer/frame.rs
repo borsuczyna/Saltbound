@@ -239,7 +239,12 @@ impl Renderer {
 
 		let particle_control = self.sim_resources.sand.particle_control.buffer;
 		let show_rock = input.rock.is_some();
-		dispatcher.gpu_timed("opaque", || self.scene.record_opaque(&dispatcher, &self.targets, variant, resolution, show_rock, particle_control));
+		let terrain = super::scene::TerrainView {
+			camera: glam::Vec2::new(input.camera_position.x, input.camera_position.z),
+			cell: self.domain_size / self.resolution as f32,
+			domain: self.domain_size,
+		};
+		dispatcher.gpu_timed("opaque", || self.scene.record_opaque(&dispatcher, &self.targets, variant, &terrain, show_rock, particle_control));
 		dispatcher.gpu_timed("litter_draw", || self.litter.record_draw(&dispatcher, &self.targets, variant)); // ---- Ground cover ----
 		dispatcher.gpu_timed("flora_draw", || self.flora.record_draw(&dispatcher, &self.targets, variant, &input.flora)); // ---- Vegetation ----
 		dispatcher.gpu_timed("depth_copy", || self.copy_depth_for_water(command_buffer));

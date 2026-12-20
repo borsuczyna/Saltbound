@@ -1,11 +1,19 @@
 // Terrain vertex shader: camera-centred geometry clipmap generated procedurally (no vertex
-// buffers). Instance = level; level k has spacing s0 * 2^k and covers +-(M/2) cells around the
-// camera, skipping quads owned by the finer level. Vertices morph onto the coarser grid towards
-// the outer edge of each level, and height is a pure function of world XZ, so levels meet without
-// cracks. Height = sand surface (B-spline of the main grid plus the fine relief near the player,
-// read at a coarser mip by a camera-distance rule where vertices are sparser than relief texels)
+// buffers; src/renderer/terrain_clipmap.rs). One indexed draw per level: the index buffer lists the
+// quads of a level of M x M quads outside the square the next finer level draws, gl_VertexIndex is
+// the grid point, so every point is shaded once instead of once per corner of each quad. The CPU
+// snaps every level to the camera (first grid point and spacing in the push constants), so the
+// levels and their holes always agree. Vertices morph onto the coarser grid towards the outer edge
+// of each level, and height is a pure function of world XZ, so levels meet without cracks.
+// Height = sand surface (B-spline of the main grid plus the fine relief near the player, read at a
+// coarser mip by a camera-distance rule where vertices are sparser than relief texels)
 // + band-limited procedural sand relief, suppressed on edited sand (prints, holes).
-// Push constants: p0.x = quads per side M, p0.y = level count, p0.z = finest spacing in sim cells.
+//
+// Points well outside the view frustum, farther than any triangle they belong to can reach back
+// into it, skip the sand surface: they take the bilinear height of the main grid.
+//
+// Push constants: p0.x = quads per side M, p0.y = level count, p0.z = spacing of this level (m),
+// p0.w = level; p1.xy = first grid point of the level (index on the grid of its spacing).
 #version 450
 
 #include "sand_meso.glsl"
@@ -13,46 +21,37 @@
 
 layout(location = 0) out vec3 outWorldPos;
 
-const ivec2 CORNER_OFFSETS[6] = ivec2[6](
-	ivec2(0, 0), ivec2(0, 1), ivec2(1, 0),
-	ivec2(1, 0), ivec2(0, 1), ivec2(1, 1)
-);
-
-const float DEGENERATE_X = 1e6;
-
 #include "beach_height.glsl"
 #include "screen_jitter.glsl"
 
+// How far (m) a point may lie outside a plane of the frustum and still belong to a visible
+// triangle: the triangles around it (a few spacings), steep walls between neighbours and how far
+// the bilinear height of a skipped point may lie from the sand surface.
+const float FRUSTUM_SLACK = 3.0;
+const float FRUSTUM_SLACK_PER_SPACING = 4.0;
+
+// Signed distance of p to the side planes of the frustum (G.viewProj, no jitter); negative outside.
+float frustumDistance(vec3 p) {
+	mat4 m = G.viewProj;
+	vec4 rowX = vec4(m[0].x, m[1].x, m[2].x, m[3].x);
+	vec4 rowY = vec4(m[0].y, m[1].y, m[2].y, m[3].y);
+	vec4 rowW = vec4(m[0].w, m[1].w, m[2].w, m[3].w);
+	vec4 planes[4] = vec4[4](rowW + rowX, rowW - rowX, rowW + rowY, rowW - rowY);
+	float inside = 1.0e9;
+	for (int k = 0; k < 4; k++) {
+		inside = min(inside, (dot(planes[k].xyz, p) + planes[k].w) / max(length(planes[k].xyz), 1.0e-6));
+	}
+	return inside;
+}
+
 void main() {
 	int quadsPerSide = int(pc.p0.x + 0.5);
-	float spacing = pc.p0.z * cellSize() * exp2(float(gl_InstanceIndex));
+	float spacing = pc.p0.z;
 	vec2 gridOrigin = vec2(-0.5 * G.sim.x + 0.5 * cellSize());
 	vec2 cameraXZ = G.camPos.xz;
-	vec2 cameraIndex = (cameraXZ - gridOrigin) / spacing;
-
-	// Level grid is centred on the camera snapped to even indices so coarser levels line up.
-	vec2 centerIndex = 2.0 * floor(cameraIndex * 0.5 + 0.5);
-	int quadIndex = gl_VertexIndex / 6;
-	ivec2 quadCell = ivec2(quadIndex % quadsPerSide, quadIndex / quadsPerSide);
-	ivec2 firstIndex = ivec2(centerIndex) - quadsPerSide / 2;
-	ivec2 vertexIndex = firstIndex + quadCell + CORNER_OFFSETS[gl_VertexIndex % 6];
-
-	// Skip quads that the next finer level draws.
-	vec2 quadCenterIndex = vec2(firstIndex + quadCell) + 0.5;
-	bool covered = false;
-	if (gl_InstanceIndex > 0) {
-		vec2 holeCenter = floor(cameraIndex + 0.5);
-		float holeHalf = 0.25 * float(quadsPerSide);
-		covered = all(lessThan(abs(quadCenterIndex - holeCenter), vec2(holeHalf)));
-	}
-	vec2 quadCenterWorld = gridOrigin + quadCenterIndex * spacing;
+	int row = quadsPerSide + 1;
+	ivec2 vertexIndex = ivec2(floor(pc.p1.xy + 0.5)) + ivec2(gl_VertexIndex % row, gl_VertexIndex / row);
 	float domainHalf = 0.5 * G.sim.x - 0.5 * cellSize();
-	bool outside = any(greaterThan(abs(quadCenterWorld), vec2(domainHalf + spacing)));
-	if (covered || outside) {
-		gl_Position = vec4(DEGENERATE_X, DEGENERATE_X, 0.0, 1.0);
-		outWorldPos = vec3(0.0);
-		return;
-	}
 
 	// Geomorph: odd indices slide onto the even (coarser) grid towards the outer edge.
 	vec2 vertexWorld = gridOrigin + vec2(vertexIndex) * spacing;
@@ -62,10 +61,14 @@ void main() {
 	vec2 morphedWorld = gridOrigin + (vec2(vertexIndex) - oddness * morph) * spacing;
 	morphedWorld = clamp(morphedWorld, vec2(-domainHalf), vec2(domainHalf));
 
-	// Vertex spacing grows ~ distance / 128 (quads per level / 2): filter the relief accordingly.
-	float cameraDistance = max(abs(morphedWorld.x - cameraXZ.x), abs(morphedWorld.y - cameraXZ.y));
-	float detailFilter = cameraDistance / float(quadsPerSide);
-	float height = sandSurfaceHeightFiltered(morphedWorld, detailFilter) + sandDisplacement(morphedWorld, cameraXZ);
+	float height = sampleSandHeight(morphedWorld);
+	vec3 rough = vec3(morphedWorld.x, height, morphedWorld.y);
+	if (frustumDistance(rough) > -(FRUSTUM_SLACK + FRUSTUM_SLACK_PER_SPACING * spacing)) {
+		// Vertex spacing grows ~ distance / 128 (quads per level / 2): filter the relief accordingly.
+		float cameraDistance = max(abs(morphedWorld.x - cameraXZ.x), abs(morphedWorld.y - cameraXZ.y));
+		float detailFilter = cameraDistance / float(quadsPerSide);
+		height = sandSurfaceHeightFiltered(morphedWorld, detailFilter) + sandDisplacement(morphedWorld, cameraXZ);
+	}
 	vec3 worldPos = vec3(morphedWorld.x, height, morphedWorld.y);
 
 	vec4 clipPos = G.viewProj * vec4(worldPos, 1.0);

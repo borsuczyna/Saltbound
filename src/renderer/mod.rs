@@ -22,6 +22,7 @@ mod screen_ao;
 mod screenshot;
 mod taa; // ---- A5 ----
 mod targets;
+mod clipmap_indices;
 mod terrain_clipmap;
 
 use ash::vk;
@@ -182,7 +183,7 @@ impl Renderer {
 		let simulation = Simulation::new(&context, &descriptors, SimSettings::default(), sizes, domain_size);
 		let rocks = rocks::RockRenderer::new(&context, pool, &descriptors, water_resolution);
 		let flora = flora::FloraRenderer::new(&context, pool, descriptors.pipeline_layout); // ---- Vegetation ----
-		let scene = ScenePipelines::new(&context, &descriptors);
+		let scene = ScenePipelines::new(&context, pool, &descriptors);
 		let post = PostPipelines::new(&context, &descriptors);
 		let taa = Taa::new(&context, descriptors.pipeline_layout); // ---- A5 ----
 		let acoustics = AcousticAnalysis::new(&context, descriptors.pipeline_layout); // ---- Audio ----
