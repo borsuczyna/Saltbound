@@ -41,18 +41,30 @@ Bodies near the window centre cut their exact print through the fine body map
 transit (swash `EXCESS`, `onward`, `lands`, `offFlank`, Vesic packing). Fast bodies are drawn at
 several places along their way in both body maps (sweeps), so a thrown stone prints at every bounce.
 
+Both body maps keep what they hold (`src/sim/sand_grid/body_regions.rs`): a texel is a pure
+function of the rock instances on the GPU, the sweeps and the undisturbed beach, so only the area
+of a rock whose GPU data changed (old place and new place) or that is drawn along its way (this
+step and the last) is drawn again, as rectangles (push constants p0 = first texel, size). A reset,
+the rocks switched on or off, or a frame that was planned but not recorded redraw a whole map.
+The fine body map wraps around like the relief (world texel t at t mod its size, read with
+`reliefUnderside` / `reliefFixedTop` / `reliefLowestUnderside(xz)` in `relief_common.glsl`), so a
+moving window only draws the strips it moved over. Rocks lying still cost nothing per step.
+
 ## Frame order (`src/sim/solver.rs`)
 
 1. Water (swash Stelling & Duinmeijer solver, surf, rim).
-2. Transit clear (the half written in this step), then the main grid: wide body map with sweeps,
+2. Transit clear (the half written in this step), then the main grid: wide body map with sweeps
+   (where rocks changed),
    ground water soak, tool touch, scan / list, evolve (tools, wash, slide, transit, hand-over of
    hidden tool shapes and slid sand to the relief), seepage.
 3. `ClumpSystem::record`: cut (through the change images), carry, release.
 4. `ParticleSystem::record`: launches (debug pour, crater sand), flight, sliding, residue, and the
    apply pass of the change images: grains and cuts change the main grid and hand their texels to
    the fine relief in the same frame.
-5. `SandRelief::record`: fine body map, save / restore / store of the tiles the window moved over,
-   announce (pebble trails), pick, refine and store (indirect).
+5. `SandRelief::record`: fine body map (strips the window moved over, changed rocks), save /
+   restore / store of the tiles the window moved over, announce (pebble trails), pick, refine and
+   store (indirect). GPU profiler stages `sand/fine_relief/body_map`, `window`, `pick`, `refine`,
+   `store`.
 6. `ClumpSystem::record_fields`: density grids of held and landing clumps.
 
 The tools, the foot prints and the crater hollows are one queue (`sand_grid::tools`, swash

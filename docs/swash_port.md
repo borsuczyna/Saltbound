@@ -122,8 +122,9 @@ volume as grains. `RockSandFrame` and `src/world/rocks/sand_contact.rs` are gone
   bindings 124/125 are gone. Readers use `rockTopHeight` in `rock_field.glsl` or `simDrawn` /
   `simWaterDepth` in `shaders/common/sim_state.glsl`.
 - The body map (`RGBA16_BODIES`, swash `BodyMaps`): undersides of resting and moving rocks and the
-  tops of fixed boulders over the whole domain, at most 2048 texels, rebuilt every frame by
-  `sand_body_map.comp` from the rock instances.
+  tops of fixed boulders over the whole domain, at most 2048 texels, drawn by `sand_body_map.comp`
+  from the rock instances where they changed (`src/sim/sand_grid/body_regions.rs`; the whole map
+  after a reset or when the rocks are switched on or off).
 - 159 `SandTiles` (std430 SSBO, `shaders/sim/sand_grid/sand_tiles.glsl`): indirect arguments of the
   sand step, what each tool meets, and the flags / needs / list / hand-over (`hidden`) of the tiles.
   Anything that edits the main sand grid from outside must write both halves of the height pair and
@@ -137,7 +138,11 @@ volume as grains. `RockSandFrame` and `src/world/rocks/sand_contact.rs` are gone
 - `RG32_HIDDEN` (rg32f, sampled slot 4, storage slot 9): what the tools (r) and the slide (g) did to
   each awake cell in this step, which the relief replaces by the exact shape.
 - `RGBA16_BODIES_FINE` (slot 14): r undersides of all bodies, g the tops of fixed ones below the
-  beach, over the fine body map.
+  beach, over the fine body map. It wraps around: world texel t (centre at (t + 0.5) * texel of the
+  relief) is stored at t mod its size and valid over the middle half of the relief window
+  (`reliefBodyUv` in 0..1); read it with `reliefUnderside(xz)`, `reliefFixedTop(xz)`,
+  `reliefLowestUnderside(xz)` (`relief_common.glsl`), not with a sampler at a uv. Drawn where the
+  window moved and where rocks changed, like the wide map.
 
 ### Fine relief bindings (sim, 160-165, `shaders/common/sand_relief.glsl`)
 

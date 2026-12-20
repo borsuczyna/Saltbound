@@ -89,11 +89,20 @@ pub struct BodyRegions {
 	/// Rocks were switched on, as the maps hold them; None: nothing drawn yet.
 	enabled: Option<bool>,
 	changes: BodyChanges,
+	/// The changes were drawn; false while a planned step was not recorded (the frame was dropped),
+	/// whose changes the next step draws as well.
+	drawn_all: bool,
 }
 
 impl Default for BodyRegions {
 	fn default() -> Self {
-		Self { observed: Vec::new(), drawn: Vec::new(), enabled: None, changes: BodyChanges { full: true, areas: Vec::new() } }
+		Self {
+			observed: Vec::new(),
+			drawn: Vec::new(),
+			enabled: None,
+			changes: BodyChanges { full: true, areas: Vec::new() },
+			drawn_all: true,
+		}
 	}
 }
 
@@ -113,8 +122,12 @@ impl BodyRegions {
 	/// in this frame (`G.rock.w`).
 	pub fn plan(&mut self, sweeps: &[[f32; 4]; SAND_MAX_SWEEPS * 2], enabled: bool) -> &BodyChanges {
 		let changes = &mut self.changes;
-		changes.areas.clear();
-		changes.full = self.enabled != Some(enabled);
+		if self.drawn_all {
+			changes.areas.clear();
+			changes.full = false;
+		}
+		self.drawn_all = false;
+		changes.full |= self.enabled != Some(enabled);
 		self.enabled = Some(enabled);
 
 		let mut ways = vec![None; self.observed.len()];
@@ -156,6 +169,11 @@ impl BodyRegions {
 	/// What `plan` decided for this step.
 	pub fn changes(&self) -> &BodyChanges {
 		&self.changes
+	}
+
+	/// The changes of this step were recorded.
+	pub fn recorded(&mut self) {
+		self.drawn_all = true;
 	}
 }
 
@@ -236,9 +254,22 @@ mod tests {
 		let mut regions = BodyRegions::default();
 		regions.observe(&[rock(0.0), rock(3.0)]);
 		assert!(regions.plan(&NO_SWEEPS, true).full);
+		regions.recorded();
 		regions.observe(&[rock(0.0), rock(3.0)]);
 		let changes = regions.plan(&NO_SWEEPS, true);
 		assert!(!changes.full && changes.areas.is_empty());
+	}
+
+	#[test]
+	fn a_step_that_was_not_recorded_is_drawn_with_the_next() {
+		let mut regions = BodyRegions::default();
+		regions.observe(&[rock(0.0)]);
+		regions.plan(&NO_SWEEPS, true);
+		regions.recorded();
+		regions.observe(&[rock(1.0)]);
+		regions.plan(&NO_SWEEPS, true);
+		regions.observe(&[rock(1.0)]);
+		assert_eq!(regions.plan(&NO_SWEEPS, true).areas.len(), 1);
 	}
 
 	#[test]
@@ -246,6 +277,7 @@ mod tests {
 		let mut regions = BodyRegions::default();
 		regions.observe(&[rock(0.0), rock(3.0)]);
 		regions.plan(&NO_SWEEPS, true);
+		regions.recorded();
 		regions.observe(&[rock(1.0), rock(3.0)]);
 		let changes = regions.plan(&NO_SWEEPS, true);
 		assert_eq!(changes.areas.len(), 1);
@@ -258,11 +290,14 @@ mod tests {
 		let mut regions = BodyRegions::default();
 		regions.observe(&[rock(0.0)]);
 		regions.plan(&NO_SWEEPS, true);
+		regions.recorded();
 		let mut sweeps = NO_SWEEPS;
 		sweeps[0] = [0.0, 3.0, 0.0, 0.0];
 		sweeps[1] = [2.0, 0.0, 0.0, 0.0];
 		assert!(regions.plan(&sweeps, true).areas[0][0] < -2.0);
+		regions.recorded();
 		assert!(regions.plan(&NO_SWEEPS, true).areas[0][0] < -2.0);
+		regions.recorded();
 		assert!(regions.plan(&NO_SWEEPS, true).areas.is_empty());
 	}
 
@@ -271,6 +306,7 @@ mod tests {
 		let mut regions = BodyRegions::default();
 		regions.observe(&[rock(0.0)]);
 		regions.plan(&NO_SWEEPS, true);
+		regions.recorded();
 		assert!(regions.plan(&NO_SWEEPS, false).full);
 	}
 

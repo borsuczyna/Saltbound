@@ -56,10 +56,12 @@ and the game's own allocations, grouped by the source file that made them
 
 GPU (`src/renderer/frame.rs`, in order): `setup`, `ocean` (evolve, fft, assemble, foam, mips),
 `atmosphere` (sky_view, aerial_perspective, sky_sh), `rocks_prepare`, `flora_prepare` (upload,
-bend, cull, plant_shadows, rock_shadows), `simulation` (water: prepare, substeps, surface;
-sand: relief_transit, bodies, ground, evolve, seep, clumps, particles, fine_relief,
-clump_fields; caustics), `audio`, `probes`, `rocks_wetness`, `gi` (radiance, gather), `litter`
-(wash, cull, wake), `opaque` (sky, terrain, scatter, rocks, sand_particles, sand_clumps),
+bend, cull, plant_shadows, rock_shadows), `simulation` (water: prepare, substeps, surface → damp, compose,
+spread, faces, foam, raft, mips; sand: relief_transit, bodies, ground, evolve, seep, clumps,
+particles, fine_relief → body_map, window, pick, refine, store; clump_fields; caustics), `audio`, `probes`, `rocks_wetness`, `gi` (radiance, gather), `litter`
+(wash, cull, wake), `opaque` (sky, terrain → level_0 … level_6, one draw per clipmap
+level, finest first: level k reaches about 1.25 · 2^k m from the camera; scatter, rocks,
+sand_particles, sand_clumps),
 `litter_draw`, `flora_draw`, `depth_copy`, `screen_ao`, `color_copy`, `water`, `post_copy`,
 `taa` (depth_copy, resolve, history_copy, sharpen, output_copy), `post` (luminance, bloom,
 tonemap_composite), `ui`, `present_blit`, `readback`.

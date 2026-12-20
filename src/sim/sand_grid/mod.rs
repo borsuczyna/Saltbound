@@ -194,6 +194,7 @@ impl SandGrid {
 		}
 
 		self.record_body_map(dispatcher, variant, *parity);
+		self.regions.recorded();
 		mark("sand/bodies");
 
 		dispatcher.compute_default(pipelines.soak, variant, &constants(*parity), square(GROUND_CELLS));

@@ -152,10 +152,12 @@ impl SandRelief {
 		let size = (window.texels / 2) as i32;
 		let origin = window.origin();
 		let first = [(origin[0] + window.tiles / 2) * SIDE - size / 2, (origin[1] + window.tiles / 2) * SIDE - size / 2];
+		// Rectangles still here were planned for a step that was not recorded: start over.
+		let dropped = !self.body_rects.is_empty();
 		self.body_rects.clear();
 		let whole = [first[0], first[1], size, size];
 		match self.body_first {
-			Some(old) if !changes.full && (first[0] - old[0]).abs() < size && (first[1] - old[1]).abs() < size => {
+			Some(old) if !changes.full && !dropped && (first[0] - old[0]).abs() < size && (first[1] - old[1]).abs() < size => {
 				self.body_rects.extend(entering(old, first, size));
 				self.body_rects.extend(body_regions::texel_rects(&changes.areas, window.texel, 0.0, first, size));
 			}
