@@ -25,6 +25,8 @@
 #include "sim_params.glsl"
 #include "swash_noise.glsl"
 #include "sand_law.glsl"
+#include "ground_soil.glsl"
+#include "soil_law.glsl"
 #include "sand_shapes.glsl"
 #include "sand_tiles.glsl"
 

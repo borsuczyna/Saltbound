@@ -305,6 +305,8 @@ void main() {
 		vec4 ground = sampleGround(uv);
 		float perched = sandPerched(firstHeight - ground.x);
 		SandStrength hold = sandStrengthOf(s.x, s.w, firstHeight - ground.y, depth, perched);
+		// Soil keeps sharp prints and steep walls (soil_law.glsl).
+		hold = soilStrength(hold, soilShare(uv), s.x, firstHeight - ground.y, depth);
 		// Under a thin sheet of water a print keeps its walls for a few seconds.
 		hold.rate *= mix(1.0, 0.2, smoothstep(0.004, 0.025, depth));
 		// Frozen sand neither gives nor takes: its roof stops what would come in, this what would go.
@@ -364,7 +366,7 @@ void main() {
 		// twice would be handed to the main grid twice.
 		if (unpackHold(wHold[k]).x > 900.0) {
 			if (work.x > 0.0008) {
-				float wipe = sandWipe(work.y, work.x) * time;
+				float wipe = sandWipe(work.y, work.x) * time * soilWipeRate(soilShare(reliefUv(p)));
 				// Sand under a body is out of the water's reach and no slope to wear towards: the moat
 				// beside a stone would otherwise run down into the cut below it.
 				float h = wSurface[1][k];

@@ -9,6 +9,7 @@ mod global_illumination;
 pub mod frame_sync;
 pub mod globals;
 mod gpu_profiler;
+pub mod litter; // ---- Ground cover ----
 mod ocean;
 mod overlay;
 mod particle_draw;
@@ -83,6 +84,8 @@ pub struct FrameInput {
 	pub sand_mounds: Vec<crate::sim::sand_grid::tools::SandMound>,
 	/// Body physics: questions about sand and water for the GPU probes.
 	pub probe_questions: crate::physics::probe_port::ProbeQuestions,
+	/// Ground cover: settings, the litter pick, loose pieces and taken items.
+	pub ground: crate::world::ground_cover::GroundFrame,
 }
 
 /// Window of terrain / water cells read back from the GPU.
@@ -104,6 +107,8 @@ pub struct Feedback {
 	pub acoustics: Option<AcousticReadback>,
 	/// Body physics: answers of the GPU probes of a finished frame.
 	pub probe_answers: Option<crate::physics::probe_port::ProbeAnswers>,
+	/// Ground cover: the litter under the reticle, from a finished frame.
+	pub litter_pick: Option<crate::world::ground_cover::pick::PickAnswer>,
 }
 
 pub struct Renderer {
@@ -129,6 +134,7 @@ pub struct Renderer {
 	taa: Taa, // ---- A5 ----
 	acoustics: AcousticAnalysis, // ---- Audio ----
 	probes: crate::physics::probe_gpu::GpuProbes, // ---- Body probes ----
+	litter: litter::LitterRenderer, // ---- Ground cover ----
 	profiler: GpuProfiler,
 	globals_buffer: Buffer,
 	frames: Vec<FrameSync>,
@@ -172,6 +178,14 @@ impl Renderer {
 		let taa = Taa::new(&context, descriptors.pipeline_layout); // ---- A5 ----
 		let acoustics = AcousticAnalysis::new(&context, descriptors.pipeline_layout); // ---- Audio ----
 		let probes = crate::physics::probe_gpu::GpuProbes::new(&context, descriptors.pipeline_layout); // ---- Body probes ----
+		// ---- Ground cover ----
+		let litter = litter::LitterRenderer::new(
+			&context,
+			pool,
+			descriptors.pipeline_layout,
+			sizes.sand,
+			crate::world::ground_cover::ground_map::GROUND_MAP_TEXELS as u32,
+		);
 		let profiler = GpuProfiler::new(&context);
 
 		let globals_buffer = Buffer::host(
@@ -206,6 +220,7 @@ impl Renderer {
 			taa,
 			acoustics,
 			probes,
+			litter,
 			profiler,
 			globals_buffer,
 			frames,
@@ -240,6 +255,7 @@ impl Renderer {
 			&self.acoustics.bins,
 			&self.rocks.resources,
 			(&self.probes.questions, &self.probes.answers),
+			&self.litter.resources,
 		);
 		self.descriptors.write(&self.context, &sources);
 	}
@@ -315,6 +331,15 @@ impl Renderer {
 		self.simulation.observe_rocks(&upload.instances);
 	}
 
+	// ---- Ground cover ----
+	/// The ground map of a new island: soil and litter. Call before the first frame of the island
+	/// (the sand grid reads the soil when it starts).
+	pub fn set_ground(&mut self, map: &crate::world::ground_cover::ground_map::GroundMap) {
+		debug_assert!((map.domain - self.domain_size).abs() < 1e-3, "ground map and simulation differ in size");
+		unsafe { self.context.device.device_wait_idle().unwrap() };
+		self.litter.set_ground(&self.context, self.pool, map);
+	}
+
 	pub fn device_name(&self) -> String {
 		self.context
 			.device_properties
@@ -344,6 +369,7 @@ impl Drop for Renderer {
 		self.taa.destroy(context); // ---- A5 ----
 		self.acoustics.destroy(context); // ---- Audio ----
 		self.probes.destroy(context); // ---- Body probes ----
+		self.litter.destroy(context); // ---- Ground cover ----
 		self.profiler.destroy(context);
 		self.simulation.destroy(context);
 		self.sim_resources.destroy(context);

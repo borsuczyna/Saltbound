@@ -77,6 +77,8 @@ pub struct Game {
 	pub audio: crate::audio::AudioSettings,
 	/// Scripted pit-and-channel excavation of the audio scenarios.
 	excavation: Option<crate::excavation::ExcavationScript>,
+	// ---- Ground cover ----
+	pub ground: crate::world::ground_cover::GroundCover,
 }
 
 impl Game {
@@ -171,6 +173,7 @@ impl Game {
 			pending_pour,
 			audio: crate::audio::AudioSettings::default(),
 			excavation,
+			ground: crate::world::ground_cover::GroundCover::new(args.quality.ground_cover()),
 		}
 	}
 
@@ -182,6 +185,7 @@ impl Game {
 		self.rocks = rocks;
 		self.rock_interaction.attach(&mut self.rocks);
 		self.rock_upload = None;
+		self.ground.reset(); // ---- Ground cover ---- the solver was emptied
 	}
 
 	/// Place the optional lighting reference at the first waterline beyond spawn.
@@ -202,6 +206,9 @@ impl Game {
 		self.inventory.add(feedback.removed_volume);
 		if let Some(answers) = &feedback.probe_answers {
 			self.rock_interaction.receive(std::slice::from_ref(answers));
+		}
+		if let Some(answer) = feedback.litter_pick {
+			self.ground.receive(answer); // ---- Ground cover ----
 		}
 		if let Some(window) = &feedback.window {
 			self.field.update_window(
@@ -256,12 +263,17 @@ impl Game {
 		let hand = Hand { eye, forward: self.camera.forward(), velocity };
 		let mut grab = GrabInput { pressed: mouse_captured && input.just_pressed(KeyCode::KeyE), held: input.held(KeyCode::KeyE) };
 		crate::rock_script::drive(self, hand, &mut grab);
+		// ---- Ground cover ---- E on a piece of litter lifts it (unless a rock lies nearer).
+		if grab.pressed && self.ground.take(&mut self.rock_interaction, hand) {
+			grab.pressed = false;
+		}
 		self.rock_interaction.update(&mut self.rocks, hand, grab, dt);
+		self.ground.update(&self.rock_interaction, dt);
 	}
 
 	/// "Too heavy to lift" and similar feedback for the window title.
 	pub fn rock_hint(&self) -> Option<&str> {
-		self.rock_interaction.handling.hint()
+		self.rock_interaction.handling.hint().or_else(|| self.ground.hint())
 	}
 	// ---- /Rocks ----
 
@@ -416,6 +428,7 @@ impl Game {
 		sand_launches.extend(self.take_due_pour());
 		self.rock_upload = rock_upload;
 		let probe_questions = self.rock_interaction.ask();
+		let ground = self.ground.frame(&self.rock_interaction, eye, self.raycast_sand()); // ---- Ground cover ----
 		FrameInput {
 			view: self.camera.view_matrix(),
 			proj: self.camera.projection_matrix(aspect),
@@ -440,6 +453,7 @@ impl Game {
 			sand_launches,
 			sand_mounds,
 			probe_questions,
+			ground,
 		}
 	}
 

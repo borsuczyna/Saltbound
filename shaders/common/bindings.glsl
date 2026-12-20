@@ -117,4 +117,10 @@ layout(set=0, binding=127, r32f) uniform image2D iRockWetness;
 // ---- Body probes (170-179): sand and water questions of the body physics ----
 // Storage buffers 170 (questions) and 171 (answers) are declared in shaders/physics/probes_common.glsl.
 
+// ---- Ground cover (190-199): soil under the palm grove, litter, branches (docs/ground_cover.md) ----
+// 190 uGroundMap, 191 uLitterMap, 196 GroundParams: shaders/common/ground_map.glsl.
+// 192 uSoil[2], 193 iSoil[2] (soil tracer pair of the sand grid): shaders/common/ground_soil.glsl.
+// 194 uLitterWash, 195 iLitterWash, 197 LitterDraw, 198 LitterMeshes: shaders/litter/litter_common.glsl.
+// 199 is free.
+
 #endif

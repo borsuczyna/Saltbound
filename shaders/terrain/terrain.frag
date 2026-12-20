@@ -16,6 +16,7 @@
 #include "scene_ambient.glsl"
 #include "sand_relief_surface.glsl"
 #include "scatter.glsl"
+#include "litter_ground.glsl"
 
 layout(location = 0) in vec3 inWorldPos;
 layout(location = 0) out vec4 outColor;
@@ -57,6 +58,7 @@ void main() {
 	SandSurface surface = buildSandSurface(field, worldPos.xz, footprint, fineFootprint,
 		mat2(dFdx(worldPos.xz),dFdy(worldPos.xz)), simFoam(uv).x);
 	surface.occlusion *= detail.occlusion;
+	litterPatches(surface, worldPos.xz, viewDistance);
 	vec3 normal = surface.normal;
 
 	int debugMode = int(G.misc.x + 0.5);
@@ -73,6 +75,9 @@ void main() {
 	vec2 contact = beachContact(worldPos,field,footprint);
 	shadow *= contact.x;
 	surface.occlusion *= contact.y;
+	vec2 litterShade = litterContact(worldPos, sunDir);
+	shadow *= litterShade.x;
+	surface.occlusion *= litterShade.y;
 	shadow *= sandParticleSunVisibility(worldPos, sunDir); // loose and held sand (clump grains are particles)
 
 	// Water column above the sand: attenuates and focuses the light.

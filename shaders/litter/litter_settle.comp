@@ -1,0 +1,22 @@
+#version 450
+// After the cull: no draw may read past the instance list of its mesh, and the litter that the water
+// washed off and the wrack took up this frame are settled (uLitterDraw.drift). Dispatch: 1.
+
+#include "litter_common.glsl"
+
+layout(local_size_x = 32) in;
+
+void main() {
+	uint mesh = gl_LocalInvocationID.x;
+	if (mesh < uint(LITTER_MESH_COUNT)) {
+		uLitterDraw.args[mesh].y = min(uLitterDraw.args[mesh].y, LITTER_MAX_PER_MESH);
+	}
+	if (mesh == 0u) {
+		// What floats about drifts off the beach (half of it in about half a minute); what the wrack
+		// took is spent.
+		uint afloat = uLitterDraw.drift[0];
+		afloat -= min(uLitterDraw.drift[1], afloat);
+		uLitterDraw.drift[0] = afloat - afloat / 2048u;
+		uLitterDraw.drift[1] = 0u;
+	}
+}

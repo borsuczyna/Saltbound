@@ -9,9 +9,11 @@
 //! - `step.rs`: time, the integration of all forces but contact with other bodies,
 //! - `contacts.rs`: what Rapier reports about bodies that meet,
 //! - `sleep.rs`: bodies at rest, and whether the ground still holds them,
-//! - `probes.rs`: the questions to and answers from the GPU.
+//! - `probes.rs`: the questions to and answers from the GPU,
+//! - `litter.rs`: light bodies of litter taken from the ground (slots reused and retired).
 
 mod contacts;
+mod litter; // ---- Ground cover ----
 mod probes;
 mod sleep;
 mod step;

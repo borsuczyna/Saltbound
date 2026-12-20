@@ -211,3 +211,33 @@ impl Default for OceanSettings {
 		}
 	}
 }
+
+// ---- Ground cover (soil, litter, branches) ----
+
+/// Soil under the grove and the litter on the ground (src/world/ground_cover, src/renderer/litter).
+#[derive(Clone, Copy, Debug)]
+pub struct GroundSettings {
+	/// Humus-rich soil under the grove: its colour and its law in the sand simulation.
+	pub soil: bool,
+	/// Multiplier of the litter the ground map lays out (0 = bare ground, 1 = as baked).
+	pub litter_density: f32,
+	/// Litter within this distance (m) is drawn as meshes; beyond it only as colour on the ground.
+	pub draw_distance: f32,
+	/// Running water washes light litter away and leaves it along the swash limit.
+	pub wash: bool,
+	/// Most picked-up litter items simulated as rigid bodies at once; older ones rest as scenery.
+	pub max_bodies: usize,
+}
+
+impl Quality {
+	/// Ground cover budget: about 0.3 ms on High at 1080p (RTX 5050 Laptop).
+	pub fn ground_cover(self) -> GroundSettings {
+		let (litter_density, draw_distance) = match self {
+			Quality::Low => (0.6, 8.0),
+			Quality::Medium => (0.85, 10.0),
+			Quality::High => (1.0, 12.0),
+			Quality::Ultra => (1.0, 15.0),
+		};
+		GroundSettings { soil: true, litter_density, draw_distance, wash: true, max_bodies: 24 }
+	}
+}

@@ -16,6 +16,7 @@ use crate::input::Input;
 use crate::renderer::Renderer;
 use crate::world::heightfield::HeightField;
 use crate::world::island::{Island, IslandParams};
+use crate::world::ground_cover::ground_map::{GroundMap, GROUND_MAP_TEXELS}; // ---- Ground cover ----
 use crate::world::rocks::RockField;
 
 const DOMAIN_SIZE: f32 = 160.0;
@@ -103,6 +104,7 @@ impl App {
 			self.args.quality.global_illumination(),
 		);
 		renderer.set_rocks(&rocks.instances);
+		renderer.set_ground(&GroundMap::bake(&island, GROUND_MAP_TEXELS)); // ---- Ground cover ----
 		println!(
 			"renderer ready on {} ({resolution}x{resolution} sand, {water}x{water} water)",
 			renderer.device_name(),
@@ -213,6 +215,7 @@ impl App {
 			let (terrain, rocks) = build_terrain(&running.island, running.renderer.resolution as usize, seed);
 			running.renderer.reset_terrain(&terrain);
 			running.renderer.set_rocks(&rocks.instances);
+			running.renderer.set_ground(&GroundMap::bake(&running.island, GROUND_MAP_TEXELS)); // ---- Ground cover ----
 			running.game.attach_rocks(rocks);
 			running.game.field = HeightField::new(running.renderer.resolution as usize, DOMAIN_SIZE, terrain);
 		}
@@ -356,6 +359,7 @@ impl App {
 		let (terrain, rocks) = build_terrain(&running.island, resolution, self.args.seed);
 		running.renderer.reset_terrain(&terrain);
 		running.renderer.set_rocks(&rocks.instances);
+		running.renderer.set_ground(&GroundMap::bake(&running.island, GROUND_MAP_TEXELS)); // ---- Ground cover ----
 		let field = HeightField::new(resolution, DOMAIN_SIZE, terrain);
 		let mut game_args = self.args.clone();
 		game_args.preset = Some(next.name.to_string());

@@ -7,6 +7,7 @@
 #include "terrain_height.glsl"
 #include "sand_noise.glsl"
 #include "sim_state.glsl"
+#include "ground_soil.glsl"
 
 struct SandField {
 	vec2 worldXZ;
@@ -24,6 +25,7 @@ struct SandField {
 	float loose;           // fresh berms and avalanche deposits
 	float pressed;         // footprints and compacted surfaces
 	float reliefScale;      // 0..1 procedural pocks / channels kept (0 on edited detail sand)
+	float soil;             // 0..1 soil share of the surface (ground_soil.glsl): no wind ripples on soil
 };
 
 const float RIPPLE_BASE_ANGLE = 0.38;
@@ -69,7 +71,8 @@ SandField sampleSandField(vec2 worldXZ) {
 			sandGradientNoise(worldXZ / 4.7 + 61.0))) * G.beach.y;
 	float slopeMagnitude = length(base.slope);
 	float survival = rippleSurvival(field.moisture, field.disturbance, slopeMagnitude, field.waterDepth);
-	field.rippleAmplitude = amplitude * coverage * (1.0 - 0.78 * field.compaction) * survival;
+	field.soil = soilShare(uv);
+	field.rippleAmplitude = amplitude * coverage * (1.0 - 0.78 * field.compaction) * survival * (1.0 - field.soil);
 
 	field.sedimentTint = smoothstep(-0.3, 0.6, sandGradientNoise(worldXZ / 17.0 + 90.0) * 0.8 + sandGradientNoise(worldXZ / 3.7 + 12.0) * 0.4);
 	field.mineralRichness = smoothstep(0.1, 0.8, sandGradientNoise(worldXZ / 6.5 + 140.0));

@@ -1,0 +1,84 @@
+#version 450
+// Gathers the litter to draw this frame: every cell of one scatter grid within reach of the camera
+// (p0.x = layer 0..2, p0.y = cells per side), or the pieces the CPU hands over (p0.x = 3: bodies
+// and thrown pieces lying elsewhere, uGround.dynamicItems). Items that were taken, lie under new sand
+// or outside the view are skipped; the rest are appended to the instance list of their mesh, whose
+// indirect draw counts them (instance counts are clamped by litter_settle).
+//
+// Dispatch: ceil(side^2 / 64) per layer, ceil(dynamic / 64) for the CPU pieces.
+
+#include "litter_place.glsl"
+
+layout(local_size_x = 64) in;
+
+bool litterVisible(vec3 centre, float radius) {
+	vec4 v = G.view * vec4(centre, 1.0);
+	float depth = -v.z;
+	if (depth < -radius) {
+		return false;
+	}
+	float px = G.proj[0][0];
+	float py = G.proj[1][1];
+	if (abs(v.x) * px - radius * sqrt(px * px + 1.0) > depth) {
+		return false;
+	}
+	return abs(v.y) * py - radius * sqrt(py * py + 1.0) <= depth;
+}
+
+void litterEmit(uint mesh, vec4 a, vec4 q, vec4 c) {
+	uint slot = atomicAdd(uLitterDraw.args[mesh].y, 1u);
+	if (slot >= LITTER_MAX_PER_MESH) {
+		return;
+	}
+	uint base = (mesh * LITTER_MAX_PER_MESH + slot) * 3u;
+	uLitterDraw.instances[base] = a;
+	uLitterDraw.instances[base + 1u] = q;
+	uLitterDraw.instances[base + 2u] = c;
+}
+
+void cullLoose(uint index) {
+	if (index >= uint(uGround.clock.w)) {
+		return;
+	}
+	vec4 a = uGround.dynamicItems[index * 3u];
+	vec4 q = uGround.dynamicItems[index * 3u + 1u];
+	vec4 c = uGround.dynamicItems[index * 3u + 2u];
+	uint kind = min(uint(c.x), LITTER_KIND_COUNT - 1u);
+	uint variant = min(uint(c.y), LITTER_VARIANTS[kind] - 1u);
+	vec3 bounds = litterBounds(kind, variant) * a.w;
+	if (distance(a.xz, G.camPos.xz) > litterReach(2) + bounds.x) {
+		return;
+	}
+	if (!litterVisible(a.xyz, length(bounds) + bounds.y)) {
+		return;
+	}
+	litterEmit(litterMesh(kind, variant), a, q, vec4(float(kind), float(variant), c.z, LITTER_LOOSE));
+}
+
+void main() {
+	int layer = int(pc.p0.x + 0.5);
+	uint index = gl_GlobalInvocationID.x;
+	if (layer == 3) {
+		cullLoose(index);
+		return;
+	}
+	int side = int(pc.p0.y + 0.5);
+	if (index >= uint(side * side) || groundLitterDensity() <= 0.0) {
+		return;
+	}
+	float size = litterCell(layer);
+	float reach = litterReach(layer);
+	ivec2 cell = ivec2(floor(G.camPos.xz / size)) + ivec2(int(index) % side, int(index) / side) - side / 2;
+	if (distance((vec2(cell) + 0.5) * size, G.camPos.xz) > reach + size) {
+		return;
+	}
+	LitterItem item;
+	if (!litterItem(layer, cell, item) || distance(item.xz, G.camPos.xz) > reach || litterTaken(item.key)) {
+		return;
+	}
+	LitterPose pose;
+	if (!litterPlace(item, pose) || !litterVisible(pose.centre, length(pose.bounds))) {
+		return;
+	}
+	litterEmit(litterMesh(item.kind, item.variant), pose.a, pose.q, pose.c);
+}

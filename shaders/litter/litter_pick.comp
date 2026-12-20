@@ -1,0 +1,88 @@
+#version 450
+// Which piece of litter does the reticle rest on? The CPU gives the eye and the point of the ground
+// the view ray meets (uGround.pickEye, pickAim). The items of the cells around that point are rebuilt
+// (5 x 5 fine, 3 x 3 woody, 3 x 3 large) and the view ray is tested against their boxes; the nearest
+// hit within reach is written to uLitterDraw.pick and read back by the CPU two frames later, which
+// turns it into a body when the grab key is pressed (src/world/ground_cover/litter_bodies.rs).
+//
+// pick[0] = (mesh origin, scale), pick[1] = rotation, pick[2] = (kind, variant, key bits, found),
+// pick[3] = (distance, mode, 0, 0). Dispatch: 1.
+
+#include "litter_place.glsl"
+
+layout(local_size_x = 64) in;
+
+shared uint wBest;
+
+// Distance along the ray (origin o, unit direction d) to the box of a pose, or -1.
+float litterHit(vec3 o, vec3 d, LitterPose pose) {
+	vec4 inverse = vec4(-pose.q.xyz, pose.q.w);
+	vec3 origin = pose.c.w == LITTER_DRAPED ? vec3(pose.a.x, pose.centre.y - 0.5 * pose.bounds.y, pose.a.z) : pose.a.xyz;
+	vec3 lo = litterRotate(inverse, o - origin);
+	vec3 ld = litterRotate(inverse, d);
+	// Small and flat pieces are easier to take than their exact box.
+	vec3 pad = vec3(0.03, 0.04, 0.03);
+	vec3 low = vec3(-pose.bounds.x, -0.02, -pose.bounds.z) - pad;
+	vec3 high = vec3(pose.bounds.x, pose.bounds.y, pose.bounds.z) + pad;
+	vec3 inv = 1.0 / mix(ld, vec3(1e-6), lessThan(abs(ld), vec3(1e-6)));
+	vec3 t0 = (low - lo) * inv;
+	vec3 t1 = (high - lo) * inv;
+	float near = max(max(min(t0.x, t1.x), min(t0.y, t1.y)), min(t0.z, t1.z));
+	float far = min(min(max(t0.x, t1.x), max(t0.y, t1.y)), max(t0.z, t1.z));
+	return (far >= max(near, 0.0)) ? max(near, 0.0) : -1.0;
+}
+
+bool candidate(uint index, out int layer, out ivec2 cell) {
+	vec2 aim = uGround.pickAim.xz;
+	if (index < 25u) {
+		layer = 0;
+		cell = ivec2(floor(aim / LITTER_CELL_0)) + ivec2(int(index) % 5, int(index) / 5) - 2;
+		return true;
+	}
+	if (index < 43u) {
+		uint k = index - 25u;
+		layer = k < 9u ? 1 : 2;
+		k = k % 9u;
+		cell = ivec2(floor(aim / litterCell(layer))) + ivec2(int(k) % 3, int(k) / 3) - 1;
+		return true;
+	}
+	return false;
+}
+
+void main() {
+	uint index = gl_LocalInvocationIndex;
+	if (index == 0u) {
+		wBest = 0xffffffffu;
+	}
+	barrier();
+	vec3 eye = uGround.pickEye.xyz;
+	float reach = uGround.pickEye.w;
+	vec3 ray = uGround.pickAim.xyz - eye;
+	bool valid = uGround.pickAim.w > 0.5 && dot(ray, ray) > 1e-6 && groundLitterDensity() > 0.0;
+	int layer;
+	ivec2 cell;
+	LitterItem item;
+	LitterPose pose;
+	float t = -1.0;
+	if (valid && candidate(index, layer, cell) && litterItem(layer, cell, item) && !litterTaken(item.key) && litterPlace(item, pose)) {
+		t = litterHit(eye, normalize(ray), pose);
+	}
+	if (t >= 0.0 && t <= reach) {
+		atomicMin(wBest, (uint(t * 1000.0) << 6u) | index);
+	}
+	barrier();
+	if (wBest == 0xffffffffu) {
+		if (index == 0u) {
+			uLitterDraw.pick[2] = vec4(0.0);
+		}
+		return;
+	}
+	if ((wBest & 63u) == index) {
+		// The origin of the mesh in the world, also of a draped piece (whose a.y is an offset).
+		vec3 origin = pose.c.w == LITTER_DRAPED ? vec3(pose.a.x, pose.centre.y - 0.5 * pose.bounds.y, pose.a.z) : pose.a.xyz;
+		uLitterDraw.pick[0] = vec4(origin, pose.a.w);
+		uLitterDraw.pick[1] = pose.q;
+		uLitterDraw.pick[2] = vec4(float(item.kind), float(item.variant), uintBitsToFloat(item.key), 1.0);
+		uLitterDraw.pick[3] = vec4(t, pose.c.w, pose.c.z, 0.0);
+	}
+}

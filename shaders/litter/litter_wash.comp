@@ -1,0 +1,69 @@
+#version 450
+// The water and the litter: running swash lifts light litter and carries it off (x of the wash map:
+// share washed away, weighted by the mobility of each kind in litter_common.glsl), and what floats
+// about is left behind along the upper limit of the swash, the wrack line (y). What is lifted is
+// booked into uLitterDraw.drift[0] (1e-4 items), what the wrack takes into drift[1]; litter_settle
+// settles both. Fallen palm litter slowly covers washed ground again.
+//
+// Dispatch: 512 / 8 squared (the wash map).
+
+#include "litter_common.glsl"
+#include "sim_state.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main() {
+	ivec2 c = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 n = imageSize(iLitterWash);
+	if (any(greaterThanEqual(c, n)) || !groundWashOn()) {
+		return;
+	}
+	vec2 uv = (vec2(c) + 0.5) / vec2(n);
+	vec2 w = imageLoad(iLitterWash, c).xy;
+	float dt = uGround.clock.x;
+	float depth = simWaterDepth(uv);
+	float speed = length(simFlow(uv).xy);
+	float cellArea = pow(G.sim.x / float(n.x), 2.0);
+
+	// A few centimetres of swash faster than a slow walk lift leaves and twigs within seconds.
+	float lifts = smoothstep(0.002, 0.03, depth) * smoothstep(0.15, 0.8, speed);
+	float taken = 1.0 - exp(-0.3 * lifts * dt);
+	float washed = (1.0 - w.x) * taken;
+	float unpiled = w.y * taken;
+	w.x += washed;
+	w.y -= unpiled;
+	vec4 litter = textureLod(uLitterMap, uv, 0.0);
+	float lifted = (dot(litter, vec4(1.0, 0.6, 0.4, 0.3)) * washed + unpiled) * cellArea;
+
+	// The wrack line: wet sand the swash just reached, with dry sand right above it.
+	vec2 here = textureLod(uSimRg32[RG32_ORIGIN], uv, 0.0).xy;
+	float texel = 1.0 / float(n.x);
+	float east = textureLod(uSimRg32[RG32_ORIGIN], uv + vec2(texel, 0.0), 0.0).x;
+	float north = textureLod(uSimRg32[RG32_ORIGIN], uv + vec2(0.0, texel), 0.0).x;
+	vec2 rise = vec2(east - here.x, north - here.x);
+	float film = simSandFilm(uv);
+	float piles = 0.0;
+	if (depth < 0.002 && film > 0.2 && dot(rise, rise) > 1e-10) {
+		float above = simSandFilm(uv + normalize(rise) * 2.0 * texel);
+		float edge = smoothstep(0.15, 0.02, above);
+		float afloat = float(uLitterDraw.drift[0]) / LITTER_DRIFT_SCALE;
+		float supply = clamp(afloat / 4.0, 0.0, 1.0);
+		piles = (1.0 - w.y) * (1.0 - exp(-0.05 * edge * supply * dt));
+		w.y += piles;
+	}
+	// Palms keep dropping leaflets and twigs: washed ground under them fills again over an hour.
+	if (lifts <= 0.0) {
+		w.x *= exp(-dt / 3600.0 * (0.3 + litter.r));
+	}
+
+	float random = fract(sin(dot(vec2(c), vec2(12.9898, 78.233)) + uGround.clock.z) * 43758.5453);
+	uint up = uint(lifted * LITTER_DRIFT_SCALE + random);
+	uint down = uint(piles * cellArea * LITTER_DRIFT_SCALE + random);
+	if (up > 0u) {
+		atomicAdd(uLitterDraw.drift[0], up);
+	}
+	if (down > 0u) {
+		atomicAdd(uLitterDraw.drift[1], down);
+	}
+	imageStore(iLitterWash, c, vec4(w, 0.0, 0.0));
+}

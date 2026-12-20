@@ -30,6 +30,8 @@ struct SandSurface {
 	float dryness;          // 1 = dry untouched sand (glints allowed)
 };
 
+#include "soil_material.glsl"
+
 // Dry colour: pale pink-cream with large sediment regions; wet transforms are applied later.
 vec3 dryBaseColor(SandField field, vec2 worldXZ) {
 	vec3 color = mix(SAND_ALBEDO_PALE, SAND_ALBEDO_WARM, field.sedimentTint * 0.8);
@@ -146,6 +148,7 @@ SandSurface buildSandSurface(SandField field, vec2 worldXZ, float footprint, flo
 	surface.dryness = (1.0 - damp) * (1.0 - field.disturbance) * (1.0 - film);
 	surface.glintMask = micro.glintMask;
 	surface.glintTilt = micro.glintTilt;
+	applySoil(surface, field, worldXZ, fineFootprint, damp, saturated, film, scan.albedo);
 
 	return surface;
 }

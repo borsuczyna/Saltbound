@@ -6,6 +6,7 @@
 #include "gi_common.glsl"
 #include "terrain_common.glsl"
 #include "rock_geometry.glsl"
+#include "ground_albedo.glsl"
 
 // Mean albedo of the procedural sand (sand_material.glsl) and of the rock (ptStoneColor).
 const vec3 GI_SAND_ALBEDO = vec3(0.63, 0.52, 0.42);
@@ -39,7 +40,7 @@ GiSurface giSurface(vec2 worldXZ, float texelSize) {
 	bool rock = rockHeight > sandHeight;
 	float moisture = simSandState(worldToUv(worldXZ)).x;
 	vec3 sandAlbedo = GI_SAND_ALBEDO * mix(1.0, GI_WET_DARKENING, smoothstep(0.08, 0.5, moisture));
-	vec3 albedo = rock ? GI_ROCK_ALBEDO : sandAlbedo;
+	vec3 albedo = rock ? GI_ROCK_ALBEDO : groundMeanAlbedo(worldXZ, sandAlbedo, moisture);
 
 	return GiSurface(vec3(worldXZ.x, height, worldXZ.y), normal, albedo, rock);
 }
