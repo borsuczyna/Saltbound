@@ -64,18 +64,18 @@ const fn recipe(rings: (usize, usize), features: &'static [(Feature, f32)], gain
 }
 
 const RECIPES: [LayerRecipe; LAYER_COUNT] = [
-	recipe(FAR, &[(Feature::Breaking, 1.0), (Feature::EntrainedAir, 0.5), (Feature::Bore, 0.4)], 1.6),
+	recipe(FAR, &[(Feature::Breaking, 1.0), (Feature::EntrainedAir, 0.5), (Feature::Bore, 0.4)], 1.9),
 	recipe(NEAR, &[(Feature::Breaking, 1.0), (Feature::EntrainedAir, 0.4)], 0.9),
 	recipe(NEAR, &[(Feature::Bore, 1.0)], 0.35),
-	recipe(NEAR, &[(Feature::SheetFlow, 1.0)], 0.05),
-	recipe(NEAR, &[(Feature::Backwash, 1.0)], 0.08),
-	recipe(NEAR, &[(Feature::Fizz, 1.0)], 0.03),
-	recipe(NEAR, &[(Feature::FoamPop, 1.0)], 0.06),
-	recipe(NEAR, &[(Feature::Channel, 1.0)], 0.9),
-	recipe(NEAR, &[(Feature::Pour, 1.0)], 0.25),
+	recipe(NEAR, &[(Feature::SheetFlow, 1.0)], 0.03),
+	recipe(NEAR, &[(Feature::Backwash, 1.0)], 0.05),
+	recipe(NEAR, &[(Feature::Fizz, 1.0)], 0.02),
+	recipe(NEAR, &[(Feature::FoamPop, 1.0)], 0.045),
+	recipe(NEAR, &[(Feature::Channel, 1.0)], 3.0),
+	recipe(NEAR, &[(Feature::Pour, 1.0)], 1.2),
 	recipe(NEAR, &[(Feature::Turbulence, 1.0)], 0.15),
 	recipe(NEAR, &[(Feature::Impact, 1.0)], 0.35),
-	recipe(NEAR, &[(Feature::Lapping, 1.0)], 2.0),
+	recipe(NEAR, &[(Feature::Lapping, 1.0)], 1.0),
 ];
 
 /// Control state of one layer.

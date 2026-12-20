@@ -48,7 +48,7 @@ pub struct SurfRoar {
 }
 
 impl SurfRoar {
-	const RUMBLE: BedShape = BedShape { high_pass: 25.0, band_centre: 0.0, band_q: 0.7, low_pass: 180.0 };
+	const RUMBLE: BedShape = BedShape { high_pass: 25.0, band_centre: 0.0, band_q: 0.7, low_pass: 300.0 };
 
 	pub fn new(sample_rate: f32) -> Self {
 		let reference = BedShape { high_pass: 35.0, band_centre: 0.0, band_q: 0.7, low_pass: 1500.0 };
@@ -61,10 +61,10 @@ impl SurfRoar {
 
 impl LayerSynth for SurfRoar {
 	fn render(&mut self, block: &LayerBlock, left: &mut [f32], right: &mut [f32]) {
-		let roar = BedShape { high_pass: 35.0, band_centre: 0.0, band_q: 0.7, low_pass: block.air_cutoff.min(2500.0) };
+		let roar = BedShape { high_pass: 35.0, band_centre: 0.0, band_q: 0.7, low_pass: block.air_cutoff.min(1800.0) };
 		let (start, end) = block.gains(0.95);
 		self.roar.render(&roar, &start, &end, None, left, right);
-		let (start, end) = block.gains(0.25);
+		let (start, end) = block.gains(0.35);
 		self.rumble.render(&Self::RUMBLE, &start, &end, None, left, right);
 	}
 }
@@ -79,7 +79,7 @@ pub struct Breaking {
 }
 
 impl Breaking {
-	const RUMBLE: BedShape = BedShape { high_pass: 30.0, band_centre: 0.0, band_q: 0.7, low_pass: 160.0 };
+	const RUMBLE: BedShape = BedShape { high_pass: 30.0, band_centre: 0.0, band_q: 0.7, low_pass: 320.0 };
 	/// Reference level at which the breaker sounds "fully developed".
 	const FULL_LEVEL: f32 = 0.08;
 	const MAX_BUBBLE_RATE: f32 = 2200.0;
@@ -100,7 +100,7 @@ impl Breaking {
 impl LayerSynth for Breaking {
 	fn render(&mut self, block: &LayerBlock, left: &mut [f32], right: &mut [f32]) {
 		let activity = block.activity(Self::FULL_LEVEL);
-		let (start, end) = block.gains(0.3);
+		let (start, end) = block.gains(0.45);
 		self.rumble.render(&Self::RUMBLE, &start, &end, None, left, right);
 
 		let block_rate = block.sample_rate / block.block_samples as f32;
@@ -108,7 +108,7 @@ impl LayerSynth for Breaking {
 		self.seethe.fill(12.0, 0.35, block_rate, modulation);
 		let crash = BedShape {
 			high_pass: 180.0,
-			band_centre: 700.0 + 900.0 * activity,
+			band_centre: 450.0 + 650.0 * activity,
 			band_q: 0.6,
 			low_pass: block.air_cutoff.min(9000.0),
 		};
@@ -155,7 +155,7 @@ impl LayerSynth for Bore {
 		self.froth.fill(15.0, 0.45, block_rate, modulation);
 		let rush = BedShape {
 			high_pass: 300.0,
-			band_centre: 1000.0 + 600.0 * activity,
+			band_centre: 650.0 + 500.0 * activity,
 			band_q: 0.7,
 			low_pass: block.air_cutoff.min(12_000.0),
 		};
