@@ -222,13 +222,14 @@ impl Water {
 		let pipelines = &self.pipelines;
 
 		dispatcher.compute_default(pipelines.prepare, variant, &constants(0, 0, *parity), cells);
+		mark("water/prepare");
 		for step in 0..self.steps.count {
 			dispatcher.compute_default(pipelines.momentum, variant, &constants(step, 0, *parity), cells);
 			*parity ^= pair::WATER;
 			dispatcher.compute_default(pipelines.continuity, variant, &constants(step, 0, *parity), cells);
 			*parity ^= pair::WATER;
 		}
-		mark("sim_water");
+		mark("water/substeps");
 
 		dispatcher.compute_default(pipelines.damp, variant, &constants(0, 0, *parity), cells);
 		*parity ^= pair::DAMP;
@@ -248,7 +249,7 @@ impl Water {
 			let side = (n >> mip).max(1).div_ceil(8);
 			dispatcher.compute_default(pipelines.reduce, variant, &constants(0, mip, *parity), [side, side, 1]);
 		}
-		mark("sim_surf");
+		mark("water/surface");
 
 		self.time += self.steps.dt as f64 * self.steps.count as f64;
 		self.needs_reset = false;

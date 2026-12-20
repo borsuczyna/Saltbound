@@ -8,6 +8,7 @@ use super::context::VulkanContext;
 use super::image::Image;
 
 /// Creates a device-local buffer initialised with `bytes`.
+#[track_caller]
 pub fn device_buffer_with_data(
 	context: &VulkanContext,
 	pool: vk::CommandPool,

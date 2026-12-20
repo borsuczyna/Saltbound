@@ -72,8 +72,11 @@ impl AtmosphereResources {
 	pub fn record_frame(&self, dispatcher: &Dispatcher, variant: usize) {
 		let none = push([0.0; 4], [0.0; 4]);
 		dispatcher.compute_default(self.sky_view_pipeline, variant, &none, [24, 14, 1]);
+		dispatcher.gpu_mark("sky_view");
 		dispatcher.compute_default(self.aerial_pipeline, variant, &none, [8, 8, 8]);
+		dispatcher.gpu_mark("aerial_perspective");
 		dispatcher.compute_default(self.sh_pipeline, variant, &none, [1, 1, 1]);
+		dispatcher.gpu_mark("sky_sh");
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {

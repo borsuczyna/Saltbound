@@ -175,6 +175,7 @@ impl Simulation {
 		// soaks into, and the seepage the water takes in on its next step. Sand the fine relief cut
 		// last step arrives in transit; the half written in this step starts empty.
 		self.relief.record_transit_clear(dispatcher, sand_scene.relief);
+		mark("sand/relief_transit");
 		self.sand_grid.record(dispatcher, self.parity.variant(), &mut self.parity.sim, tiles_buffer, mark);
 		debug_assert_eq!(self.parity.sim, expected, "the frame swapped other pairs than drawn_parity predicts");
 		self.frames_recorded += 1;
@@ -191,7 +192,7 @@ impl Simulation {
 		};
 		self.sand.record(&sand_frame, mark);
 		self.relief.record(dispatcher, self.parity.variant(), self.parity.sim, sand_scene.relief);
-		mark("sand_relief");
+		mark("sand/fine_relief");
 		self.sand.record_fields(&sand_frame, mark);
 
 		// Caustics are refreshed at half rate; the pattern changes smoothly enough.
@@ -199,7 +200,7 @@ impl Simulation {
 			let side = self.sizes.water.div_ceil(8);
 			dispatcher.compute_default(pipelines.caustics, self.parity.variant(), &push([0.0; 4], [0.0; 4]), [side, side, 1]);
 		}
-		mark("sim_caustics");
+		mark("caustics");
 	}
 
 	/// Packs the sand and the water around the player for the CPU readback (RGBA32_WINDOW_SAND and

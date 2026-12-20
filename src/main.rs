@@ -14,6 +14,7 @@ mod input;
 mod ocean_spectrum;
 mod player;
 mod preset;
+mod profiler;
 mod renderer;
 mod rock_script;
 mod sand_script;

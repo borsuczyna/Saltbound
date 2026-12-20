@@ -59,15 +59,15 @@ impl SandSystem {
 	/// Records the held sand and the grains. `mark` labels GPU profiler stages.
 	pub fn record(&mut self, frame: &SandFrame, mark: &mut dyn FnMut(&'static str)) {
 		self.clumps.record(frame);
-		mark("sand_clumps");
+		mark("sand/clumps");
 		self.particles.record(frame);
-		mark("sand_particles");
+		mark("sand/particles");
 	}
 
 	/// Density grids of the held and landing clumps, after the fine relief of this frame.
 	pub fn record_fields(&mut self, frame: &SandFrame, mark: &mut dyn FnMut(&'static str)) {
 		self.clumps.record_fields(frame);
-		mark("sand_clump_fields");
+		mark("sand/clump_fields");
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {

@@ -56,6 +56,7 @@ impl PostPipelines {
 	) {
 		let none = push([0.0; 4], [0.0; 4]);
 		dispatcher.compute_default(self.luminance, variant, &none, [1, 1, 1]);
+		dispatcher.gpu_mark("luminance");
 
 		let downsample = push([0.8, 0.6, 0.0, 0.0], [0.0; 4]);
 		dispatcher.compute_default(self.downsample, variant, &downsample, groups(level_size(width, height, 0)));
@@ -67,12 +68,14 @@ impl PostPipelines {
 			let constants = push([level as f32, 0.0, 0.0, 0.0], [0.0; 4]);
 			dispatcher.compute_default(self.upsample, variant, &constants, groups(level_size(width, height, level)));
 		}
+		dispatcher.gpu_mark("bloom");
 
 		let composite = push(
 			[settings.bloom_intensity, settings.tonemapper, settings.vignette, 0.0],
 			[settings.hud_dim as u32 as f32, settings.show_hud as u32 as f32, 0.0, 0.0],
 		);
 		dispatcher.compute_default(self.composite, variant, &composite, groups((width, height)));
+		dispatcher.gpu_mark("tonemap_composite");
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {

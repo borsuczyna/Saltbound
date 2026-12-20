@@ -151,17 +151,20 @@ impl ScenePipelines {
 		let none = push([0.0; 4], [0.0; 4]);
 		dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.sky, variant, &none);
 		unsafe { context.device.cmd_draw(command_buffer, 3, 1, 0, 0) };
+		dispatcher.gpu_mark("sky");
 
 		// Terrain: geometry clipmap, one instanced draw for all levels.
 		let _ = resolution;
 		let clipmap = clipmap_constants();
 		dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.terrain, variant, &clipmap);
 		record_clipmap_draw(context, command_buffer);
+		dispatcher.gpu_mark("terrain");
 		// One instanced proxy per 32 cm cell. Cull and place against the live bed in scatter.vert.
 		let grid = 48;
 		let scatter = push([grid as f32, 0.0, 0.0, 0.0], [0.0; 4]);
 		dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, self.scatter, variant, &scatter);
 		unsafe { context.device.cmd_draw(command_buffer, 6, grid * grid, 0, 0) };
+		dispatcher.gpu_mark("scatter");
 		if show_rock {
 			// Rock field: one proxy box per instance, ray-marched in the fragment shader; boxes the
 			// camera is outside of first (early depth), then the ones around the camera.
@@ -170,10 +173,13 @@ impl ScenePipelines {
 				dispatcher.bind(vk::PipelineBindPoint::GRAPHICS, pipeline, variant, &push([pass, 0.0, 0.0, 0.0], [0.0; 4]));
 				unsafe { context.device.cmd_draw(command_buffer, super::rocks::PROXY_VERTICES, instances, 0, 0) };
 			}
+			dispatcher.gpu_mark("rocks");
 		}
 		self.particles.record(dispatcher, variant, particle_control);
+		dispatcher.gpu_mark("sand_particles");
 		// Held sand clumps, before the scene copy so they refract through water like the bed.
 		self.clumps.record(dispatcher, variant);
+		dispatcher.gpu_mark("sand_clumps");
 		unsafe { context.device.cmd_end_rendering(command_buffer) };
 	}
 

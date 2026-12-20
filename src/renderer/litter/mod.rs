@@ -103,6 +103,7 @@ impl LitterRenderer {
 		let none = push([0.0; 4], [0.0; 4]);
 		let wash_groups = WASH_TEXELS.div_ceil(8);
 		dispatcher.compute(vk::PipelineBindPoint::COMPUTE, self.wash, variant, &none, [wash_groups, wash_groups, 1]);
+		dispatcher.gpu_mark("wash");
 		let args: Vec<u8> = self.resources.empty_args.iter().flatten().flat_map(|word| word.to_le_bytes()).collect();
 		unsafe {
 			context.device.cmd_update_buffer(command_buffer, self.resources.draw.buffer, 0, &args);
@@ -118,6 +119,7 @@ impl LitterRenderer {
 		}
 		let loose = crate::world::ground_cover::litter_bodies::MAX_LOOSE as u32;
 		dispatcher.compute(vk::PipelineBindPoint::COMPUTE, self.cull, variant, &push([3.0, 0.0, 0.0, 0.0], [0.0; 4]), [loose.div_ceil(64), 1, 1]);
+		dispatcher.gpu_mark("cull");
 		dispatcher.compute(vk::PipelineBindPoint::COMPUTE, self.settle, variant, &none, [1, 1, 1]);
 		dispatcher.compute(vk::PipelineBindPoint::COMPUTE, self.pick, variant, &none, [1, 1, 1]);
 		let target = &mut self.slots[slot];

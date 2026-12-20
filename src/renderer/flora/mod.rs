@@ -176,20 +176,26 @@ impl FloraRenderer {
 		memory_barrier(context, command_buffer);
 		unsafe { context.device.cmd_update_buffer(command_buffer, self.resources.frame.buffer, 0, &bytes) };
 		memory_barrier(context, command_buffer);
+		dispatcher.gpu_mark("upload");
 
 		let none = push([0.0; 4], [0.0; 4]);
 		if active {
 			let groups = BEND_CELLS / 8;
 			let instance_groups = self.instance_count.div_ceil(64);
 			dispatcher.compute_default(self.pipelines.bend, variant, &none, [groups, groups, 1]);
+			dispatcher.gpu_mark("bend");
 			dispatcher.compute_default(self.pipelines.ground, variant, &none, [instance_groups, 1, 1]);
+			dispatcher.gpu_mark("ground");
 			dispatcher.compute_default(self.pipelines.cull, variant, &none, [instance_groups, 1, 1]);
+			dispatcher.gpu_mark("cull");
 			if settings.shadows {
 				self.record_plant_shadows(dispatcher, variant);
+				dispatcher.gpu_mark("plant_shadows");
 			}
 		}
 		if rock_layer && self.rock_fit != Some(fit) {
 			self.record_rock_shadows(dispatcher, variant);
+			dispatcher.gpu_mark("rock_shadows");
 			self.rock_fit = Some(fit);
 		} else if !rock_layer {
 			self.rock_fit = None;

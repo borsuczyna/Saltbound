@@ -58,6 +58,8 @@ pub struct Image {
 }
 
 impl Image {
+	/// `#[track_caller]`: the profiler groups GPU memory by the file that asked for it.
+	#[track_caller]
 	pub fn new(context: &VulkanContext, desc: &ImageDesc) -> Self {
 		let is_3d = desc.depth > 1;
 		let is_depth = matches!(desc.format, vk::Format::D32_SFLOAT | vk::Format::D16_UNORM);
@@ -83,6 +85,8 @@ impl Image {
 				));
 			let memory = context.device.allocate_memory(&allocate_info, None).unwrap();
 			context.device.bind_image_memory(image, memory, 0).unwrap();
+			let location = std::panic::Location::caller();
+			crate::profiler::memory::track_allocation(vk::Handle::as_raw(memory), requirements.size, crate::profiler::memory::AllocationKind::Image, location);
 
 			let view_type = if is_3d {
 				vk::ImageViewType::TYPE_3D
@@ -144,6 +148,7 @@ impl Image {
 			context.device.destroy_image_view(self.view, None);
 			context.device.destroy_image(self.image, None);
 			context.device.free_memory(self.memory, None);
+			crate::profiler::memory::track_free(vk::Handle::as_raw(self.memory));
 		}
 	}
 }

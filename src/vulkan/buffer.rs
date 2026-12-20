@@ -13,6 +13,8 @@ pub struct Buffer {
 }
 
 impl Buffer {
+	/// `#[track_caller]`: the profiler groups GPU memory by the file that asked for it.
+	#[track_caller]
 	pub fn new(
 		context: &VulkanContext,
 		size: vk::DeviceSize,
@@ -28,6 +30,8 @@ impl Buffer {
 				.memory_type_index(context.find_memory_type(requirements.memory_type_bits, properties));
 			let memory = context.device.allocate_memory(&allocate_info, None).unwrap();
 			context.device.bind_buffer_memory(buffer, memory, 0).unwrap();
+			let location = std::panic::Location::caller();
+			crate::profiler::memory::track_allocation(vk::Handle::as_raw(memory), requirements.size, crate::profiler::memory::AllocationKind::Buffer, location);
 			let mapped = if properties.contains(vk::MemoryPropertyFlags::HOST_VISIBLE) {
 				context
 					.device
@@ -41,6 +45,7 @@ impl Buffer {
 	}
 
 	/// Host-visible, coherent buffer (uniforms, uploads, readback).
+	#[track_caller]
 	pub fn host(context: &VulkanContext, size: vk::DeviceSize, usage: vk::BufferUsageFlags) -> Self {
 		Self::new(
 			context,
@@ -51,6 +56,7 @@ impl Buffer {
 	}
 
 	/// Device-local buffer.
+	#[track_caller]
 	pub fn device_local(
 		context: &VulkanContext,
 		size: vk::DeviceSize,
@@ -74,6 +80,7 @@ impl Buffer {
 		unsafe {
 			context.device.destroy_buffer(self.buffer, None);
 			context.device.free_memory(self.memory, None);
+			crate::profiler::memory::track_free(vk::Handle::as_raw(self.memory));
 		}
 	}
 }

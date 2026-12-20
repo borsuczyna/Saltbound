@@ -88,7 +88,7 @@ nothing ever stalls. The latency is two frames (33 ms at 60 fps), well inside th
 
 ### Cost
 
-See the profile numbers in the merge notes / final report (label `audio` in `SALTBOUND_PROFILE=1`).
+See the profile numbers in the merge notes / final report (GPU pass `audio` in the profiler, `docs/profiler.md`; the synthesis thread's load is on its Other threads section).
 
 ## 2. Sound scene (game thread)
 

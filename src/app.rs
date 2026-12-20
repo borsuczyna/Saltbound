@@ -96,6 +96,7 @@ impl App {
 	}
 
 	pub fn run(mut self) {
+		crate::profiler::init_main_thread();
 		let event_loop = EventLoop::new().unwrap();
 		event_loop.set_control_flow(ControlFlow::Poll);
 		event_loop.run_app(&mut self).unwrap();
@@ -201,6 +202,7 @@ impl App {
 	}
 
 	fn frame(&mut self) {
+		crate::profiler::frame_boundary();
 		let Some(running) = self.running.as_mut() else { return };
 		let size = running.window.inner_size();
 		let now = Instant::now();
@@ -224,18 +226,27 @@ impl App {
 				self.exit_requested = true;
 			}
 		}
+		let panel_scope = crate::profile!("panel");
 		let audio_meters = running.audio.meters();
+		let display = [size.width as f32,size.height as f32];
 		let regenerate = running.panel.open && running.panel.build(
-			[size.width as f32,size.height as f32], elapsed, &mut running.game, &mut running.renderer.simulation.settings, &audio_meters,
+			display, elapsed, &mut running.game, &mut running.renderer.simulation.settings, &audio_meters,
 		);
+		let profiler_window = !running.panel.open && crate::profiler::overlay_visible();
+		if profiler_window {
+			running.panel.build_profiler_window(display, elapsed);
+		}
+		drop(panel_scope);
 		let mut replant = std::mem::take(&mut running.game.flora_replant);
 		if std::mem::take(&mut running.game.flora_rebuild) {
+			let _scope = crate::profile!("flora_rebuild");
 			let shape = LeafletShape { width: running.game.flora.leaflet_width };
 			running.flora_library = FloraLibrary::generate_shaped(shape);
 			running.renderer.invalidate_flora_geometry();
 			replant = true;
 		}
 		if regenerate {
+			let _scope = crate::profile!("island_regenerate");
 			let seed = running.game.frame.wrapping_add(self.args.seed).wrapping_mul(2654435761);
 			running.island = Island::new(IslandParams { seed, domain_size: DOMAIN_SIZE, ..Default::default() });
 			let (terrain, rocks) = build_terrain(&running.island, running.renderer.resolution as usize, seed);
@@ -246,6 +257,7 @@ impl App {
 			running.game.field = HeightField::new(running.renderer.resolution as usize, DOMAIN_SIZE, terrain);
 			plant_flora(&mut running.renderer, &mut running.game, &running.island, &running.flora_library);
 		} else if replant {
+			let _scope = crate::profile!("flora_replant");
 			plant_flora(&mut running.renderer, &mut running.game, &running.island, &running.flora_library);
 		}
 
@@ -262,16 +274,28 @@ impl App {
 			}
 		}
 		running.game.environment.advance(elapsed);
+		let update_scope = crate::profile!("game_update");
 		running.game.update(&self.input, dt, running.mouse_captured);
+		drop(update_scope);
 		let aspect = size.width as f32 / size.height as f32;
+		let input_scope = crate::profile!("frame_input");
 		let frame_input = running.game.frame_input(&self.input, dt, running.mouse_captured, aspect);
+		drop(input_scope);
 		if let Some(upload) = running.game.rock_upload.take() {
+			let _scope = crate::profile!("rock_upload");
 			running.renderer.update_rocks(&upload);
 		}
-		let gui = if running.panel.open { Some(running.panel.context.render()) } else { None };
+		let gui_scope = crate::profile!("imgui_render");
+		let gui = if running.panel.open || profiler_window { Some(running.panel.context.render()) } else { None };
+		drop(gui_scope);
+		let render_scope = crate::profile!("render");
 		let feedback = running.renderer.render(&frame_input,gui);
+		drop(render_scope);
+		let feedback_scope = crate::profile!("apply_feedback");
 		running.game.apply_feedback(&feedback);
+		drop(feedback_scope);
 		// ---- Audio ----
+		let audio_scope = crate::profile!("audio_update");
 		let forward = running.game.camera.forward();
 		running.audio.update(
 			feedback.acoustics.as_ref(),
@@ -280,6 +304,7 @@ impl App {
 			dt,
 			&running.game.audio,
 		);
+		drop(audio_scope);
 		if running.audio.capture_finished() {
 			self.exit_requested = true;
 		}
@@ -422,6 +447,12 @@ impl ApplicationHandler for App {
 			}
 			WindowEvent::KeyboardInput { event, .. } => {
 				if let PhysicalKey::Code(code) = event.physical_key {
+					if code == KeyCode::F3 {
+						if event.state == ElementState::Pressed && !event.repeat {
+							crate::profiler::toggle_overlay();
+						}
+						return;
+					}
 					if let Some(r) = self.running.as_mut() {
 						if code == KeyCode::Tab || (r.panel.open && code == KeyCode::Escape) {
 							if event.state == ElementState::Pressed && !event.repeat {

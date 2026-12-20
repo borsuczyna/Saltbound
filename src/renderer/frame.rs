@@ -18,16 +18,25 @@ impl Renderer {
 	/// Renders one frame. Returns feedback from the frame that previously used this slot.
 	pub fn render(&mut self, input: &FrameInput, gui: Option<&imgui::DrawData>) -> Feedback {
 		let slot = self.frame_slot;
+		let fence_wait = crate::profile_wait!("gpu_fence_wait");
 		unsafe {
 			self.context.device.wait_for_fences(&[self.frames[slot].in_flight], true, u64::MAX).unwrap();
 		}
+		drop(fence_wait);
+		let readbacks = crate::profile!("readbacks");
 		let mut feedback = self.collect_feedback(slot);
+		drop(readbacks);
+		let planning = crate::profile!("simulation_plan");
 		let sand = crate::sim::solver::SandPlan { footing: input.footing, mounds: &input.sand_mounds };
 		self.simulation.plan(simulation_dt(input), &input.environment, &input.tool, &sand);
+		drop(planning);
+		let readbacks = crate::profile!("readbacks");
 		feedback.acoustics = self.acoustics.collect(slot); // ---- Audio ----
 		feedback.probe_answers = self.probes.collect(slot); // ---- Body probes ----
 		feedback.litter_pick = self.litter.collect(slot); // ---- Ground cover ----
+		drop(readbacks);
 
+		let acquire_wait = crate::profile_wait!("swapchain_acquire");
 		let acquired = unsafe {
 			self.context.swapchain_loader.acquire_next_image(
 				self.swapchain.handle,
@@ -45,6 +54,7 @@ impl Renderer {
 			}
 			Err(error) => panic!("acquire failed: {error:?}"),
 		};
+		drop(acquire_wait);
 		unsafe { self.context.device.reset_fences(&[self.frames[slot].in_flight]).unwrap() };
 
 		let mode = (input.global_illumination, input.rock.is_some());
@@ -55,6 +65,7 @@ impl Renderer {
 		self.upload_globals(slot, input);
 		self.record(slot, image_index as usize, input, gui);
 
+		let submit_scope = crate::profile!("queue_submit");
 		let command_buffers = [self.frames[slot].command_buffer];
 		let wait_semaphores = [self.frames[slot].image_available];
 		let wait_stages = [vk::PipelineStageFlags::ALL_COMMANDS];
@@ -67,6 +78,7 @@ impl Renderer {
 		unsafe {
 			self.context.device.queue_submit(self.context.queue, &[submit], self.frames[slot].in_flight).unwrap();
 		}
+		drop(submit_scope);
 
 		let swapchains = [self.swapchain.handle];
 		let image_indices = [image_index];
@@ -74,7 +86,9 @@ impl Renderer {
 			.wait_semaphores(&signal_semaphores)
 			.swapchains(&swapchains)
 			.image_indices(&image_indices);
+		let present_wait = crate::profile_wait!("present");
 		let result = unsafe { self.context.swapchain_loader.queue_present(self.context.queue, &present) };
+		drop(present_wait);
 		match result {
 			Ok(false) => {}
 			Ok(true) | Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
@@ -113,6 +127,7 @@ impl Renderer {
 	}
 
 	fn upload_globals(&mut self, slot: usize, input: &FrameInput) {
+		let _scope = crate::profile!("globals_upload");
 		let view = super::taa::swayed_view(input.view, self.frame_counter); // ---- A5 ----
 		let gi_near = self.global_illumination.begin_frame(input.camera_position, input.global_illumination);
 		let globals = Globals::new(&GlobalsInput {
@@ -149,6 +164,7 @@ impl Renderer {
 	}
 
 	fn record(&mut self, slot: usize, image_index: usize, input: &FrameInput, gui: Option<&imgui::DrawData>) {
+		let _scope = crate::profile!("command_recording");
 		let context = &self.context;
 		let command_buffer = self.frames[slot].command_buffer;
 		unsafe {
@@ -177,18 +193,16 @@ impl Renderer {
 		// ---- Ground cover ---- before the sand grid, which reads whether soil is on.
 		let clock = super::litter::GroundClock { dt, time: input.time, frame: self.frame_counter };
 		self.litter.record_params(&dispatcher, &input.ground, &clock);
+		dispatcher.gpu_mark("setup");
 
+		// GPU profiler: one `gpu_timed` (or `gpu_scope`) per pass; see docs/profiler.md.
 		let neutral_variant = self.simulation.parity.variant();
-		self.ocean.record(&dispatcher, neutral_variant, dt);
-		self.profiler.mark(context, command_buffer, slot, "ocean");
-		self.atmosphere.record_frame(&dispatcher, neutral_variant);
-		self.profiler.mark(context, command_buffer, slot, "atmosphere");
-		self.rocks.record_prepare(&dispatcher, neutral_variant, input.rock.is_some());
-		self.profiler.mark(context, command_buffer, slot, "rocks_prepare");
+		dispatcher.gpu_timed("ocean", || self.ocean.record(&dispatcher, neutral_variant, dt));
+		dispatcher.gpu_timed("atmosphere", || self.atmosphere.record_frame(&dispatcher, neutral_variant));
+		dispatcher.gpu_timed("rocks_prepare", || self.rocks.record_prepare(&dispatcher, neutral_variant, input.rock.is_some()));
 		// ---- Vegetation ---- culling, bend field and the sun shadow map, before anything is lit
-		self.flora.record_prepare(&dispatcher, neutral_variant, input, self.frame_counter);
-		self.profiler.mark(context, command_buffer, slot, "flora_prepare");
-		let profiler = &mut self.profiler;
+		let frame_counter = self.frame_counter;
+		dispatcher.gpu_timed("flora_prepare", || self.flora.record_prepare(&dispatcher, neutral_variant, input, frame_counter));
 		let sand_scene = SandScene {
 			resources: &self.sim_resources.sand,
 			relief: &self.sim_resources.relief,
@@ -196,8 +210,10 @@ impl Renderer {
 		};
 		let params = &self.sim_resources.params;
 		let tiles = &self.sim_resources.sand_tiles;
-		self.simulation.record(&dispatcher, dt, &input.tool, &sand_scene, params, tiles, &mut |label| {
-			profiler.mark(context, command_buffer, slot, label)
+		dispatcher.gpu_timed("simulation", || {
+			self.simulation.record(&dispatcher, dt, &input.tool, &sand_scene, params, tiles, &mut |label| {
+				super::gpu_profiler::mark(context, command_buffer, label)
+			})
 		});
 		let variant = self.simulation.parity.variant();
 		// ---- Audio ---- acoustic descriptor of the finished water state
@@ -206,41 +222,32 @@ impl Renderer {
 			rock: input.rock,
 			frame_index: self.frame_counter,
 		};
-		self.acoustics.record(&dispatcher, variant, slot, self.resolution, self.domain_size, &acoustic_input);
-		self.profiler.mark(context, command_buffer, slot, "audio");
+		let (resolution, domain_size) = (self.resolution, self.domain_size);
+		dispatcher.gpu_timed("audio", || self.acoustics.record(&dispatcher, variant, slot, resolution, domain_size, &acoustic_input));
 		// ---- /Audio ----
 		// ---- Body probes ---- sand and water around the bodies, read back two frames later
-		self.probes.record(&dispatcher, variant, slot, &input.probe_questions);
-		self.profiler.mark(context, command_buffer, slot, "probes");
-		self.rocks.record_wetness(&dispatcher, variant, dt);
-		self.profiler.mark(context, command_buffer, slot, "rocks_wetness");
+		dispatcher.gpu_timed("probes", || self.probes.record(&dispatcher, variant, slot, &input.probe_questions));
+		dispatcher.gpu_timed("rocks_wetness", || self.rocks.record_wetness(&dispatcher, variant, dt));
 		if input.global_illumination {
-			self.global_illumination.record(&dispatcher, variant);
-			self.profiler.mark(context, command_buffer, slot, "gi");
+			dispatcher.gpu_timed("gi", || self.global_illumination.record(&dispatcher, variant));
 		}
 		// ---- Ground cover ---- litter washed by the swash, culled into indirect draws, picked.
-		self.litter.record_prepare(&dispatcher, variant, slot);
-		self.profiler.mark(context, command_buffer, slot, "litter");
+		dispatcher.gpu_timed("litter", || self.litter.record_prepare(&dispatcher, variant, slot));
 
 		let particle_control = self.sim_resources.sand.particle_control.buffer;
-		self.scene.record_opaque(&dispatcher, &self.targets, variant, self.resolution, input.rock.is_some(), particle_control);
-		self.profiler.mark(context, command_buffer, slot, "opaque");
-		self.litter.record_draw(&dispatcher, &self.targets, variant); // ---- Ground cover ----
-		self.profiler.mark(context, command_buffer, slot, "litter_draw");
-		self.flora.record_draw(&dispatcher, &self.targets, variant, &input.flora); // ---- Vegetation ----
-		self.profiler.mark(context, command_buffer, slot, "flora");
-		self.copy_depth_for_water(command_buffer);
+		let show_rock = input.rock.is_some();
+		dispatcher.gpu_timed("opaque", || self.scene.record_opaque(&dispatcher, &self.targets, variant, resolution, show_rock, particle_control));
+		dispatcher.gpu_timed("litter_draw", || self.litter.record_draw(&dispatcher, &self.targets, variant)); // ---- Ground cover ----
+		dispatcher.gpu_timed("flora_draw", || self.flora.record_draw(&dispatcher, &self.targets, variant, &input.flora)); // ---- Vegetation ----
+		dispatcher.gpu_timed("depth_copy", || self.copy_depth_for_water(command_buffer));
 		if self.screen_ao.radius(input.screen_ao) > 0.0 {
-			self.screen_ao.record(&dispatcher, variant, &self.targets);
-			self.profiler.mark(context, command_buffer, slot, "screen_ao");
+			dispatcher.gpu_timed("screen_ao", || self.screen_ao.record(&dispatcher, variant, &self.targets));
 		}
-		self.copy_color_for_water(command_buffer);
-		self.scene.record_water(&dispatcher, &self.targets, variant);
-		self.profiler.mark(context, command_buffer, slot, "water");
-		self.copy_color_for_post(command_buffer);
+		dispatcher.gpu_timed("color_copy", || self.copy_color_for_water(command_buffer));
+		dispatcher.gpu_timed("water", || self.scene.record_water(&dispatcher, &self.targets, variant));
+		dispatcher.gpu_timed("post_copy", || self.copy_color_for_post(command_buffer));
 		// ---- A5 ---- temporal resolve in HDR, before bloom / tone mapping
-		self.taa.record(&dispatcher, variant, &self.targets);
-		self.profiler.mark(context, command_buffer, slot, "taa");
+		dispatcher.gpu_timed("taa", || self.taa.record(&dispatcher, variant, &self.targets));
 
 		let post_settings = PostSettings {
 			bloom_intensity: input.environment.bloom,
@@ -249,28 +256,30 @@ impl Renderer {
 			hud_dim: input.hud_dim,
 			show_hud: input.show_hud,
 		};
-		self.post.record(&dispatcher, variant, self.targets.width, self.targets.height, &post_settings);
-		self.profiler.mark(context, command_buffer, slot, "post");
+		let (width, height) = (self.targets.width, self.targets.height);
+		dispatcher.gpu_timed("post", || self.post.record(&dispatcher, variant, width, height, &post_settings));
 
 		if let (Some(backend),Some(data)) = (&mut self.overlay,gui) {
-			super::overlay::draw(context,command_buffer,&self.targets.post_a,backend,data);
+			let target = &self.targets.post_a;
+			dispatcher.gpu_timed("ui", || super::overlay::draw(context, command_buffer, target, backend, data));
 		}
-		self.present_blit(command_buffer, image_index);
-		self.profiler.mark(context, command_buffer, slot, "present");
+		dispatcher.gpu_timed("present_blit", || self.present_blit(command_buffer, image_index));
 
 		let origin = self.window_origin_for(input);
-		self.simulation.record_window(&dispatcher, origin);
-		let sim = &self.sim_resources;
-		record_copies(
-			context,
-			command_buffer,
-			&mut self.readbacks[slot],
-			&sim.counters,
-			sim.images.rgba32(crate::sim::images::slot::RGBA32_WINDOW_SAND),
-			sim.images.rgba32(crate::sim::images::slot::RGBA32_WINDOW_WATER),
-			origin,
-		);
-		self.profiler.mark(context, command_buffer, slot, "readback");
+		dispatcher.gpu_timed("readback", || {
+			self.simulation.record_window(&dispatcher, origin);
+			let sim = &self.sim_resources;
+			record_copies(
+				context,
+				command_buffer,
+				&mut self.readbacks[slot],
+				&sim.counters,
+				sim.images.rgba32(crate::sim::images::slot::RGBA32_WINDOW_SAND),
+				sim.images.rgba32(crate::sim::images::slot::RGBA32_WINDOW_WATER),
+				origin,
+			);
+		});
+		self.profiler.end_frame(context, command_buffer, slot);
 		unsafe { context.device.end_command_buffer(command_buffer).unwrap() };
 	}
 

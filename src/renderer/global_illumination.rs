@@ -116,7 +116,9 @@ impl GlobalIllumination {
 
 		// Each dispatch ends in a full barrier: the gather reads every radiance texel.
 		dispatcher.compute_default(self.radiance_pipeline, variant, &constants, dispatch);
+		dispatcher.gpu_mark("radiance");
 		dispatcher.compute_default(self.gather_pipeline, variant, &constants, dispatch);
+		dispatcher.gpu_mark("gather");
 		self.history_valid = true;
 	}
 
