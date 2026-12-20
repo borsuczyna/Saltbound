@@ -96,13 +96,18 @@ impl App {
 			&window,
 			self.args.validation,
 			resolution,
+			self.args.quality.water_resolution(),
 			DOMAIN_SIZE,
 			&terrain,
 			self.args.seed,
 			self.args.quality.global_illumination(),
 		);
 		renderer.set_rocks(&rocks.instances);
-		println!("renderer ready on {} ({resolution}x{resolution} simulation)", renderer.device_name());
+		println!(
+			"renderer ready on {} ({resolution}x{resolution} sand, {water}x{water} water)",
+			renderer.device_name(),
+			water = self.args.quality.water_resolution(),
+		);
 		let field = HeightField::new(resolution as usize, DOMAIN_SIZE, terrain);
 		let mut game_args = self.args.clone();
 		if self.args.shoot_all.is_some() {

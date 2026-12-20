@@ -2,8 +2,9 @@
 
 use ash::vk;
 
+use super::images::{GridSizes, SimImages};
+use super::params::create_params_buffer;
 use super::sand::SandResources;
-use super::climate::create_climate_buffer;
 use crate::vulkan::commands::submit_once;
 use crate::vulkan::image::ImageDesc;
 use crate::vulkan::upload::fill_image;
@@ -16,15 +17,14 @@ pub struct SimResources {
 	pub resolution: u32,
 	pub beach: super::beach::Beach,
 	pub terrain: [Image; 2],
-	pub water: Image,
-	pub flux: Image,
-	pub sediment: [Image; 2],
-	pub foam: [Image; 2],
+	/// Focusing of the sunlight on the bed, water grid.
 	pub caustics: Image,
 	pub counters: Buffer,
 	pub sand: SandResources,
-	/// Wave climate for the open-ocean surface (binding 110), rewritten every frame.
-	pub climate: Buffer,
+	/// Images of the simulation core (bindings 151-158).
+	pub images: SimImages,
+	/// Parameters of the simulation core (binding 150), rewritten every frame.
+	pub params: Buffer,
 }
 
 fn storage_sampled_usage() -> vk::ImageUsageFlags {
@@ -39,24 +39,21 @@ impl SimResources {
 	pub fn new(
 		context: &VulkanContext,
 		pool: vk::CommandPool,
-		resolution: u32,
+		sizes: GridSizes,
 		terrain_texels: &[[f32; 4]],
 	) -> Self {
+		let resolution = sizes.sand;
 		let usage = storage_sampled_usage();
-		let make = |format| Image::new(context, &ImageDesc::new_2d(resolution, resolution, format, usage));
+		let make = |side, format| Image::new(context, &ImageDesc::new_2d(side, side, format, usage));
 		let rgba = vk::Format::R32G32B32A32_SFLOAT;
-		let single = vk::Format::R32_SFLOAT;
 		let resources = Self {
 			resolution,
 			beach: super::beach::Beach::new(context, pool, resolution),
 			sand: SandResources::new(context, pool, resolution),
-			terrain: [make(rgba), make(rgba)],
-			water: make(rgba),
-			flux: make(rgba),
-			sediment: [make(single), make(single)],
-			foam: [make(vk::Format::R16G16B16A16_SFLOAT), make(vk::Format::R16G16B16A16_SFLOAT)],
-			caustics: make(vk::Format::R16_SFLOAT),
-			climate: create_climate_buffer(context),
+			terrain: [make(resolution, rgba), make(resolution, rgba)],
+			caustics: make(sizes.water, vk::Format::R16_SFLOAT),
+			images: SimImages::new(context, pool, sizes),
+			params: create_params_buffer(context),
 			counters: Buffer::device_local(
 				context,
 				(COUNTER_COUNT * 4) as u64,
@@ -80,12 +77,6 @@ impl SimResources {
 			&self.beach.rest,
 			&self.terrain[0],
 			&self.terrain[1],
-			&self.water,
-			&self.flux,
-			&self.sediment[0],
-			&self.sediment[1],
-			&self.foam[0],
-			&self.foam[1],
 			&self.caustics,
 		]
 		.to_vec();
@@ -111,7 +102,7 @@ impl SimResources {
 					);
 				}
 				context.device.cmd_fill_buffer(command_buffer, self.counters.buffer, 0, vk::WHOLE_SIZE, 0);
-				context.device.cmd_fill_buffer(command_buffer, self.climate.buffer, 0, vk::WHOLE_SIZE, 0);
+				context.device.cmd_fill_buffer(command_buffer, self.params.buffer, 0, vk::WHOLE_SIZE, 0);
 			}
 		});
 
@@ -121,23 +112,18 @@ impl SimResources {
 		let terrain_bytes: &[u8] = bytemuck::cast_slice(terrain);
 		fill_image(context, pool, &self.terrain[0], terrain_bytes);
 		fill_image(context, pool, &self.terrain[1], terrain_bytes);
-
-		// Still water filling every basin below sea level.
-		let water: Vec<[f32; 4]> =
-			terrain.iter().map(|texel| [(-texel[0]).max(0.0), 0.0, 0.0, 0.0]).collect();
-		fill_image(context, pool, &self.water, bytemuck::cast_slice(&water));
+		// The water starts still at the sea level on the first step (reset in water_prepare.comp).
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {
-		for image in self.terrain.iter().chain(&self.sediment).chain(&self.foam) {
+		for image in &self.terrain {
 			image.destroy(context);
 		}
-		self.water.destroy(context);
-		self.flux.destroy(context);
 		self.caustics.destroy(context);
+		self.images.destroy(context);
+		self.params.destroy(context);
 		self.counters.destroy(context);
 		self.sand.destroy(context);
 		self.beach.destroy(context);
-		self.climate.destroy(context);
 	}
 }

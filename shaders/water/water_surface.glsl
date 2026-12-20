@@ -40,7 +40,7 @@ vec3 waterOpenOceanNormal(vec2 xz, vec2 slope) {
 
 // Foam coverage 0..1: swash foam from the sim, procedural lacy foam from the FFT ocean.
 float waterFoamCoverage(vec2 xz, vec2 uv, float simWeight) {
-	float simFoam = simWeight > 0.0 ? textureLod(uFoam, uv, 0.0).r : 0.0;
+	float simFoamAmount = simWeight > 0.0 ? simFoam(uv).x : 0.0;
 	float distanceToCamera = length(vec3(xz.x - G.camPos.x, G.camPos.y, xz.y - G.camPos.z));
 	float oceanFoamAmount = waterOceanFiltered(xz, distanceToCamera).foam;
 
@@ -50,7 +50,7 @@ float waterFoamCoverage(vec2 xz, vec2 uv, float simWeight) {
 	// The procedural breakup noise has metre-scale detail: fade it out before it aliases.
 	breakup = mix(breakup, 0.5, smoothstep(30.0, 250.0, distanceToCamera));
 
-	float simCoverage = smoothstep(0.18, 0.85, simFoam + (breakup - 0.5) * 0.9) * smoothstep(0.02, 0.2, simFoam);
+	float simCoverage = smoothstep(0.18, 0.85, simFoamAmount + (breakup - 0.5) * 0.9) * smoothstep(0.02, 0.2, simFoamAmount);
 	float oceanCoverage = smoothstep(0.35, 0.95, oceanFoamAmount + (breakup - 0.5) * 0.8);
 	oceanCoverage *= smoothstep(0.05, 0.3, oceanFoamAmount) * 0.85;
 

@@ -7,7 +7,6 @@ use super::globals::{Globals, GlobalsInput, GLOBALS_STRIDE};
 use super::post::PostSettings;
 use super::readback::{record_copies, WINDOW_SIZE};
 use super::{Feedback, FrameInput, Renderer, WindowUpdate};
-use crate::sim::climate::record_climate_update;
 use crate::sim::dispatch::Dispatcher;
 use crate::sim::solver::SandScene;
 use crate::vulkan::commands::{memory_barrier, transition_image, transition_raw};
@@ -23,6 +22,7 @@ impl Renderer {
 			self.context.device.wait_for_fences(&[self.frames[slot].in_flight], true, u64::MAX).unwrap();
 		}
 		let mut feedback = self.collect_feedback(slot);
+		self.simulation.plan(simulation_dt(input), &input.environment);
 		feedback.acoustics = self.acoustics.collect(slot); // ---- Audio ----
 
 		let acquired = unsafe {
@@ -92,6 +92,7 @@ impl Renderer {
 			return Feedback::default();
 		}
 		let counters = readback.counters();
+		self.simulation.observe(counters);
 		let luminance = f32::from_bits(counters[8]);
 		Feedback {
 			removed_volume: counters[0] as f32 * FIXED_POINT_SCALE,
@@ -137,6 +138,7 @@ impl Renderer {
 			// ---- A5 ----
 			jitter_ndc: self.taa.jitter_ndc(self.frame_counter, self.targets.width, self.targets.height),
 			sand_detail: self.simulation.sand.window.globals(),
+			sim_grid: self.simulation.grid_globals(),
 		});
 		self.globals_buffer.write(slot * GLOBALS_STRIDE as usize, bytemuck::bytes_of(&globals));
 		self.previous_view_proj = input.proj * view;
@@ -167,7 +169,7 @@ impl Renderer {
 			command_buffer,
 			globals_offset: (slot as u64 * GLOBALS_STRIDE) as u32,
 		};
-		let dt = input.dt.clamp(1.0 / 240.0, 1.0 / 20.0);
+		let dt = simulation_dt(input);
 
 		let neutral_variant = self.simulation.parity.variant();
 		self.ocean.record(&dispatcher, neutral_variant, dt);
@@ -184,10 +186,10 @@ impl Renderer {
 			resources: &self.sim_resources.sand,
 			pour: input.sand_pour,
 		};
-		self.simulation.record(&dispatcher, dt, &input.tool, &sand_scene, &mut |label| {
+		let params = &self.sim_resources.params;
+		self.simulation.record(&dispatcher, dt, &input.tool, &sand_scene, params, &mut |label| {
 			profiler.mark(context, command_buffer, slot, label)
 		});
-		record_climate_update(&dispatcher, &self.sim_resources.climate, &self.simulation.climate());
 		let variant = self.simulation.parity.variant();
 		// ---- Audio ---- acoustic descriptor of the finished water state
 		let acoustic_input = super::acoustics::AcousticInput {
@@ -238,6 +240,7 @@ impl Renderer {
 		self.profiler.mark(context, command_buffer, slot, "present");
 
 		let origin = self.window_origin_for(input);
+		self.simulation.record_window(&dispatcher, origin);
 		let sim = &self.sim_resources;
 		record_copies(
 			context,
@@ -245,7 +248,7 @@ impl Renderer {
 			&mut self.readbacks[slot],
 			&sim.counters,
 			&sim.terrain[self.simulation.parity.terrain],
-			&sim.water,
+			sim.images.rgba32(crate::sim::images::slot::RGBA32_WINDOW_WATER),
 			origin,
 		);
 		self.profiler.mark(context, command_buffer, slot, "readback");
@@ -396,6 +399,11 @@ impl Renderer {
 			vk::ImageLayout::PRESENT_SRC_KHR,
 		);
 	}
+}
+
+/// Seconds the simulation advances this frame.
+fn simulation_dt(input: &FrameInput) -> f32 {
+	input.dt.clamp(1.0 / 240.0, 1.0 / 20.0)
 }
 
 fn copy_full_image(

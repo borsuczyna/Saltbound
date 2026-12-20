@@ -162,12 +162,6 @@ void resolve(ivec2 cell) {
 
 	if (abs(change) > CHANGE_EPSILON) {
 		imageStore(iTsrc, cell, vec4(mean, sand.gba));
-
-		vec4 water = imageLoad(iW, cell);
-		if (change < 0.0 && water.r > SUBMERGED_DEPTH) {
-			water.r -= change;
-			imageStore(iW, cell, water);
-		}
 	}
 
 	imageStore(iSandDetailSync, slot, vec4(mean, 0.0, 0.0, 0.0));

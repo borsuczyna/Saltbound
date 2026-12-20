@@ -3,6 +3,7 @@
 // Local world-space secondary paths. All surfaces use the live simulation
 // textures, so excavations do not need an acceleration structure rebuild.
 #include "atmosphere.glsl"
+#include "sim_state.glsl"
 #include "sand_clump.glsl"
 #include "pbr.glsl"
 #include "sand_noise.glsl"
@@ -30,8 +31,8 @@ vec3 ptCosine(vec3 n, vec2 xi) {
 vec2 ptUV(vec3 p) { return p.xz / G.sim.x + 0.5; }
 
 float ptHeight(vec2 uv, bool water) {
-	float y = textureLod(uT,uv,0.0).r;
-	if (water) y += textureLod(uW,uv,0.0).r;
+	float y = simSandHeight(uv);
+	if (water) y += simWaterDepth(uv);
 	return y;
 }
 
@@ -63,7 +64,7 @@ PathHit ptIntersect(vec3 o, vec3 d, bool water) {
 				if (q.y < ptHeight(ptUV(q),water)) t=mid; else prev=mid;
 			}
 			uv = ptUV(o+d*t);
-			bool sea = water && textureLod(uW,uv,0.0).r > 0.008;
+			bool sea = water && simWaterDepth(uv) > 0.008;
 			return PathHit(t, sea ? PT_WATER : PT_BED, ptHeightNormal(uv,sea));
 		}
 		prev = t;
@@ -121,7 +122,7 @@ vec3 ptRadiance(vec3 o, vec3 d, bool includeWater, float dimension) {
 		if (h.kind == PT_WATER) {
 			float f = fresnelSchlickScalar(dot(n,-d),0.02);
 			vec3 bed = giSurfaceRadianceAt(p.xz, G.giNear.xy).rgb;
-			vec3 tr = exp(-vec3(0.60,0.22,0.15)*textureLod(uW,uv,0.0).r);
+			vec3 tr = exp(-vec3(0.60,0.22,0.15)*simWaterDepth(uv));
 			result += weight*((1.0-f)*bed*tr + vis*irradiance*specularGgx(n,-d,sun,0.19,0.02));
 			weight *= f;
 			d = reflect(d,n);

@@ -140,7 +140,7 @@ StampEffect footEffect(vec2 position, float height, ivec2 globalTexel, out float
 	// Damp sand holds a shallow crisp print, dry sand a deep soft one.
 	ivec2 centerCell = detailTexelCell(detailTexelAt(stampCenter()));
 	float moisture = imageLoad(iTsrc, centerCell).g;
-	float water = imageLoad(iW, centerCell).r;
+	float water = loadW(centerCell).r;
 	float depth = mix(FOOT_DEPTH_DRY, FOOT_DEPTH_DAMP, smoothstep(0.08, 0.55, moisture));
 	depth = water > 0.01 ? FOOT_DEPTH_SUBMERGED : depth;
 	depth *= pc.p1.x;

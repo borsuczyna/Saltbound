@@ -67,23 +67,9 @@ vec3 shoreRefineSurfaceHit(vec3 meshPosition) {
 
 // ---- Slope --------------------------------------------------------------------------------
 
-// Surface elevation of a neighbour; dry neighbours take the centre value so the contact line
-// does not produce a cliff-like slope.
-float shoreNeighbourSurface(vec2 uv, float centreSurface) {
-	float depth = waterSimDepth(uv);
-	float wet = smoothstep(0.0, 0.01, depth);
-	return mix(centreSurface, waterSimSurface(uv), wet);
-}
-
-// Smoothed one-sided slope of the simulated surface, 2-cell stencil.
+// Slope of the drawn surface (surf_faces.comp, a Sobel filter over the faces of the fronts).
 vec2 shoreSimSlope(vec2 uv) {
-	float step = G.sim.z / G.sim.x;
-	float centre = waterSimSurface(uv);
-	float east = shoreNeighbourSurface(uv + vec2(step, 0.0), centre);
-	float west = shoreNeighbourSurface(uv - vec2(step, 0.0), centre);
-	float north = shoreNeighbourSurface(uv + vec2(0.0, step), centre);
-	float south = shoreNeighbourSurface(uv - vec2(0.0, step), centre);
-	return clamp(vec2(east - west, north - south) / (2.0 * G.sim.z), vec2(-1.0), vec2(1.0));
+	return clamp(simSurfSlope(uv).xy, vec2(-1.5), vec2(1.5));
 }
 
 // Capillary-gravity ripples riding the local current. Use the same
@@ -120,7 +106,7 @@ vec3 shoreSurfaceNormal(vec2 xz, vec2 uv, float distanceToCamera, float simWeigh
 	gOceanSlopeVariance *= detailScale * detailScale;
 	// The simulated surface carries the swell itself; the analytic trains only fill the blend band.
 	vec2 swellSlope = farSwellSlope(xz, pixelStepX, pixelStepY, 1.0 - simWeight, gOceanSlopeVariance);
-	vec2 flow = textureLod(uW, uv, 0.0).gb;
+	vec2 flow = simFlow(uv).xy;
 	float exposure = smoothstep(0.015, 0.23, depth) * simWeight;
 	vec2 ripples = windRipple(xz, flow, footprint, G.camPos.w, exposure);
 	vec2 slope = oceanSlope * detailScale + swellSlope + shoreSimSlope(uv) * simWeight + exposure * ripples;

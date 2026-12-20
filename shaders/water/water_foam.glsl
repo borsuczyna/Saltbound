@@ -134,7 +134,7 @@ float foamCrestDrape(vec2 xz, vec2 uv, vec2 velocity, float footprint) {
 	const float probes[4] = float[4](0.0, 0.2, 0.45, 0.8);
 	for (int probe = 0; probe < 4; ++probe) {
 		vec2 probeUV = uv + upFace * (probes[probe] * uvPerMetre);
-		breaking = max(breaking, textureLod(uW, probeUV, 0.0).a);
+		breaking = max(breaking, max(simFlow(probeUV).z, simSurfSlope(probeUV).z));
 		crest = max(crest, waterSimSurface(probeUV));
 	}
 	if (breaking < 0.02) {
@@ -144,7 +144,7 @@ float foamCrestDrape(vec2 xz, vec2 uv, vec2 velocity, float footprint) {
 	float trough = waterSimSurface(uv - upFace * (0.5 * uvPerMetre));
 	float belowCrest = clamp((crest - here) / max(crest - trough, 1.0e-3), 0.0, 1.0);
 
-	vec2 crestAxis = swellRotate(SWELL_MAIN_DIRECTION);
+	vec2 crestAxis = uSimParams.swell[SWELL_DRAWN].heading.xy;
 	float across = dot(xz - G.camPos.xz, vec2(-crestAxis.y, crestAxis.x)) / DRAPE_COLUMN_WIDTH;
 	float reach = mix(0.25, 0.95, waterHash(vec2(floor(across), 3.7)));
 	float hanging = 1.0 - smoothstep(reach - 0.15, reach, belowCrest);
@@ -165,11 +165,11 @@ float foamBoreFrontBand(vec2 uv, float depth, vec2 velocity, out float contactLi
 		return 0.0;
 	}
 
-	float uvStep = G.sim.z / G.sim.x;
+	float uvStep = waterDx() / G.sim.x;
 	vec2 depthGradient = vec2(
 		waterSimDepth(uv + vec2(uvStep, 0.0)) - waterSimDepth(uv - vec2(uvStep, 0.0)),
 		waterSimDepth(uv + vec2(0.0, uvStep)) - waterSimDepth(uv - vec2(0.0, uvStep))
-	) / (2.0 * G.sim.z);
+	) / (2.0 * waterDx());
 	float gradientLength = length(depthGradient);
 	if (gradientLength < 0.03) {
 		return 0.0;
@@ -194,10 +194,10 @@ WaterFoam waterFoamLayers(vec2 xz, vec2 uv, float simWeight, float depth, float 
 		return foam;
 	}
 
-	vec4 state = textureLod(uFoam, uv, 0.0);
-	vec4 water = textureLod(uW, uv, 0.0);
-	vec2 velocity = water.gb;
-	float amount = state.r;
+	vec4 state = simFoam(uv);
+	vec4 flow = simFlow(uv);
+	vec2 velocity = flow.xy;
+	float amount = state.x;
 
 	float sheet = 0.0;
 	if (amount >= 0.01) {
@@ -217,7 +217,7 @@ WaterFoam waterFoamLayers(vec2 xz, vec2 uv, float simWeight, float depth, float 
 
 	float coverage = max(max(sheet, drape), band);
 	foam.coverage = mix(foam.coverage, coverage, simWeight);
-	foam.aeration = max(max(state.g, state.a), 0.6 * water.a) * simWeight;
+	foam.aeration = max(state.y, 0.6 * max(flow.z, simSurfSlope(uv).z)) * simWeight;
 	foam.contactLine = contactLine * simWeight;
 	return foam;
 }

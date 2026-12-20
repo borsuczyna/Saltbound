@@ -1,4 +1,5 @@
-//! GPU buffers and images of the rock field (bindings 120-127, see rock_field.glsl).
+//! GPU buffers and images of the rock field (bindings 120-123, 126-127, see rock_field.glsl).
+//! The rocks' footprint on the water grid is the solid map of the simulation (`solid_map.comp`).
 
 use ash::vk;
 
@@ -22,12 +23,11 @@ pub struct RockResources {
 	/// World and sun acceleration grids (binding 121).
 	pub grids: Buffer,
 	pub sdf_atlas: Image,
-	pub height_map: Image,
 	pub wetness: Image,
 }
 
 impl RockResources {
-	pub fn new(context: &VulkanContext, pool: vk::CommandPool, sim_resolution: u32) -> Self {
+	pub fn new(context: &VulkanContext, pool: vk::CommandPool) -> Self {
 		let usage = vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
 		let storage_buffer = |size: u64| {
 			Buffer::device_local(context, size, vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST)
@@ -47,18 +47,14 @@ impl RockResources {
 			field: storage_buffer(FIELD_BUFFER_SIZE as u64),
 			grids: storage_buffer(GRID_BUFFER_SIZE),
 			sdf_atlas: Image::new(context, &atlas),
-			height_map: Image::new(
-				context,
-				&ImageDesc::new_2d(sim_resolution, sim_resolution, vk::Format::R16G16B16A16_SFLOAT, usage),
-			),
 			wetness: Image::new(context, &ImageDesc::new_2d(wetness_size, wetness_size, vk::Format::R32_SFLOAT, usage)),
 		};
 		resources.initialise(context, pool);
 		resources
 	}
 
-	fn images(&self) -> [&Image; 3] {
-		[&self.sdf_atlas, &self.height_map, &self.wetness]
+	fn images(&self) -> [&Image; 2] {
+		[&self.sdf_atlas, &self.wetness]
 	}
 
 	/// Moves every image to GENERAL and clears images and buffers to "no rock".
@@ -69,9 +65,8 @@ impl RockResources {
 				transition_image(context, command_buffer, image, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL);
 			}
 			let far = vk::ClearColorValue { float32: [4.0, 0.0, 0.0, 0.0] };
-			let no_rock = vk::ClearColorValue { float32: [-100.0, 100.0, -100.0, 0.0] };
 			let dry = vk::ClearColorValue { float32: [0.0; 4] };
-			for (image, value) in [(&self.sdf_atlas, far), (&self.height_map, no_rock), (&self.wetness, dry)] {
+			for (image, value) in [(&self.sdf_atlas, far), (&self.wetness, dry)] {
 				device.cmd_clear_color_image(command_buffer, image.image, vk::ImageLayout::GENERAL, &value, &[image.subresource_range()]);
 			}
 			device.cmd_fill_buffer(command_buffer, self.field.buffer, 0, vk::WHOLE_SIZE, 0);

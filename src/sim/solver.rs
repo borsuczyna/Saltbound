@@ -2,47 +2,43 @@
 
 use ash::vk;
 
-use super::big_wave::BigWave;
-use super::climate::WaterClimate;
-use super::dispatch::{push, push_full, push_wide, Dispatcher};
+use super::dispatch::{push, Dispatcher};
+use super::images::GridSizes;
+use super::params::{record_params, SimParams};
 use super::sand::{SandFrame, SandSystem};
 use super::tools::{ToolCommand, ToolMode};
+use super::water::{SeaInput, Water, FRAME_SWAPS};
 use crate::config::SimSettings;
 use crate::vulkan::descriptors::GlobalDescriptors;
 use crate::vulkan::pipeline::create_compute_pipeline;
-use crate::vulkan::VulkanContext;
+use crate::vulkan::{Buffer, VulkanContext};
 
-/// Extra solver sub-steps per frame during the first frames, so swell has crossed the domain at start-up.
+/// Frames after start-up during which the sand keeps full avalanche relaxation.
 const SPIN_UP_FRAMES: u32 = 150;
 /// After the last tool use the sand keeps full avalanche relaxation for this many frames.
 const ACTIVE_SAND_FRAMES: u32 = 180;
-/// Avalanche passes per frame while nobody edits the sand (waves still erode slowly).
+/// Avalanche passes per frame while nobody edits the sand.
 const IDLE_AVALANCHE_ITERATIONS: u32 = 1;
-const SPIN_UP_EXTRA_SUBSTEPS: u32 = 20;
-const SPIN_UP_SECONDS: f32 = 20.0;
 
 struct Pipelines {
 	avalanche: vk::Pipeline,
 	tool: vk::Pipeline,
-	flux: vk::Pipeline,
-	water_update: vk::Pipeline,
-	erosion: vk::Pipeline,
-	sediment_advect: vk::Pipeline,
-	foam: vk::Pipeline,
 	caustics: vk::Pipeline,
+	readback_pack: vk::Pipeline,
 }
 
 /// Which half of every ping-pong pair is currently the "source".
 #[derive(Clone, Copy, Default)]
 pub struct Parity {
+	/// Sand heightfield: selects the descriptor set variant.
 	pub terrain: usize,
-	pub sediment: usize,
-	pub foam: usize,
+	/// One bit per pair of the simulation core (`sim::images::pair`).
+	pub sim: u32,
 }
 
 impl Parity {
 	pub fn variant(&self) -> usize {
-		GlobalDescriptors::variant(self.terrain, self.sediment, self.foam)
+		GlobalDescriptors::variant(self.terrain)
 	}
 }
 
@@ -60,16 +56,15 @@ pub struct SandScene<'a> {
 pub struct Simulation {
 	pipelines: Pipelines,
 	pub sand: SandSystem,
+	pub water: Water,
 	pub parity: Parity,
 	pub settings: SimSettings,
-	resolution: u32,
+	sizes: GridSizes,
 	cell_size: f32,
-	/// Simulation clock (s); starts negative so the wave-maker has already filled the domain with swell.
-	sim_time: f32,
+	/// This frame's parameters of the simulation core (binding 150).
+	params: Box<SimParams>,
 	frames_recorded: u32,
 	frames_since_tool: u32,
-	/// Solitary wave sent from the panel, if one is in flight.
-	big_wave: BigWave,
 }
 
 impl Simulation {
@@ -77,37 +72,56 @@ impl Simulation {
 		context: &VulkanContext,
 		descriptors: &GlobalDescriptors,
 		settings: SimSettings,
-		resolution: u32,
+		sizes: GridSizes,
 		domain_size: f32,
 	) -> Self {
 		let make = |name: &str| create_compute_pipeline(context, descriptors.pipeline_layout, name);
 		let pipelines = Pipelines {
 			avalanche: make("sand_avalanche.comp"),
 			tool: make("sand_tool.comp"),
-			flux: make("water_flux.comp"),
-			water_update: make("water_update.comp"),
-			erosion: make("sand_erosion.comp"),
-			sediment_advect: make("sediment_advect.comp"),
-			foam: make("foam.comp"),
 			caustics: make("caustics.comp"),
+			readback_pack: make("sim_readback_pack.comp"),
 		};
 		Self {
 			pipelines,
-			sand: SandSystem::new(context, descriptors, resolution, domain_size),
+			sand: SandSystem::new(context, descriptors, sizes.sand, domain_size),
+			water: Water::new(context, descriptors, sizes, domain_size),
 			parity: Parity::default(),
 			settings,
-			resolution,
-			cell_size: domain_size / resolution as f32,
-			sim_time: -SPIN_UP_SECONDS,
+			sizes,
+			cell_size: domain_size / sizes.sand as f32,
+			params: Box::new(bytemuck::Zeroable::zeroed()),
 			frames_recorded: 0,
 			frames_since_tool: ACTIVE_SAND_FRAMES,
-			big_wave: BigWave::default(),
 		}
 	}
 
-	fn groups(&self) -> [u32; 3] {
-		let count = self.resolution.div_ceil(8);
+	fn sand_groups(&self) -> [u32; 3] {
+		let count = self.sizes.sand.div_ceil(8);
 		[count, count, 1]
+	}
+
+	/// Parity mask of the simulation core once this frame's passes have run: what everything drawn
+	/// after the simulation reads (`G.simGrid.w`).
+	pub fn drawn_parity(&self) -> u32 {
+		self.parity.sim ^ FRAME_SWAPS
+	}
+
+	/// `G.simGrid`: water cells per side, metres per water cell, drift blend, parity after the frame.
+	pub fn grid_globals(&self) -> [f32; 4] {
+		[self.sizes.water as f32, self.water.dx(), self.water.drift_mix(), f32::from_bits(self.drawn_parity())]
+	}
+
+	/// Takes in what the GPU measured in a frame that has finished (the counter buffer).
+	pub fn observe(&mut self, counters: &[u32]) {
+		self.water.observe(counters);
+	}
+
+	/// Plans the frame: the water's substeps and all parameters of the simulation core. Call before
+	/// the globals are written: the drift blend goes there.
+	pub fn plan(&mut self, frame_dt: f32, environment: &crate::environment::Environment) {
+		let sea = SeaInput::new(self.settings, environment);
+		self.water.plan(frame_dt, &sea, &mut self.params);
 	}
 
 	/// Records every simulation pass for this frame.
@@ -118,11 +132,13 @@ impl Simulation {
 		frame_dt: f32,
 		tool: &ToolCommand,
 		sand_scene: &SandScene,
+		params_buffer: &Buffer,
 		mark: &mut dyn FnMut(&'static str),
 	) {
-		let groups = self.groups();
+		let groups = self.sand_groups();
 		let settings = self.settings;
 		let pipelines = &self.pipelines;
+		record_params(dispatcher, params_buffer, &self.params);
 
 		// Grabbing is handled by the sand clump system (src/sim/sand/clump.rs) after the coarse passes.
 		let grab = tool.mode == ToolMode::Grab;
@@ -156,50 +172,10 @@ impl Simulation {
 			dispatcher.compute_default(pipelines.avalanche, self.parity.variant(), &avalanche, groups);
 			self.parity.terrain ^= 1;
 		}
-
-		mark("sim_avalanche");
-		let substeps = ((frame_dt / settings.max_substep).ceil() as u32).clamp(1, settings.max_substeps);
-		let substep_dt = (frame_dt / substeps as f32).min(settings.max_substep);
-		let spin_up = if self.frames_recorded < SPIN_UP_FRAMES { SPIN_UP_EXTRA_SUBSTEPS } else { 0 };
 		self.frames_recorded += 1;
-		self.big_wave.expire(self.sim_time);
-		let big_wave = self.big_wave.gpu_parameters();
-		let foam = push([substep_dt, settings.foam_gain, settings.foam_decay, settings.veil_decay], [0.0; 4]);
-		for _ in 0..substeps + spin_up {
-			let flux = push_full(
-				[substep_dt, settings.manning_roughness, settings.water_viscosity, settings.water_drag],
-				[settings.water_roughness_damping, settings.advection_strength, 0.0, 0.0],
-				[settings.boundary_strength, settings.swell_amplitude, settings.swell_period, self.sim_time],
-				big_wave,
-			);
-			dispatcher.compute_default(pipelines.flux, self.parity.variant(), &flux, groups);
-			// Transport both bubble populations with this substep's limited
-			// face fluxes, before water_update overwrites the donor depths.
-			dispatcher.compute_default(pipelines.foam, self.parity.variant(), &foam, groups);
-			self.parity.foam ^= 1;
-			let update = push_wide(
-				[substep_dt, settings.boundary_strength, settings.swell_amplitude, settings.swell_period],
-				[self.sim_time, 0.0, 0.0, 0.0],
-				big_wave,
-			);
-			dispatcher.compute_default(pipelines.water_update, self.parity.variant(), &update, groups);
-			self.sim_time += substep_dt;
-		}
-		mark("sim_water");
+		mark("sim_avalanche");
 
-		let erosion = push_wide(
-			[frame_dt, settings.erode_rate, settings.deposit_rate, settings.capacity_factor],
-			[
-				settings.infiltration_rate,
-				settings.groundwater_drain,
-				settings.wet_rate,
-				settings.evaporation_rate,
-			],
-			[settings.seep_rate, settings.water_table_level, settings.moisture_drain_down, 0.0],
-		);
-		dispatcher.compute_default(pipelines.erosion, self.parity.variant(), &erosion, groups);
-		self.parity.terrain ^= 1;
-		mark("sim_erosion");
+		self.water.record(dispatcher, self.parity.variant(), &mut self.parity.sim, mark);
 
 		// Detail window, clumps and particles work on the final coarse terrain of the frame.
 		let sand_frame = SandFrame {
@@ -217,52 +193,43 @@ impl Simulation {
 		self.sand.stages.record(&sand_frame, mark);
 		self.sand.window.mark_synced();
 
-		let advect = push([frame_dt, 0.0, 0.0, 0.0], [0.0; 4]);
-		dispatcher.compute_default(pipelines.sediment_advect, self.parity.variant(), &advect, groups);
-		mark("sim_sediment");
-		self.parity.sediment ^= 1;
-
 		// Caustics are refreshed at half rate; the pattern changes smoothly enough.
 		if self.frames_recorded % 2 == 0 {
-			dispatcher.compute_default(pipelines.caustics, self.parity.variant(), &push([0.0; 4], [0.0; 4]), groups);
+			let side = self.sizes.water.div_ceil(8);
+			dispatcher.compute_default(pipelines.caustics, self.parity.variant(), &push([0.0; 4], [0.0; 4]), [side, side, 1]);
 		}
 		mark("sim_caustics");
 	}
 
-	/// Rebuilds the detail window from the sim heightfield (after the island is replaced).
-	pub fn reset_sand(&mut self) {
-		self.sand.reset();
+	/// Packs the water around the player for the CPU readback (RGBA32_WINDOW_WATER), on the sand
+	/// grid from `origin` (sand cells). Records after everything that changes the water this frame.
+	pub fn record_window(&self, dispatcher: &Dispatcher, origin: (usize, usize)) {
+		let constants = push([origin.0 as f32, origin.1 as f32, self.sizes.sand as f32, 0.0], [0.0; 4]);
+		let side = (super::images::WINDOW_CELLS).div_ceil(8);
+		dispatcher.compute_default(self.pipelines.readback_pack, self.parity.variant(), &constants, [side, side, 1]);
 	}
 
-	/// Swell parameters and the solver clock after this frame's substeps, for the open-ocean surface.
-	pub fn climate(&self) -> WaterClimate {
-		WaterClimate::new(self.settings.swell_amplitude, self.settings.swell_period, self.sim_time, self.big_wave)
+	/// Rebuilds the detail window from the sim heightfield and starts the water anew (after the
+	/// island is replaced).
+	pub fn reset_sand(&mut self) {
+		self.sand.reset();
+		self.water.reset();
 	}
 
 	/// Sends one big solitary wave (height and period from the settings) towards the beach.
 	pub fn send_big_wave(&mut self) {
-		let domain_size = self.cell_size * self.resolution as f32;
-		self.big_wave =
-			BigWave::launch(self.sim_time, self.settings.big_wave_height, self.settings.big_wave_period, domain_size);
+		self.water.send_big_wave(self.settings.big_wave_height, self.settings.big_wave_period);
 	}
 
 	pub fn big_wave_in_flight(&self) -> bool {
-		self.big_wave.in_flight()
+		self.water.big_wave_in_flight()
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {
 		self.sand.destroy(context);
+		self.water.destroy(context);
 		let pipelines = &self.pipelines;
-		for pipeline in [
-			pipelines.avalanche,
-			pipelines.tool,
-			pipelines.flux,
-			pipelines.water_update,
-			pipelines.erosion,
-			pipelines.sediment_advect,
-			pipelines.foam,
-			pipelines.caustics,
-		] {
+		for pipeline in [pipelines.avalanche, pipelines.tool, pipelines.caustics, pipelines.readback_pack] {
 			unsafe { context.device.destroy_pipeline(pipeline, None) };
 		}
 	}

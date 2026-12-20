@@ -10,6 +10,7 @@
 // Dispatch: (64 / 8, 64 / 8, instance count). Run every frame after the water simulation.
 
 #include "rock_field.glsl"
+#include "sim_state.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -58,16 +59,17 @@ void main() {
 	vec2 outward = horizontal > 0.2 ? worldNormal.xz / horizontal : vec2(0.0);
 	vec2 probeXZ = worldPos.xz + outward * PROBE_OUTSET;
 	vec2 uv = probeXZ / G.sim.x + 0.5;
-	vec4 water = textureLod(uW, uv, 0.0);
-	float sandHeight = textureLod(uT, uv, 0.0).r;
+	vec2 drawn = simDrawn(uv);
+	vec2 ownUv = worldPos.xz / G.sim.x + 0.5;
 
-	bool reached = false;
-	if (water.r > WET_DEPTH) {
-		float surface = rockSimulatedBedUv(uv, sandHeight) + water.r;
-		float approach = max(-dot(water.gb, outward), 0.0);
+	// The surf keeps how high moving water climbed the solids around here (foam.w, surf_foam.comp),
+	// and whether water runs over the stone from above (damp, surf_damp.comp).
+	bool reached = worldPos.y < simFoam(ownUv).w || (simDamp(ownUv) > 1.0 && worldNormal.y > -0.3);
+	if (drawn.y > WET_DEPTH) {
+		float approach = max(-dot(simFlow(uv).xy, outward), 0.0);
 		float runUp = approach * approach / (2.0 * GRAVITY);
-		float spray = 0.08 * textureLod(uFoam, uv, 0.0).r;
-		reached = worldPos.y < surface + runUp + spray;
+		float spray = 0.08 * simFoam(uv).x;
+		reached = reached || worldPos.y < drawn.x + runUp + spray;
 	}
 
 	float wetness = imageLoad(iRockWetness, atlasTexel).r;

@@ -53,10 +53,11 @@ vec3 oceanSurfacePosition(vec2 xz, float distanceToCamera) {
 	return vec3(xz.x, 0.0, xz.y) + displacement;
 }
 
-// Simulated surface height, exactly bed + depth (dry cells lie on the bed; the fragment shader
-// reconstructs the per-pixel height and discards dry pixels, so there is no artificial depression).
-float simSurfaceHeight(vec2 uv) {
-	return waterBedHeight(uv) + waterSimDepth(uv);
+// Level of the drawn surface (dry cells lie on the bed; the fragment shader reconstructs the
+// per-pixel height and discards dry pixels). Far from the camera the mesh reads coarser mips.
+float simSurfaceHeight(vec2 uv, float distanceToCamera) {
+	float lod = clamp(log2(max(distanceToCamera, 1.0) / 24.0), 0.0, 5.0);
+	return simDrawnLod(uv, lod).x;
 }
 
 void main() {
@@ -69,7 +70,7 @@ void main() {
 	float simWeight = waterSimWeight(xz);
 
 	if (simWeight > 0.0) {
-		float simHeight = simSurfaceHeight(uv);
+		float simHeight = simSurfaceHeight(uv, distanceToCamera);
 		position.y = mix(position.y, simHeight, simWeight);
 		position.xz = mix(position.xz, xz, simWeight);
 	}

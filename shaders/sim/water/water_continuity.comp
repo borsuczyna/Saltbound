@@ -1,0 +1,52 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/water.wgsl (continuity)
+//
+// Continuity of one substep, and the swell forcing at the rim: a relaxation zone all round the
+// square follows the sea of seaAt() (the same function that displaces the open sea outside), and
+// swallows outgoing waves.
+//
+// Push constants: p3.z = substep, p3.w = parity mask. Reads the current state, writes the other.
+// Dispatch: N / 8 x N / 8.
+
+#include "water_solver.glsl"
+#include "sea_sample.glsl"
+
+void main() {
+	ivec2 i = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 n = waterSize();
+	vec4 C = loadState(i);
+	vec4 E = loadState(i + ivec2(1, 0));
+	vec4 S = loadState(i + ivec2(0, 1));
+	vec4 W = loadState(i + ivec2(-1, 0));
+	vec4 N = loadState(i + ivec2(0, -1));
+	if (i.x == 0) {
+		W.y = 0.0;
+	}
+	if (i.y == 0) {
+		N.z = 0.0;
+	}
+
+	float dx = pDx();
+	float dt = pDt();
+	float outflow = faceDepth(C, E, C.y) * C.y - faceDepth(W, C, W.y) * W.y
+		+ faceDepth(C, S, C.z) * C.z - faceDepth(N, C, N.z) * N.z;
+	vec4 s = C;
+	s.x = max(C.x - dt / dx * outflow, 0.0);
+
+	// Relaxation zone: the rim follows the swell, the same as the open sea outside, and swallows
+	// outgoing waves. Only where it is sea: where a beach runs across the rim, forcing the sea's
+	// level onto the sand would lay a sheet of water along it.
+	vec2 p = cellPosition(i, dx, float(n.x));
+	float e = 0.5 * dx * float(n.x) - max(abs(p.x), abs(p.y));
+	float rim = pRim();
+	if (e < rim) {
+		float q = 1.0 - e / rim;
+		float f = (1.0 - exp(-dt * pRimRate() * q * q)) * smoothstep(0.1, 0.6, pSeaLevel() - C.w);
+		SeaSample w = seaAt(waterStep(), p, 0.0);
+		s.x = mix(s.x, max(pSeaLevel() + w.height - s.w, 0.0), f);
+		s.y = mix(s.y, w.velocity.x, f);
+		s.z = mix(s.z, w.velocity.y, f);
+	}
+	storeState(i, s);
+}

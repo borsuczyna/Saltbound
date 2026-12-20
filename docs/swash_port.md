@@ -74,3 +74,19 @@ queries, 2-3 frames latency, extrapolated by value + gradient) on top of these.
 Bodies never edit sand directly. Prints, furrows and packing come from the body maps (sim).
 Volumes that bodies or hands put down or take (swash `Sand.mound`, lumps, the handful) go through
 the existing tool path (`ToolCommand` / sand detail editing), extended by sim if needed.
+
+### Simulation core bindings (sim, 150-158)
+
+- 150 `SimParams` (std430 SSBO, `shaders/common/sim_params.glsl`, `src/sim/params.rs`): per-substep
+  water parameters, the swell stages (one per substep plus the drawn moment), sand parameters and
+  the tool operations, written once per frame with `vkCmdUpdateBuffer`.
+- 151/152 rgba32f, 153/154 r32f, 155/156 rg32f, 157/158 rgba16f: descriptor arrays of the
+  simulation images, sampled / storage (`shaders/common/sim_images.glsl`, `src/sim/images.rs`).
+  Ping-pong pairs sit in adjacent slots; which half is current is one bit per pair in a parity
+  mask: sim passes get it in `pc.p3.w`, everything drawn reads `G.simGrid.w` (the mask after the
+  frame's passes). `G.simGrid` = (water cells per side, water cell size, foam drift blend, mask).
+- The solid map of the rocks (`RGBA16_SOLIDS`, swash `SolidMap`) replaces the old rock height map:
+  bindings 124/125 are gone. Readers use `rockTopHeight` in `rock_field.glsl` or `simDrawn` /
+  `simWaterDepth` in `shaders/common/sim_state.glsl`.
+- Feedback counters (binding 32): `c[4]` / `c[5]` = deepest water / fastest deep flow of the frame
+  (float bits), read back for the next time step.

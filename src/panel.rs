@@ -85,8 +85,9 @@ impl Panel {
 					ui.slider("Direction offset",-180.0,180.0,&mut e.swell_angle);
 					ui.slider("Cross sea",0.0,2.0,&mut e.cross_sea);
 					ui.slider("Boundary drive",0.1,5.0,&mut sim.boundary_strength);
-					ui.slider("Water drag",0.0,0.15,&mut sim.water_drag);
 					ui.slider("Bed friction",0.005,0.08,&mut sim.manning_roughness);
+					ui.slider("Short-wave damping",0.0,0.05,&mut sim.short_wave_damping);
+					ui.slider("Ground water exchange",0.0,3.0,&mut sim.ground_exchange);
 					ui.separator();
 					ui.slider("Big wave height (m)",0.3,4.0,&mut sim.big_wave_height);
 					ui.slider("Big wave duration (s)",4.0,16.0,&mut sim.big_wave_period);
@@ -94,7 +95,7 @@ impl Panel {
 					if game.big_wave_in_flight { ui.same_line(); ui.text_disabled("wave on its way..."); }
 					ui.separator();
 					ui.slider("Foam production",0.0,3.5,&mut sim.foam_gain);
-					ui.slider("Foam decay",0.05,2.5,&mut sim.foam_decay);
+					ui.slider("Foam life (s)",0.5,15.0,&mut sim.foam_life);
 					ui.text_wrapped("New waves travel from the edge of the simulation. Allow time for them to reach the beach.");
 				}
 				if let Some(_tab) = ui.tab_item("Light") {
@@ -121,11 +122,6 @@ impl Panel {
 					ui.separator();
 					ui.slider("Brush (m)",0.25,3.0,&mut game.brush_radius);
 					ui.slider("Avalanche rate",0.01,0.20,&mut sim.avalanche_rate);
-					ui.slider("Erosion",0.0,0.6,&mut sim.erode_rate);
-					ui.slider("Deposition",0.0,4.0,&mut sim.deposit_rate);
-					ui.slider("Wetting",0.1,5.0,&mut sim.wet_rate);
-					ui.slider("Evaporation",0.0,0.10,&mut sim.evaporation_rate);
-					ui.slider("Infiltration",0.0,0.01,&mut sim.infiltration_rate);
 					ui.separator();
 					if ui.button("Reset sand and wave settings") {
 						e.beach=[1.0;4];

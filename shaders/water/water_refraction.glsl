@@ -15,10 +15,11 @@ struct WaterRefraction {
 	float bedVisibility;    // 0 open ocean, 1 solid bed visible
 };
 
-// Extra extinction (1/m) from suspended sediment, concentration = sand volume fraction.
+// Extra extinction (1/m) from sand stirred up where fast water meets a shallow bed (foam.z,
+// surf_foam.comp), denser the thinner the water it is mixed into.
 float waterTurbidity(vec2 uv, float depth) {
-	float concentration = textureLod(uS, uv, 0.0).r / max(depth, 0.02);
-	return clamp(concentration * 40.0, 0.0, 4.0);
+	float stirred = simFoam(uv).z;
+	return clamp(stirred * 2.5 / max(sqrt(max(depth, 0.02)), 0.3), 0.0, 4.0);
 }
 
 vec3 waterExtinction(float turbidity) {

@@ -137,16 +137,7 @@ void main() {
 		result = applyPush(cell, sand);
 	}
 
-	// Digging or pushing sand under water must not leave a hole in the water surface: the water
-	// refills the void at once (surface elevation is kept), otherwise the sudden depression
-	// launches a large wave that the solver cannot damp. Deposited sand still displaces water.
-	if (mode == MODE_DIG || mode == MODE_PUSH) {
-		vec4 water = imageLoad(iW, cell);
-		if (water.r > SUBMERGED_DEPTH) {
-			water.r = max(water.r + (sand.r - result.r), 0.0);
-			imageStore(iW, cell, water);
-		}
-	}
+
 
 	imageStore(iTdst, cell, result);
 }

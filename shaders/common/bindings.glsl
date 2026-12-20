@@ -22,6 +22,7 @@ layout(set=0, binding=0, std140) uniform Globals {
     vec4 detail;     // sand detail window: xy = origin in global detail texels, z = texel size (m), w = texels per side (0 = off)
     vec4 giNear;     // xy = world XZ corner of the near GI level, z = its extent (m), w = current history parity
     vec4 beach;      // mineral contrast, wind ripples, debris density, residual film
+    vec4 simGrid;    // x = water cells per side, y = water cell size (m), z = foam drift blend, w = parity mask of the simulation images (bits)
 } G;
 layout(set=0, binding=140) uniform sampler2D uMinerals;
 layout(set=0, binding=141) uniform sampler2D uSandRelief;
@@ -53,17 +54,9 @@ layout(set=0, binding=15) uniform sampler2DArray uOceanNorm;
 layout(set=0, binding=20, rgba32f) uniform image2D iTsrc;
 layout(set=0, binding=21, rgba32f) uniform image2D iTdst;
 layout(set=0, binding=22) uniform sampler2D uT;          // sampled view of Tsrc
-// W: r = water depth (m), g = vel x (m/s), b = vel z (m/s), a = unused
-layout(set=0, binding=23, rgba32f) uniform image2D iW;
-layout(set=0, binding=24) uniform sampler2D uW;
-layout(set=0, binding=25, rgba32f) uniform image2D iFlux; // outflow (m^2/s) toward -x, +x, -z, +z
-layout(set=0, binding=26, r32f) uniform image2D iSsrc;    // suspended sediment (m of sand equivalent column)
-layout(set=0, binding=27, r32f) uniform image2D iSdst;
-layout(set=0, binding=28) uniform sampler2D uS;
-layout(set=0, binding=29, rgba16f) uniform image2D iFoamSrc; // surface bubbles, entrained air, recent wash, source
-layout(set=0, binding=30, rgba16f) uniform image2D iFoamDst;
-layout(set=0, binding=31) uniform sampler2D uFoam;
-layout(set=0, binding=32, std430) buffer Counters { uint c[16]; } uCnt;  // [0]=removed sand (fixed point 1e-6 m^3), [1]=deposited, [2]=water in, ...
+// The water, its surf and the swash sand core live in bindings 150-169: see sim_images.glsl,
+// sim_params.glsl and sim_state.glsl.
+layout(set=0, binding=32, std430) buffer Counters { uint c[16]; } uCnt;  // [0]=removed sand (fixed point 1e-6 m^3), [1]=deposited, [4]/[5]=deepest water / fastest deep flow (float bits), [8]=luminance
 layout(set=0, binding=33) uniform sampler2D uSceneColor;  // copy of HDR scene before water
 layout(set=0, binding=34) uniform sampler2D uSceneDepth;  // copy of depth (device depth 0..1, reversed-Z NOT used: standard)
 layout(set=0, binding=35, r16f) uniform image2D iCaustics;
@@ -114,13 +107,6 @@ layout(set=0, binding=101) uniform sampler2DArray uClumpSurface;
 // ---- Sand detail editing (102-103), see shaders/common/sand_detail_editing.glsl ----
 layout(set=0, binding=102, r32ui) uniform uimage2D iSandDetailActivity; // per 16 x 16 texel tile: frames of relaxation left (toroidal)
 // Storage buffer 103 (detail work: active tile list, stamp scratch) is declared in sand_detail_editing.glsl.
-// ---- Water (reserved range 110-119) ----
-// Wave climate shared by the solver's wave-maker and the open-ocean surface. Rewritten every frame
-// (vkCmdUpdateBuffer) after the simulation passes, so the swell clock matches the simulated surface.
-layout(set=0, binding=110, std430) readonly buffer WaterClimate {
-    vec4 swell;     // x = amplitude (m), y = period (s), z = swell clock (s, solver time), w = unused
-    vec4 bigWave;   // x = arrival clock (s), y = height (m, 0 = none), z = period (s), w = unused
-} uClimate;
 // Particle system buffers: 106 (compaction scratch), 107 (sun-space opacity map) and 109
 // (per-particle lighting) are declared in sand_particles.glsl, 108 (surface layer grid) in
 // shaders/sim/sand_particle_layer.glsl.
@@ -135,8 +121,6 @@ layout(set=0, binding=130, std430) buffer AcousticBins { uint bins[]; } uAcousti
 // Storage buffers 120 (archetypes + instances) and 121 (acceleration grids) are declared there.
 layout(set=0, binding=122) uniform sampler3D uRockSdf;                 // r16f atlas, 4 x 2 tiles of 128^3, local units
 layout(set=0, binding=123, r16f) uniform image3D iRockSdf;             // written once by rock_bake.comp
-layout(set=0, binding=124) uniform sampler2D uRockHeight;              // sim grid: r top, g bottom, b water bed, a coverage
-layout(set=0, binding=125, rgba16f) uniform image2D iRockHeight;
 layout(set=0, binding=126) uniform sampler2D uRockWetness;             // 8 x 8 tiles of 64^2 octahedral wetness [0,1]
 layout(set=0, binding=127, r32f) uniform image2D iRockWetness;
 

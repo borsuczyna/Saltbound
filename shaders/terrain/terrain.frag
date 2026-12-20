@@ -47,7 +47,7 @@ void main() {
 	float fineFootprint = sqrt(min(footprintX, footprintY) * max(footprintX, footprintY));
 
 	vec2 uv = worldToUv(worldPos.xz);
-	float sediment = texture(uS, uv).r;
+	float sediment = simSediment(uv);
 
 	SandField field = sampleSandField(worldPos.xz);
 	// ---- Sand detail window: detail normals, edited-surface relief and moisture ----
@@ -55,7 +55,7 @@ void main() {
 	applySandDetailToField(field, detail);
 	// ---- /Sand detail window ----
 	SandSurface surface = buildSandSurface(field, worldPos.xz, footprint, fineFootprint,
-		mat2(dFdx(worldPos.xz),dFdy(worldPos.xz)), textureLod(uFoam,uv,0.0).b);
+		mat2(dFdx(worldPos.xz),dFdy(worldPos.xz)), simFoam(uv).x);
 	surface.occlusion *= detail.occlusion;
 	vec3 normal = surface.normal;
 

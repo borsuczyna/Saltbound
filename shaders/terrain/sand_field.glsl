@@ -6,6 +6,7 @@
 
 #include "terrain_height.glsl"
 #include "sand_noise.glsl"
+#include "sim_state.glsl"
 
 struct SandField {
 	vec2 worldXZ;
@@ -47,7 +48,7 @@ SandField sampleSandField(vec2 worldXZ) {
 
 	vec2 uv = worldToUv(worldXZ);
 	vec4 simState = texture(uT, uv);
-	field.waterDepth = texture(uW, uv).r;
+	field.waterDepth = simWaterDepth(uv);
 
 	// Ragged wet/dry edges: the sim moisture is only 8 cm resolution.
 	float edgeNoise = 0.16 * sandGradientNoise(worldXZ / 0.45) + 0.08 * sandGradientNoise(worldXZ / 0.11);

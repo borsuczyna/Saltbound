@@ -43,8 +43,7 @@ float ditherHash(uvec2 cell, uint frame) {
 }
 
 void accumulate(ivec2 cell, float area, vec3 listener, vec4 rock, bool farPass, uint firstRing) {
-	vec4 water = imageLoad(iW, cell);
-	float surfaceHeight = imageLoad(iTsrc, cell).r + water.r;
+	float surfaceHeight = acousticBed(cell) + acousticWater(cell).x;
 	vec3 offset = vec3(cellToWorld(cell), surfaceHeight).xzy - listener;
 	float distance = length(offset);
 	bool inNearDisc = distance < ACOUSTIC_NEAR_RADIUS;

@@ -10,6 +10,7 @@
 #define SIM_COMMON_GLSL
 
 #include "bindings.glsl"
+#include "sim_state.glsl"
 
 const float GRAV = 9.81;
 
@@ -55,9 +56,10 @@ vec4 loadT(ivec2 cell) {
 	return imageLoad(iTsrc, clampCell(cell));
 }
 
-// W: r = water depth, g = velocity x, b = velocity z.
+// Water at the centre of a sand cell: r = depth, g = velocity x, b = velocity z.
 vec4 loadW(ivec2 cell) {
-	return imageLoad(iW, clampCell(cell));
+	vec4 state = simWaterState((vec2(clampCell(cell)) + 0.5) / float(gridSize()));
+	return vec4(state.xyz, 0.0);
 }
 
 // ---- Sand physics ----------------------------------------------------------

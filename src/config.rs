@@ -10,13 +10,24 @@ pub enum Quality {
 }
 
 impl Quality {
-	/// Simulation grid resolution (cells per side).
+	/// Sand grid resolution (cells per side of the 160 m domain).
 	pub fn sim_resolution(self) -> u32 {
 		match self {
 			Quality::Low => 512,
 			Quality::Medium => 1024,
 			Quality::High => 1024,
 			Quality::Ultra => 1536,
+		}
+	}
+
+	/// Shallow-water grid resolution (cells per side of the 160 m domain): 7.8 cm cells on Ultra.
+	/// The solver's time step follows the cell size (swash Water.ts).
+	pub fn water_resolution(self) -> u32 {
+		match self {
+			Quality::Low => 768,
+			Quality::Medium => 1024,
+			Quality::High => 1536,
+			Quality::Ultra => 2048,
 		}
 	}
 
@@ -113,35 +124,25 @@ pub struct SimSettings {
 	pub avalanche_rate: f32,
 	pub moisture_diffusion: f32,
 	pub disturbance_gain: f32,
+	/// Manning roughness of the bed (s / m^(1/3)).
 	pub manning_roughness: f32,
-	pub water_viscosity: f32,
-	pub water_drag: f32,
-	pub water_roughness_damping: f32,
+	/// Viscosity against short, jittering waves (m^2/s), on converging flow only (swash `calm`).
+	pub short_wave_damping: f32,
+	/// How hard the rim follows the open sea: 1 = swash's relaxation rate.
 	pub boundary_strength: f32,
-	pub max_substep: f32,
-	pub max_substeps: u32,
-	pub erode_rate: f32,
-	pub deposit_rate: f32,
-	pub capacity_factor: f32,
-	pub infiltration_rate: f32,
-	pub groundwater_drain: f32,
-	pub wet_rate: f32,
-	pub evaporation_rate: f32,
+	/// Foam made by breaking, 1 = swash.
 	pub foam_gain: f32,
-	pub foam_decay: f32,
-	/// Fading rate (1/s) of the milky aerated veil once the breaking stops.
-	pub veil_decay: f32,
-	pub dig_speed: f32,
-	pub deposit_speed: f32,
-	pub advection_strength: f32,
+	/// Seconds a thick foam patch lives.
+	pub foam_life: f32,
+	/// Amplitude (m) of the swell on the shelf: its significant height is twice this.
 	pub swell_amplitude: f32,
+	/// Peak period (s) of the groundswell.
 	pub swell_period: f32,
 	/// Crest height (m) and duration (s) of the wave sent by the panel's "Send big wave".
 	pub big_wave_height: f32,
 	pub big_wave_period: f32,
-	pub seep_rate: f32,
-	pub water_table_level: f32,
-	pub moisture_drain_down: f32,
+	/// Exchange of water between the surface and the sand, 1 = swash; 0 holds every drop on top.
+	pub ground_exchange: f32,
 }
 
 impl Default for SimSettings {
@@ -151,39 +152,21 @@ impl Default for SimSettings {
 			avalanche_rate: 0.12,
 			moisture_diffusion: 0.01,
 			disturbance_gain: 40.0,
-			manning_roughness: 0.025,
-			water_viscosity: 0.0,
-			water_drag: 0.035,
-			water_roughness_damping: 180.0,
-			boundary_strength: 3.0,
-			max_substep: 0.006,
-			max_substeps: 6,
-			erode_rate: 0.2,
-			deposit_rate: 2.0,
-			capacity_factor: 0.006,
-			infiltration_rate: 0.002,
-			groundwater_drain: 0.00003,
-			wet_rate: 2.0,
-			evaporation_rate: 0.025,
-			foam_gain: 1.2,
-			foam_decay: 0.5,
-			veil_decay: 1.5,
-			dig_speed: 1.6,
-			deposit_speed: 0.012,
-			advection_strength: 1.0,
+			manning_roughness: 0.021,
+			short_wave_damping: 0.01,
+			boundary_strength: 1.0,
+			foam_gain: 1.0,
+			foam_life: 5.5,
 			swell_amplitude: 0.24,
-			swell_period: 6.2,
+			swell_period: 7.7,
 			big_wave_height: 1.4,
 			big_wave_period: 9.0,
-			seep_rate: 0.08,
-			water_table_level: 0.0,
-			moisture_drain_down: 0.12,
+			ground_exchange: 1.0,
 		}
 	}
 }
 
 /// Direction (radians from +X towards +Z) the main swell travels in: straight onto the spawn beach.
-/// Matches `SWELL_MAIN_DIRECTION` in `shaders/sim/water_swell.glsl`.
 pub fn swell_travel_direction() -> f32 {
 	let travel = -crate::world::coast::SPAWN_DIRECTION;
 	travel.y.atan2(travel.x)

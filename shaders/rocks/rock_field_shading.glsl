@@ -32,18 +32,17 @@ const float WET_PROBE_OUTSET = 0.12;
 const float WET_PROBE_DEPTH = 0.004;
 const float DIELECTRIC_F0 = 0.04;
 
-// Water surface just outside the rock face, on the bed the water solver integrates on.
-// Returns ROCK_NO_HEIGHT where the probe is dry.
+// Drawn water surface just outside the rock face. Returns ROCK_NO_HEIGHT where the probe is dry.
 float waterSurfaceBeside(vec3 worldPos, vec3 normal) {
 	float horizontal = length(normal.xz);
 	vec2 outward = horizontal > 0.2 ? normal.xz / horizontal : vec2(0.0);
 	vec2 uv = worldToUv(worldPos.xz + outward * WET_PROBE_OUTSET);
-	float depth = textureLod(uW, uv, 0.0).r;
-	if (depth < WET_PROBE_DEPTH) {
+	vec2 drawn = simDrawn(uv);
+	if (drawn.y < WET_PROBE_DEPTH) {
 		return ROCK_NO_HEIGHT;
 	}
 
-	return rockSimulatedBedUv(uv, textureLod(uT, uv, 0.0).r) + depth;
+	return drawn.x;
 }
 
 // Occlusion of the hemisphere by the distance field itself: cracks, pits and the lobes' creases.
@@ -115,7 +114,7 @@ void main() {
 	surfaceInput.tint = instance.material.y;
 	surfaceInput.lichen = instance.material.z;
 	surfaceInput.wetness = wetness;
-	surfaceInput.sandHeight = textureLod(uT, simUv, 0.0).r;
+	surfaceInput.sandHeight = simSandHeight(simUv);
 	RockMaterial material = evaluateRockMaterial(surfaceInput);
 
 	vec3 normal = material.normal;
@@ -132,7 +131,7 @@ void main() {
 	float columnDepth = waterSurface - worldPos.y;
 	vec3 ambientTransmittance = vec3(1.0);
 	if (columnDepth > 0.0) {
-		float sediment = textureLod(uS, simUv, 0.0).r;
+		float sediment = simSediment(simUv);
 		sunLight *= sunlightThroughWater(columnDepth, sunDir.y, sediment) * mix(1.0, textureLod(uCaustics, simUv, 0.0).r, 0.7);
 		ambientTransmittance = beerLambert(waterExtinction(sediment), columnDepth);
 	}

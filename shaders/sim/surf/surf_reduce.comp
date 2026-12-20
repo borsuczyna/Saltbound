@@ -1,0 +1,31 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/surf.wgsl (reduce, front_coarse)
+//
+// Further mips of the drawn surface for the mesh far away: the level follows the wet part, so
+// beaches do not pull the water up along the shore; depth is a plain mean.
+//
+// Push constants: p0.z = target mip (2..5). Dispatch: ceil(side / 8)^2.
+
+#include "surf_common.glsl"
+
+vec2 frontCoarse(vec2 a, vec2 b, vec2 c, vec2 d) {
+	vec4 w = vec4(a.y > 0.002 ? 1.0 : 0.02, b.y > 0.002 ? 1.0 : 0.02, c.y > 0.002 ? 1.0 : 0.02, d.y > 0.002 ? 1.0 : 0.02);
+	return vec2(dot(w, vec4(a.x, b.x, c.x, d.x)) / (w.x + w.y + w.z + w.w), 0.25 * (a.y + b.y + c.y + d.y));
+}
+
+void main() {
+	int mip = int(pc.p0.z + 0.5);
+	int target = RG32_SURFACE_MIP(0) + mip;
+	ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(o, imageSize(iSimRg32[target])))) {
+		return;
+	}
+	ivec2 p = o * 2;
+	int source = target - 1;
+	vec2 a = imageLoad(iSimRg32[source], p).xy;
+	vec2 b = imageLoad(iSimRg32[source], p + ivec2(1, 0)).xy;
+	vec2 c = imageLoad(iSimRg32[source], p + ivec2(0, 1)).xy;
+	vec2 d = imageLoad(iSimRg32[source], p + ivec2(1, 1)).xy;
+	imageStore(iSimRg32[target], o, vec4(frontCoarse(a, b, c, d), 0.0, 0.0));
+}

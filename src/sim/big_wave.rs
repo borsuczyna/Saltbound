@@ -1,41 +1,57 @@
 //! A single large solitary wave sent on demand from the panel ("Send big wave").
 //!
-//! The wave is one long-crested hump (sech^2 profile) travelling with the main swell train. It is
-//! launched well outside the simulation domain, so it is first seen on the open ocean, runs in from
-//! the horizon and enters the solver through the wave-maker band like the regular swell. The solver
-//! passes and the open-ocean surface evaluate the same profile from `gpu_parameters()`
-//! (`bigWaveState` in `shaders/sim/water_swell.glsl`).
+//! The wave is one long-crested sech^2 hump travelling on the mean heading of the swell. It is
+//! launched well upstream of the simulated square, so it is first seen on the open sea and runs in
+//! from the horizon. `seaAt` (shaders/common/sea_sample.glsl) adds it to the swell, so it enters the
+//! solver through the same relaxation zone at the rim as the swell, and the solver then shoals,
+//! breaks and runs it up the beach like any other wave.
 
-/// Distance (m) upstream of the domain edge where the crest starts when the wave is sent.
+/// Distance (m) upstream of the square where the crest starts when the wave is sent.
 const LEAD_DISTANCE: f32 = 150.0;
-/// Phase speed across the outer shelf (m/s); must match `SHELF_C` in `water_swell.glsl`.
-const SHELF_SPEED: f32 = 5.9;
-/// Time (in wave periods) the hump needs to leave the domain after its crest entered it.
-const CLEAR_PERIODS: f32 = 6.0;
+/// Half widths behind the crest after which the hump has left the square.
+const CLEAR_HALF_WIDTHS: f32 = 6.0;
+const GRAVITY: f32 = 9.81;
 
 #[derive(Clone, Copy, Default)]
 pub struct BigWave {
-	/// Solver clock (s) at which the crest reaches the upstream edge of the domain.
-	arrival_clock: f32,
+	/// Solver time (s) at which the wave was sent.
+	launch_time: f64,
+	/// Crest position along the heading at launch (m, from the centre of the square).
+	start: f32,
 	/// Crest height above the still water level (m); 0 = no wave in flight.
 	height: f32,
-	/// Duration of the hump passing a fixed point (s).
-	period: f32,
-	/// Solver clock (s) after which the wave has left the domain.
-	expiry_clock: f32,
+	/// Half width of the sech^2 hump (m).
+	half_width: f32,
+	/// Phase speed on the shelf (m/s), solitary-wave celerity sqrt(g (d + H)).
+	celerity: f32,
+	/// Crest position (m) beyond which the wave has left the square.
+	exit: f32,
 }
 
 impl BigWave {
-	/// Sends a wave of `height` (m) and `period` (s) at solver time `now`.
-	pub fn launch(now: f32, height: f32, period: f32, domain_size: f32) -> Self {
-		let arrival_clock = now + LEAD_DISTANCE / SHELF_SPEED;
-		let crossing = domain_size * std::f32::consts::SQRT_2 / SHELF_SPEED;
-		Self { arrival_clock, height, period, expiry_clock: arrival_clock + crossing + CLEAR_PERIODS * period }
+	/// Sends a wave of `height` (m) that takes about `duration` seconds to pass a point, at solver
+	/// time `now`, on a heading whose upstream edge of the square lies `edge` metres from its centre.
+	pub fn launch(now: f64, height: f32, duration: f32, shelf_depth: f32, edge: f32) -> Self {
+		let celerity = (GRAVITY * (shelf_depth + height)).sqrt();
+		// Nearly all of a sech^2 hump lies within three half widths of its crest.
+		let half_width = (celerity * duration / 6.0).max(2.0);
+		Self {
+			launch_time: now,
+			start: -(edge + LEAD_DISTANCE),
+			height,
+			half_width,
+			celerity,
+			exit: edge + CLEAR_HALF_WIDTHS * half_width,
+		}
 	}
 
-	/// Drops the wave once it has run through the whole domain.
-	pub fn expire(&mut self, now: f32) {
-		if self.height > 0.0 && now > self.expiry_clock {
+	fn crest(&self, now: f64) -> f32 {
+		self.start + self.celerity * (now - self.launch_time) as f32
+	}
+
+	/// Drops the wave once it has run through the whole square.
+	pub fn expire(&mut self, now: f64) {
+		if self.height > 0.0 && self.crest(now) > self.exit {
 			*self = Self::default();
 		}
 	}
@@ -44,8 +60,15 @@ impl BigWave {
 		self.height > 0.0
 	}
 
-	/// (arrival clock, height, period, 0) as read by the shaders.
-	pub fn gpu_parameters(&self) -> [f32; 4] {
-		[self.arrival_clock, self.height, self.period, 0.0]
+	pub fn height(&self) -> f32 {
+		self.height
+	}
+
+	/// (crest position along the heading, height, half width, celerity) at time `now`, as `seaAt` reads it.
+	pub fn stage(&self, now: f64) -> [f32; 4] {
+		if !self.in_flight() {
+			return [0.0; 4];
+		}
+		[self.crest(now), self.height, self.half_width, self.celerity]
 	}
 }
