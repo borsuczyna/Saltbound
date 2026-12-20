@@ -1,39 +1,35 @@
-// Deterministic incoming swell used as the wave-maker at the sim domain edge: grouped, slightly
-// bichromatic waves travelling inward from every boundary point, so the shore always receives
-// periodic wave sets even when the player stands still.
-// Include after sim_common.glsl. Time is the simulation clock (not the frame clock) so the sim can spin up.
+// Incoming wave packets at the open boundary. Both solver passes evaluate the
+// same phase, so the imposed discharge travels with the imposed elevation.
 #ifndef WATER_SWELL_GLSL
 #define WATER_SWELL_GLSL
 
-const float SWELL_TWO_PI = 6.2831853;
+// Approximate phase speed across the outer shelf (3.8 m deep).
+const float SHELF_C = 5.9;
 
-// Smooth hash of a 1D coordinate for alongshore amplitude variation.
-float swellHash(float x) {
-	return fract(sin(x * 127.1) * 43758.5453);
+float boundaryWeight(vec2 xz) {
+	return smoothstep(0.85, 1.0, max(abs(xz.x), abs(xz.y)) / (0.5 * G.sim.x));
 }
 
-float swellNoise(float x) {
-	float cell = floor(x);
-	float fraction = fract(x);
-	fraction = fraction * fraction * (3.0 - 2.0 * fraction);
-	return mix(swellHash(cell), swellHash(cell + 1.0), fraction);
+// Returns (eta, qx, qz). Suppress waves leaving the domain so the far side
+// absorbs outgoing energy instead of driving it back towards the beach.
+vec3 swellTrain(vec2 xz, vec2 outward, vec2 direction, float omega, float t, float phase) {
+	float incoming = smoothstep(-0.15, 0.45, -dot(outward, direction));
+	float angle = omega * (t - dot(xz, direction) / SHELF_C) + phase;
+	// A bound harmonic sharpens the crest without changing the mean level.
+	float eta = incoming * (cos(angle) + 0.12 * cos(2.0 * angle));
+	return eta * vec3(1.0, SHELF_C * direction);
 }
 
-// Surface elevation (m) of the swell at world xz. `amplitude` in metres, `period` in seconds.
-float swellElevation(vec2 worldXZ, float amplitude, float period, float time) {
-	float radius = length(worldXZ);
-	float angle = atan(worldXZ.y, worldXZ.x);
-
-	float depthSpeed = 3.6;                         // typical celerity near the boundary (m/s)
-	float primary = sin(SWELL_TWO_PI * (time / period + radius / (depthSpeed * period)));
-	float secondaryPeriod = period * 1.37;
-	float secondary = sin(SWELL_TWO_PI * (time / secondaryPeriod + radius / (depthSpeed * secondaryPeriod)) + 1.3);
-
-	float groupPeriod = period * 3.2;
-	float group = 0.55 + 0.45 * sin(SWELL_TWO_PI * (time / groupPeriod + radius / (depthSpeed * groupPeriod)));
-	float alongshore = 0.55 + 0.9 * swellNoise(angle * 9.0 + time * 0.05);
-
-	return amplitude * group * alongshore * (0.8 * primary + 0.45 * secondary);
+vec3 swellState(vec2 xz, float amplitude, float period, float time) {
+	float omega = 6.2831853 / max(period, 0.5);
+	vec2 outward = xz / max(length(xz), 0.01);
+	// The main swell arrives at an angle to the spawn beach. Nearby
+	// frequencies beat into sets, with a weaker cross sea on the lee side.
+	vec3 waves = 0.65 * swellTrain(xz, outward, vec2(0.8, -0.6), omega, time, 0.0);
+	waves += 0.32 * swellTrain(xz, outward, vec2(0.96, -0.28), 1.21 * omega, time, 1.3);
+	waves += 0.21 * swellTrain(xz, outward, vec2(0.6, -0.8), 1.57 * omega, time, 2.5);
+	waves += 0.26 * swellTrain(xz, outward, vec2(-0.8, 0.6), 1.35 * omega, time, 0.7);
+	return amplitude * waves;
 }
 
 #endif

@@ -51,7 +51,12 @@ vec3 waterShadeFromAbove(WaterSurfaceInput surface, out vec3 bedTerm) {
 
 	vec3 color = refraction.inScatter * transmission + reflection * fresnel + glitter;
 	float foamMask = surface.foam;
-	vec3 foamColor = waterFoamColor(surface.normal);
+	// Bubbles scatter skylight and diffuse sunlight over a broad lobe.
+	// Keep some light from below in the aerated layer at the breaker.
+	vec3 foamNormal = normalize(mix(surface.normal, vec3(0.0, 1.0, 0.0), 0.45));
+	vec3 foamColor = waterFoamColor(foamNormal);
+	float aeration = foamMask * smoothstep(0.025, 0.35, surface.depth);
+	color += foamColor * (0.24 * aeration);
 
 	vec3 nonBed = mix(color, foamColor, foamMask);
 	bedTerm *= 1.0 - foamMask;

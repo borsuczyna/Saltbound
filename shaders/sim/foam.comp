@@ -99,19 +99,26 @@ void main() {
 			+ textureLod(uFoam, sourceUv - vec2(texel.x, 0.0), 0.0).r
 			+ textureLod(uFoam, sourceUv + vec2(0.0, texel.y), 0.0).r
 			+ textureLod(uFoam, sourceUv - vec2(0.0, texel.y), 0.0).r);
-	foam = mix(foam, mean, 0.25);
+	// Diffusion follows elapsed simulation time, independent of render FPS.
+	foam = mix(foam, mean, 1.0 - exp(-2.2 * dt));
 
 	float divergence;
 	float vorticity;
 	velocityDerivatives(cell, divergence, vorticity);
 
-	float decay = decayRate * (depth < DRY_DECAY_DEPTH ? DRY_DECAY_FACTOR : 1.0);
+	float decay = decayRate * mix(DRY_DECAY_FACTOR, 1.0, smoothstep(DRY_DECAY_DEPTH, 0.035, depth));
 	foam *= exp(-decay * dt);
 
-	float source = breakingFoam(depth, speed) + swashFoam(depth, speed)
-			+ compressionFoam(divergence, depth, speed) + boreFoam(surfaceGradient(cell), depth, speed)
-			+ turbulenceFoam(vorticity, depth, speed);
-	foam += gain * dt * min(source, 1.5);
+	// Supercritical but smooth backwash should carry bubbles, not turn
+	// the entire sheet white. Concentrate production at breaking fronts.
+	float compression = compressionFoam(divergence, depth, speed);
+	float bore = boreFoam(surfaceGradient(cell), depth, speed);
+	float spilling = breakingFoam(depth, speed) * (0.15 + 0.85 * max(compression, bore));
+	float source = 2.5 * compression + 1.8 * bore + spilling
+			+ 0.35 * swashFoam(depth, speed) + 0.8 * turbulenceFoam(vorticity, depth, speed);
+	source *= smoothstep(0.003, 0.025, depth);
+	// Fill the remaining clear fraction. A strong breaker still leaves holes.
+	foam += (1.0 - foam) * (1.0 - exp(-gain * source * dt));
 
 	imageStore(iFoamDst, cell, vec4(clamp(foam, 0.0, 1.0)));
 }

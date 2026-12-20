@@ -114,9 +114,10 @@ impl Simulation {
 		let spin_up = if self.frames_recorded < SPIN_UP_FRAMES { SPIN_UP_EXTRA_SUBSTEPS } else { 0 };
 		self.frames_recorded += 1;
 		for _ in 0..substeps + spin_up {
-			let flux = push(
+			let flux = push_wide(
 				[substep_dt, settings.manning_roughness, settings.water_viscosity, settings.water_drag],
 				[settings.water_roughness_damping, settings.advection_strength, 0.0, 0.0],
+				[settings.boundary_strength, settings.swell_amplitude, settings.swell_period, self.sim_time],
 			);
 			dispatcher.compute_default(pipelines.flux, self.parity.variant(), &flux, groups);
 			let update = push(
@@ -143,7 +144,8 @@ impl Simulation {
 		dispatcher.compute_default(pipelines.sediment_advect, self.parity.variant(), &advect, groups);
 		self.parity.sediment ^= 1;
 
-		let foam = push([frame_dt, settings.foam_gain, settings.foam_decay, 0.0], [0.0; 4]);
+		let water_dt = substep_dt * (substeps + spin_up) as f32;
+		let foam = push([water_dt, settings.foam_gain, settings.foam_decay, 0.0], [0.0; 4]);
 		dispatcher.compute_default(pipelines.foam, self.parity.variant(), &foam, groups);
 		self.parity.foam ^= 1;
 

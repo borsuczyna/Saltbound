@@ -29,13 +29,13 @@ float shoreNeighbourSurface(vec2 uv, float centreSurface) {
 
 // Smoothed one-sided slope of the simulated surface, 2-cell stencil.
 vec2 shoreSimSlope(vec2 uv) {
-	float step = 1.5 * G.sim.z / G.sim.x;
+	float step = G.sim.z / G.sim.x;
 	float centre = waterSimSurface(uv);
 	float east = shoreNeighbourSurface(uv + vec2(step, 0.0), centre);
 	float west = shoreNeighbourSurface(uv - vec2(step, 0.0), centre);
 	float north = shoreNeighbourSurface(uv + vec2(0.0, step), centre);
 	float south = shoreNeighbourSurface(uv - vec2(0.0, step), centre);
-	return clamp(vec2(east - west, north - south) / (2.0 * 1.5 * G.sim.z), vec2(-1.0), vec2(1.0));
+	return clamp(vec2(east - west, north - south) / (2.0 * G.sim.z), vec2(-1.0), vec2(1.0));
 }
 
 vec3 shoreSurfaceNormal(vec2 xz, vec2 uv, float distanceToCamera, float simWeight, float depth) {
@@ -44,8 +44,10 @@ vec3 shoreSurfaceNormal(vec2 xz, vec2 uv, float distanceToCamera, float simWeigh
 	}
 
 	vec2 oceanSlope = waterSlopeFromNormal(waterSurfaceNormal(xz, uv, distanceToCamera, 0.0, depth));
-	float shallowDamping = mix(0.2, 1.0, smoothstep(0.04, 0.5, depth));
-	float detailScale = mix(1.0, 0.35 * shallowDamping, simWeight);
+	// Retain wind ripples on the shelf, let the thinnest film settle.
+	float shallowDamping = mix(0.08, 0.62, smoothstep(0.012, 0.42, depth));
+	float detailScale = mix(1.0, shallowDamping, simWeight);
+	gOceanSlopeVariance *= detailScale * detailScale;
 	vec2 slope = oceanSlope * detailScale + shoreSimSlope(uv) * simWeight;
 	return normalize(vec3(-slope.x, 1.0, -slope.y));
 }
@@ -60,48 +62,43 @@ float shoreFilmCoverage(float depth, vec2 xz) {
 
 // ---- Foam ---------------------------------------------------------------------------------
 
-// Noise sampled in a flow-aligned frame, scrolled by the velocity with two blended phases so
-// the structures stream with the water instead of sliding.
-float shoreFlowNoise(vec2 xz, vec2 velocity, float frequency, float stretch) {
-	float speed = length(velocity);
-	vec2 flowDir = speed > 0.02 ? velocity / speed : vec2(1.0, 0.0);
-	vec2 side = vec2(-flowDir.y, flowDir.x);
-
-	float time = G.camPos.w * 0.6;
-	float phaseA = fract(time);
-	float phaseB = fract(time + 0.5);
-	float blend = abs(2.0 * phaseA - 1.0);
-	float travel = min(speed, 2.5) * 0.9;
-
-	vec2 pA = xz - velocity * 0.0 - flowDir * travel * phaseA;
-	vec2 pB = xz - flowDir * travel * phaseB;
-	vec2 qA = vec2(dot(pA, flowDir) / stretch, dot(pA, side)) * frequency;
-	vec2 qB = vec2(dot(pB, flowDir) / stretch, dot(pB, side)) * frequency;
-
-	return mix(waterFbm(qA + 3.7), waterFbm(qB + 11.3), blend);
+// Two overlapping short backtraces in world space. Rotating world coordinates
+// by the local flow angle stretches the pattern without bound far from (0,0).
+// Only the bounded offsets depend on velocity. The returning phase has zero weight.
+float shoreLace(vec2 p, float footprint) {
+	float patches = waterValueNoise(p * 3.2);
+	float cells = waterValueNoise(p * 10.0 + patches * 1.7);
+	float pores = waterValueNoise(p * 31.0 + cells * 1.3);
+	float grain = waterValueNoise(p * 85.0);
+	float threads = 1.0 - smoothstep(0.01, 0.13, abs(pores - 0.5));
+	float resolved = 1.0 - smoothstep(0.006, 0.032, footprint);
+	float detail = (grain - 0.5) * (1.0 - smoothstep(0.003, 0.012, footprint));
+	return 0.52 * patches + 0.34 * cells + 0.14 * mix(0.5, threads, resolved) + 0.21 * detail;
 }
 
-// Foam coverage 0..1 built from the simulated foam amount shaped by streaks, clusters and bubbles.
 float shoreFoamCoverage(vec2 xz, vec2 uv, float simWeight) {
-	if (simWeight <= 0.0) {
-		return waterFoamCoverage(xz, uv, 0.0);
-	}
+	float footprint = max(length(dFdx(xz)), length(dFdy(xz)));
+	float ocean = waterFoamCoverage(xz, uv, 0.0);
+	if (simWeight <= 0.0) return ocean;
 
 	float amount = textureLod(uFoam, uv, 0.0).r;
+	if (amount < 0.01) return ocean * (1.0 - simWeight);
 	vec2 velocity = textureLod(uW, uv, 0.0).gb;
+	velocity *= min(1.0, 1.8 / max(length(velocity), 0.001));
+	const float cycle = 0.48;
+	vec2 phases = fract(G.camPos.w / cycle + vec2(0.0, 0.5));
+	vec2 travel = velocity * cycle;
+	float a = shoreLace(xz - travel * (phases.x - 0.5), footprint);
+	float b = shoreLace(xz - travel * (phases.y - 0.5) + vec2(12.7, 5.2), footprint);
+	float pattern = mix(a, b, abs(2.0 * phases.x - 1.0));
 
-	float streaks = shoreFlowNoise(xz, velocity, 2.6, 3.5);
-	float clusters = shoreFlowNoise(xz + 40.0, velocity, 6.0, 1.6);
-	float bubbles = waterValueNoise(xz * 38.0 + vec2(G.camPos.w * 0.02));
-
-	float pattern = 0.55 * streaks + 0.45 * clusters;
-	float threshold = 1.0 - amount * 1.05;
-	float body = smoothstep(threshold, threshold + 0.22, pattern);
-	float isolated = smoothstep(0.78, 0.9, bubbles) * smoothstep(0.05, 0.3, amount) * 0.7;
-	float coverage = max(body * smoothstep(0.04, 0.25, amount), isolated);
-
-	float oceanCoverage = waterFoamCoverage(xz, uv, 0.0);
-	return clamp(mix(oceanCoverage, coverage, simWeight), 0.0, 1.0);
+	// Sparse patches in the wake, perforated whitewater at the crest.
+	float threshold = mix(0.75, 0.34, amount);
+	float coverage = smoothstep(threshold - 0.09, threshold + 0.09, pattern);
+	coverage *= smoothstep(0.01, 0.23, amount) * (0.50 + 0.39 * amount);
+	float distant = 0.68 * amount * smoothstep(0.03, 0.55, amount);
+	coverage = mix(coverage, distant, smoothstep(0.04, 0.22, footprint));
+	return mix(ocean, coverage, simWeight);
 }
 
 #endif

@@ -1,7 +1,7 @@
 #version 450
 // Virtual-pipe shallow water, step 2: integrate depth from face fluxes and derive velocity.
 // In place on iW (only the own cell's W is read/written; neighbours are read via iFlux).
-// Near the domain edge, depth relaxes toward the FFT ocean surface and velocity is damped.
+// Near the domain edge, depth relaxes toward the FFT ocean surface and the flux pass drives momentum.
 //
 // The boundary acts as a wave-maker: depth relaxes to FFT chop plus the periodic swell (water_swell.glsl).
 //
@@ -41,12 +41,6 @@ vec2 cellDischarge(ivec2 cell, vec4 ownFlux) {
 	return vec2(dischargeX, dischargeZ);
 }
 
-float boundaryWeight(vec2 worldXZ) {
-	float edgeRatio = max(abs(worldXZ.x), abs(worldXZ.y)) / (0.5 * G.sim.x);
-
-	return smoothstep(0.85, 1.0, edgeRatio);
-}
-
 void main() {
 	ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
 	if (!cellInBounds(cell)) {
@@ -74,11 +68,10 @@ void main() {
 	float relaxation = clamp(boundaryStrength * boundaryWeight(worldXZ) * dt, 0.0, 1.0);
 	if (relaxation > 0.0) {
 		float bedHeight = imageLoad(iTsrc, cell).r;
-		float targetSurface = 0.4 * oceanHeight(worldXZ) + swellElevation(worldXZ, swellAmplitude, swellPeriod, simTime);
+		float targetSurface = 0.4 * oceanHeight(worldXZ) + swellState(worldXZ, swellAmplitude, swellPeriod, simTime).x;
 		float targetDepth = max(targetSurface - bedHeight, 0.0);
 
 		depth += (targetDepth - depth) * relaxation;
-		velocity *= 1.0 - relaxation;
 	}
 
 	velocity = clamp(velocity, vec2(-MAX_SPEED), vec2(MAX_SPEED));
