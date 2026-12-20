@@ -186,6 +186,11 @@ impl Game {
 	}
 
 	fn build_tool(&mut self, input: &Input, dt: f32, mouse_captured: bool) -> ToolCommand {
+		// ---- Sand detail: scripted close-up tool demo ----
+		if let Some(command) = crate::sand_script::scripted_tool_demo(self, dt) {
+			return command;
+		}
+		// ---- /Sand detail ----
 		let scripted = |name: &str| {
 			self.script_tool.as_deref() == Some(name) && self.frame > 5
 		};
@@ -253,6 +258,7 @@ impl Game {
 		let eye_point = Vec2::new(eye.x, eye.z);
 		let surface = self.field.water_surface_at(eye_point);
 		let underwater = surface.map_or(false, |height| eye.y < height);
+		let (player_feet, player_walking) = self.footprint_source();
 		FrameInput {
 			view: self.camera.view_matrix(),
 			proj: self.camera.projection_matrix(aspect),
@@ -273,10 +279,25 @@ impl Game {
 			hud_dim: !mouse_captured,
 			show_hud: self.environment.hud,
 			window_center: Vec2::new(self.player.feet.x, self.player.feet.z),
-			player_feet: self.player.feet,
+			player_feet,
+			player_walking,
 			surface_height: surface.unwrap_or(0.0),
 		}
 	}
+
+	// ---- Sand detail: footprints ----
+	/// Feet that leave footprints and whether they walk on the ground this frame. The "walk"
+	/// script replaces the player with a virtual walker in front of the preset camera.
+	fn footprint_source(&self) -> (Vec3, bool) {
+		if self.script_tool.as_deref() == Some(crate::sand_script::WALK_SCRIPT) {
+			return crate::sand_script::scripted_walker(self);
+		}
+		let feet = self.player.feet;
+		let ground = self.field.height_at(Vec2::new(feet.x, feet.z));
+		let grounded = feet.y - ground < 0.05;
+		(feet, grounded && !self.player.fly_mode && !self.player.swimming)
+	}
+	// ---- /Sand detail ----
 
 	pub fn domain_size(&self) -> f32 {
 		self.domain_size

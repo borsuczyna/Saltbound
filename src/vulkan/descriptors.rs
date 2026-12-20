@@ -79,6 +79,9 @@ pub mod binding {
 	pub const SAND_CLUMPS: u32 = 99;
 	pub const CLUMP_SURFACE_STORE: u32 = 100;
 	pub const CLUMP_SURFACE: u32 = 101;
+	// ---- Sand detail editing (102-103) ----
+	pub const SAND_DETAIL_ACTIVITY_STORE: u32 = 102;
+	pub const SAND_DETAIL_WORK: u32 = 103;
 }
 
 /// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
@@ -219,6 +222,9 @@ impl GlobalDescriptors {
 		for index in [SAND_PARTICLES, SAND_PARTICLE_CONTROL, SAND_CLUMPS] {
 			add(index, Kind::STORAGE_BUFFER);
 		}
+		// ---- Sand detail editing ----
+		add(SAND_DETAIL_ACTIVITY_STORE, Kind::STORAGE_IMAGE);
+		add(SAND_DETAIL_WORK, Kind::STORAGE_BUFFER);
 
 		unsafe {
 			let layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&layout_bindings);
@@ -239,8 +245,8 @@ impl GlobalDescriptors {
 			let pool_sizes = [
 				vk::DescriptorPoolSize::default().ty(Kind::UNIFORM_BUFFER_DYNAMIC).descriptor_count(count),
 				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 36),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 48),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 8),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 52),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 16),
 			];
 			let pool_info = vk::DescriptorPoolCreateInfo::default()
 				.max_sets(count)
@@ -434,6 +440,9 @@ impl GlobalDescriptors {
 		list.push(buffer(SAND_PARTICLES, Kind::STORAGE_BUFFER, &sand.particles, vk::WHOLE_SIZE));
 		list.push(buffer(SAND_PARTICLE_CONTROL, Kind::STORAGE_BUFFER, &sand.particle_control, vk::WHOLE_SIZE));
 		list.push(buffer(SAND_CLUMPS, Kind::STORAGE_BUFFER, &sand.clumps, vk::WHOLE_SIZE));
+		// ---- Sand detail editing ----
+		list.push(storage(SAND_DETAIL_ACTIVITY_STORE, &sand.editing.activity));
+		list.push(buffer(SAND_DETAIL_WORK, Kind::STORAGE_BUFFER, &sand.editing.work, vk::WHOLE_SIZE));
 		list
 	}
 

@@ -1,0 +1,288 @@
+#version 450
+// Sand detail stamps: tool brushes, footprints and the rock contact, applied to the detail window.
+//
+// A stamp lowers sand somewhere ("removal") and/or adds it somewhere else ("deposit weights").
+// Stamps that move sand run twice over their bounding box:
+//   MEASURE sums the removal and the deposit weights of the box into the stamp's scratch slot
+//           (fixed point, DETAIL_HEIGHT_UNITS / DETAIL_WEIGHT_UNITS);
+//   APPLY   lowers every texel by its (identically quantised) removal and adds
+//           removed total * weight / weight sum, so the moved volume is conserved exactly.
+// Each texel only reads its own height, so the passes are race free and MEASURE and APPLY agree.
+// Dig only applies (the sand goes to the inventory); deposit spreads an inventory volume given
+// in the push constants (it still needs MEASURE for the weight sum).
+//
+// Kinds: 1 dig, 2 deposit, 3 push (bulldozer: cut + berm), 4 foot, 5 rock contact.
+// Push constants:
+//   p0 = (centre x, centre z, radius (m) | foot length (m), kind)
+//   p1 = (amount, direction x, direction z, scratch slot)
+//        dig / push: depth removed this frame (m); deposit: volume (m^3); foot: depth scale;
+//        rock: contact depth (m). Foot direction = heel -> toe.
+//   p2 = (first global texel x, z of the box, pass 0 MEASURE / 1 APPLY, foot side +1 right / -1 left)
+//   p3 = (rock centre x, y, z, 0)
+// Dispatch: ceil(box width / 8) x ceil(box height / 8) x 1; the box is aligned to 8 texels.
+
+#include "sand_detail_editing.glsl"
+#include "sand_detail_shapes.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const int KIND_DIG = 1;
+const int KIND_DEPOSIT = 2;
+const int KIND_PUSH = 3;
+const int KIND_FOOT = 4;
+const int KIND_ROCK = 5;
+
+const int PASS_MEASURE = 0;
+const int PASS_APPLY = 1;
+
+// Moisture of freshly exposed sand, rising with the depth dug (accumulated over frames).
+const float EXPOSED_MOISTURE = 0.45;
+const float EXPOSED_MOISTURE_PER_METRE = 1.6;
+
+// Foot press depth: deep in dry loose sand, shallow and crisp in damp or wet sand.
+const float FOOT_DEPTH_DRY = 0.026;
+const float FOOT_DEPTH_DAMP = 0.012;
+const float FOOT_DEPTH_SUBMERGED = 0.007;
+const float FOOT_RIM_OFFSET = 0.009;
+const float FOOT_RIM_WIDTH = 0.013;
+const float FOOT_RIM_REACH = 0.045;
+
+// Rock contact: a bowl pressed around the outline and the displaced sand as a ring rim.
+const float ROCK_BOWL_WIDTH = 0.16;
+const float ROCK_RIM_OFFSET = 0.22;
+const float ROCK_RIM_WIDTH = 0.08;
+
+struct StampEffect {
+	float removal;          // metres lowered at this texel (before quantisation)
+	float depositWeight;    // share of the moved volume this texel receives (unnormalised)
+	float press;            // 0..1 how strongly this texel was pressed / cut (aux update)
+};
+
+int stampKind() {
+	return int(pc.p0.w + 0.5);
+}
+
+int scratchSlot() {
+	return int(pc.p1.w + 0.5) * STAMP_SLOT_WORDS;
+}
+
+vec2 stampCenter() {
+	return pc.p0.xy;
+}
+
+// Sand available above bedrock at a texel.
+float erodibleDepth(ivec2 globalTexel, float height) {
+	float bedrock = imageLoad(iTsrc, detailTexelCell(globalTexel)).a;
+
+	return max(height - bedrock, 0.0);
+}
+
+// ---- Per-kind effects ----------------------------------------------------------------------
+
+StampEffect digEffect(vec2 position, float height, ivec2 globalTexel) {
+	float radius = pc.p0.z;
+	float weight = cutterWeight(length(position - stampCenter()), radius);
+	float removal = min(pc.p1.x * weight, erodibleDepth(globalTexel, height));
+
+	return StampEffect(removal, 0.0, weight);
+}
+
+StampEffect depositEffect(vec2 position) {
+	float weight = moundWeight(length(position - stampCenter()), pc.p0.z);
+
+	return StampEffect(0.0, weight, 0.0);
+}
+
+StampEffect pushEffect(vec2 position, float height, ivec2 globalTexel) {
+	StampEffect effect = digEffect(position, height, globalTexel);
+	effect.depositWeight = bermWeight(position - stampCenter(), pc.p0.z, pc.p1.yz);
+
+	return effect;
+}
+
+// Foot centred on stampCenter(), pointing along p1.yz; p2.w = +1 right foot, -1 left foot.
+StampEffect footEffect(vec2 position, float height, ivec2 globalTexel, out float pressedFraction) {
+	float footLength = pc.p0.z;
+	float scale = footLength / FOOT_MODEL_LENGTH;
+	vec2 forward = pc.p1.yz;
+	vec2 right = vec2(-forward.y, forward.x);
+	vec2 medial = -pc.p2.w * right;
+
+	vec2 offset = position - stampCenter();
+	vec2 local = vec2(dot(offset, forward) + 0.5 * footLength, dot(offset, medial)) / scale;
+	FootPart foot = footShape(local);
+	float distance = foot.distance * scale;
+
+	// Damp sand holds a shallow crisp print, dry sand a deep soft one.
+	ivec2 centerCell = detailTexelCell(detailTexelAt(stampCenter()));
+	float moisture = imageLoad(iTsrc, centerCell).g;
+	float water = imageLoad(iW, centerCell).r;
+	float depth = mix(FOOT_DEPTH_DRY, FOOT_DEPTH_DAMP, smoothstep(0.08, 0.55, moisture));
+	depth = water > 0.01 ? FOOT_DEPTH_SUBMERGED : depth;
+	depth *= pc.p1.x;
+
+	// Soft one-texel edge; the bottom is slightly deeper towards the middle of each part.
+	float texel = detailTexelSize();
+	float inside = clamp(-distance / texel + 0.5, 0.0, 1.0);
+	float cupping = 0.8 + 0.2 * clamp(-distance / 0.012, 0.0, 1.0);
+	float press = depth * foot.depth * cupping * inside;
+
+	// The sole follows the smooth (sim) surface: overlapping prints do not dig deeper.
+	float sole = sampleBaseHeight(position).height - press;
+	float removal = inside > 0.0 ? clamp(height - sole, 0.0, erodibleDepth(globalTexel, height)) : 0.0;
+
+	float rimDistance = (distance - FOOT_RIM_OFFSET) / FOOT_RIM_WIDTH;
+	float rim = distance > 0.0 && distance < FOOT_RIM_REACH ? exp(-rimDistance * rimDistance) : 0.0;
+	// Push-off throws a little more sand out in front of the toes.
+	rim *= 1.0 + 0.6 * smoothstep(0.17, 0.24, local.x);
+
+	pressedFraction = inside * foot.depth;
+
+	return StampEffect(removal, rim, inside);
+}
+
+// Contact bowl around the outline of the reference rock where it meets the sand.
+StampEffect rockEffect(vec2 position, float height, ivec2 globalTexel) {
+	vec3 rockCenter = pc.p3.xyz;
+	float distance = rockOutlineDistance(position, height, rockCenter);
+	if (distance <= 0.0) {
+		return StampEffect(0.0, 0.0, 0.0);
+	}
+
+	float bowl = 1.0 - clamp(distance / ROCK_BOWL_WIDTH, 0.0, 1.0);
+	float removal = min(pc.p1.x * bowl * bowl, erodibleDepth(globalTexel, height));
+	float rimDistance = (distance - ROCK_RIM_OFFSET) / ROCK_RIM_WIDTH;
+	float rim = exp(-rimDistance * rimDistance);
+
+	return StampEffect(removal, rim, bowl);
+}
+
+// ---- Volume bookkeeping --------------------------------------------------------------------
+
+uint quantiseHeight(float metres) {
+	return uint(max(metres, 0.0) * DETAIL_HEIGHT_UNITS + 0.5);
+}
+
+uint quantiseWeight(float weight) {
+	return uint(max(weight, 0.0) * DETAIL_WEIGHT_UNITS + 0.5);
+}
+
+// Height to add at a texel with quantised weight, given the measured totals of the slot.
+float depositHeight(uint weight) {
+	uint weightSum = uDetailWork.scratch[scratchSlot() + SLOT_WEIGHT];
+	if (weight == 0u || weightSum == 0u) {
+		return 0.0;
+	}
+
+	float total = stampKind() == KIND_DEPOSIT
+		? pc.p1.x / detailTexelArea()
+		: float(uDetailWork.scratch[scratchSlot() + SLOT_REMOVED]) / DETAIL_HEIGHT_UNITS;
+
+	return total * float(weight) / float(weightSum);
+}
+
+// ---- Auxiliary state -----------------------------------------------------------------------
+
+vec4 updatedAux(vec4 aux, int kind, float removal, float deposit, float press, float pressedFraction) {
+	vec4 result = aux;
+	float received = smoothstep(0.0, 0.004, deposit);
+
+	if (kind == KIND_DIG || kind == KIND_PUSH) {
+		if (removal > 0.0) {
+			result.r = max(result.r, EXPOSED_MOISTURE) + removal * EXPOSED_MOISTURE_PER_METRE;
+			result.b = 0.0;
+		}
+		if (kind == KIND_PUSH) {
+			result.r = mix(result.r, 0.1, received);
+			result.g *= 1.0 - received;
+			result.b = max(result.b, received);
+		}
+	} else if (kind == KIND_DEPOSIT) {
+		result.r = mix(result.r, 0.08, received);
+		result.g *= 1.0 - received;
+		result.b = max(result.b, received);
+	} else if (kind == KIND_FOOT) {
+		// Pressing squeezes pore water towards the surface: the deepest parts look darker.
+		result.g = max(result.g, press);
+		result.r = max(result.r, press * (0.12 + 0.3 * pressedFraction));
+		result.b *= 1.0 - press;
+		result.b = max(result.b, received);
+	} else if (kind == KIND_ROCK) {
+		result.g = max(result.g, press);
+		result.b = max(result.b, received);
+	}
+
+	return result;
+}
+
+// ---- Main ----------------------------------------------------------------------------------
+
+shared bool groupChanged;
+
+void main() {
+	ivec2 globalTexel = ivec2(pc.p2.xy + 0.5) + ivec2(gl_GlobalInvocationID.xy);
+	int kind = stampKind();
+	int pass = int(pc.p2.z + 0.5);
+
+	if (gl_LocalInvocationIndex == 0u) {
+		groupChanged = false;
+	}
+	barrier();
+
+	bool valid = detailTexelInWindow(globalTexel);
+	vec2 position = detailTexelToWorld(globalTexel);
+	float height = valid ? loadDetailHeight(globalTexel) : 0.0;
+
+	StampEffect effect = StampEffect(0.0, 0.0, 0.0);
+	float pressedFraction = 0.0;
+	if (valid) {
+		if (kind == KIND_DIG) {
+			effect = digEffect(position, height, globalTexel);
+		} else if (kind == KIND_DEPOSIT) {
+			effect = depositEffect(position);
+		} else if (kind == KIND_PUSH) {
+			effect = pushEffect(position, height, globalTexel);
+		} else if (kind == KIND_FOOT) {
+			effect = footEffect(position, height, globalTexel, pressedFraction);
+		} else if (kind == KIND_ROCK) {
+			effect = rockEffect(position, height, globalTexel);
+		}
+	}
+
+	uint removalUnits = quantiseHeight(effect.removal);
+	uint weightUnits = quantiseWeight(effect.depositWeight);
+
+	if (pass == PASS_MEASURE) {
+		if (removalUnits > 0u) {
+			atomicAdd(uDetailWork.scratch[scratchSlot() + SLOT_REMOVED], removalUnits);
+		}
+		if (weightUnits > 0u) {
+			atomicAdd(uDetailWork.scratch[scratchSlot() + SLOT_WEIGHT], weightUnits);
+		}
+		return;
+	}
+
+	float removal = float(removalUnits) / DETAIL_HEIGHT_UNITS;
+	float deposit = depositHeight(weightUnits);
+	bool changed = removal > 0.0 || deposit > 0.0 || effect.press > 0.0;
+
+	if (changed) {
+		storeDetailHeight(globalTexel, height - removal + deposit);
+		vec4 aux = updatedAux(loadDetailAux(globalTexel), kind, removal, deposit, effect.press, pressedFraction);
+		storeDetailAux(globalTexel, aux);
+		groupChanged = true;
+
+		if (kind == KIND_DIG && removalUnits > 0u) {
+			atomicAdd(uDetailWork.scratch[SCRATCH_DUG], removalUnits);
+		}
+		if (kind == KIND_DEPOSIT && deposit > 0.0) {
+			atomicAdd(uDetailWork.scratch[SCRATCH_DEPOSITED], quantiseHeight(deposit));
+		}
+	}
+
+	barrier();
+	if (gl_LocalInvocationIndex == 0u && groupChanged) {
+		ivec2 groupFirst = ivec2(pc.p2.xy + 0.5) + ivec2(gl_WorkGroupID.xy) * 8;
+		sandDetailMarkBlockActive(groupFirst, ivec2(8), STAMP_ACTIVE_FRAMES);
+	}
+}

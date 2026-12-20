@@ -148,7 +148,7 @@ vec3 sandSurfaceNormal(vec2 worldXZ) {
 	return normalize(vec3(-slope.x, 1.0, -slope.y));
 }
 
-// Detail auxiliary state (fresh moisture, compaction, footprint age); zero outside the window.
+// Detail auxiliary state (fresh moisture, compaction, loose; see sand_detail_editing.glsl); zero outside the window.
 vec4 sandDetailAux(vec2 worldXZ) {
 	float weight = detailWeight(worldXZ);
 	if (weight <= 0.0) {

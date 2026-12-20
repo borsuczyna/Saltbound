@@ -81,3 +81,42 @@ Globals gained `G.detail` (origin texel xy, texel size, texels per side).
 
 Shared files (`bindings.glsl`, `descriptors.rs`, `scene.rs`, `game.rs`, `tools.rs`, `terrain.frag`)
 may be touched by every owner, but only with small, additive edits in clearly separated blocks.
+
+## Detail editing (detail agent)
+
+Files: `src/sim/sand/detail_editing.rs` (orchestration), `detail_stamps.rs` (stamp shapes, boxes,
+tool routing), `footsteps.rs` (gait), `detail_relaxation.rs`, `detail_resources.rs`,
+`shaders/common/sand_detail_editing.glsl` (shared contract), `shaders/sim/sand_detail_stamp.comp`,
+`sand_detail_tiles.comp`, `sand_detail_relax.comp`, `sand_detail_shapes.glsl`, rendering hooks in
+`shaders/terrain/sand_detail_surface.glsl`. Scripted close-ups: `src/sand_script.rs`, presets
+`footprints_close`, `footprints_damp`, `tools_close`.
+
+- Tools: Shift+LMB dig, RMB deposit, MMB push edit the detail grid when the brush lies inside the
+  window interior (`detail_stamps::detail_handles_tool`); the coarse `sand_tool.comp` is skipped
+  then. Dig = flat cylinder, texels cut fully or not at all (clean steep walls); deposit = dome
+  1.35x the brush radius; push = cut plus a berm wrapping the front and sides. Inventory volumes
+  go through `uCnt.c[0]` / `c[1]` exactly as before. Under standing water RESOLVE refills the void.
+- Stamps that move sand run MEASURE (fixed point sums) then APPLY (normalised redistribution), so
+  footprint rims, berms and rock rims conserve volume exactly.
+- Footprints: heel, lateral band, ball and five toes, 25 cm, alternating feet with toe-out and
+  speed-dependent stride; 2.6 cm deep in dry sand, 1.2 cm damp, 0.7 cm submerged; displaced sand
+  forms the rim. `SandFrame.player_walking` gates them (not flying, swimming or airborne).
+- Aux channels: r fresh moisture (accumulates with dig depth), g compaction, b loose; any of them
+  suppresses the procedural ripples / pocks. a is still reserved.
+- Relaxation: in place on disjoint texel pairs, 4 directions x 2 parities per sweep, 2 sweeps per
+  frame, indirect dispatch over the active 16 x 16 tile list. Critical slope 33 degrees dry,
+  70 degrees damp or compacted (pair strength = stronger side), ~30 degrees under water.
+  Inside the window interior the coarse `sand_avalanche.comp` no longer exchanges sand between
+  cells (it would smear crisp walls through the sync).
+- Activity (binding 102, r32ui, 2T x T for T tiles per side): left half = relaxation countdown,
+  right half = "edited" flag the terrain shader uses to skip the fine shadow march and cavity
+  occlusion on untouched sand. **Anyone who changes detail heights (clumps, particles) should call
+  `sandDetailMarkActive(globalTexel, STAMP_ACTIVE_FRAMES)` from `sand_detail_editing.glsl`** (once
+  per workgroup with `sandDetailMarkBlockActive` is enough), otherwise the change is neither
+  relaxed nor rendered with detail shadows.
+- Work buffer (binding 103): indirect args, stamp scratch, tile list. The descriptor pool now
+  allows 16 storage buffers per set.
+- Rendering: detail normals blended into `SandField.baseSlope`, `SandField.reliefScale`, extra
+  moisture, cavity occlusion, and a 16-step sun march over the detail heights before the coarse
+  march (`terrainSunShadowFrom`). Finest clipmap spacing is one detail texel (1.3 cm on ultra);
+  vertices farther out box-filter the detail by a camera-distance rule (crack free).

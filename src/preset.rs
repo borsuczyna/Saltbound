@@ -28,6 +28,10 @@ pub const PRESETS: &[Preset] = &[
 	Preset { name: "wave_out", forward: 1.0, eye_height: 0.6, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -8.0, sun_degrees: 4.0, tool: None, frames: 455 },
 	Preset { name: "dry_pit", forward: -14.0, eye_height: 1.4, absolute_y: None, yaw_degrees: 20.0, pitch_degrees: -38.0, sun_degrees: 28.0, tool: Some("dig"), frames: 420 },
 	Preset { name: "underwater", forward: 14.0, eye_height: 0.0, absolute_y: Some(-0.6), yaw_degrees: 0.0, pitch_degrees: -10.0, sun_degrees: 8.0, tool: None, frames: 240 },
+	// ---- Sand detail close-ups (scripted walker / tool demo, see sand_script.rs) ----
+	Preset { name: "footprints_close", forward: -8.0, eye_height: 0.9, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -40.0, sun_degrees: 7.0, tool: Some("walk"), frames: 240 },
+	Preset { name: "footprints_damp", forward: -1.5, eye_height: 0.9, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -40.0, sun_degrees: 7.0, tool: Some("walk"), frames: 240 },
+	Preset { name: "tools_close", forward: -6.0, eye_height: 1.5, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -50.0, sun_degrees: 8.0, tool: Some("tools_demo"), frames: 220 },
 ];
 
 pub fn find(name: &str) -> Option<&'static Preset> {

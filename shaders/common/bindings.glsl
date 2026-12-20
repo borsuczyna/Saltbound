@@ -102,7 +102,7 @@ layout(set=0, binding=83, rgba16f) uniform image2D iTaaOutput;  // sharpened res
 // docs/sand_architecture.md. Every binding below is declared in one place only.
 layout(set=0, binding=90, r32f) uniform image2D iSandDetail;            // absolute sand height (m), toroidal
 layout(set=0, binding=91) uniform sampler2D uSandDetail;                // same image, linear + repeat sampler
-layout(set=0, binding=92, rgba8) uniform image2D iSandDetailAux;        // r = fresh moisture, g = compaction, b = footprint age, a = reserved
+layout(set=0, binding=92, rgba8) uniform image2D iSandDetailAux;        // r = fresh moisture, g = compaction, b = loose, a = reserved (see sand_detail_editing.glsl)
 layout(set=0, binding=93) uniform sampler2D uSandDetailAux;             // same image, linear + repeat sampler
 layout(set=0, binding=94, rgba32f) uniform image2D iSandDetailSync;     // per window sim cell (toroidal): r = synced height, g = change, b = entered flag
 layout(set=0, binding=95, r32ui) uniform uimage2D iSandDeposit;         // detail grid, fixed point 1e-6 m of height (atomics)
@@ -111,5 +111,8 @@ layout(set=0, binding=100, rgba32f) uniform image2DArray iClumpSurface; // held 
 layout(set=0, binding=101) uniform sampler2DArray uClumpSurface;
 // Storage buffers 97 (particles), 98 (particle control) and 99 (clumps) are declared in
 // sand_particles.glsl and sand_clump.glsl.
+// ---- Sand detail editing (102-103), see shaders/common/sand_detail_editing.glsl ----
+layout(set=0, binding=102, r32ui) uniform uimage2D iSandDetailActivity; // per 16 x 16 texel tile: frames of relaxation left (toroidal)
+// Storage buffer 103 (detail work: active tile list, stamp scratch) is declared in sand_detail_editing.glsl.
 
 #endif

@@ -172,7 +172,12 @@ impl Renderer {
 		self.atmosphere.record_frame(&dispatcher, neutral_variant);
 		self.profiler.mark(context, command_buffer, slot, "atmosphere");
 		let profiler = &mut self.profiler;
-		let sand_scene = SandScene { player_feet: input.player_feet, rock: input.rock };
+		let sand_scene = SandScene {
+			player_feet: input.player_feet,
+			player_walking: input.player_walking,
+			rock: input.rock,
+			resources: &self.sim_resources.sand,
+		};
 		self.simulation.record(&dispatcher, dt, &input.tool, &sand_scene, &mut |label| {
 			profiler.mark(context, command_buffer, slot, label)
 		});

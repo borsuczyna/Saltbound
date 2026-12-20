@@ -88,6 +88,16 @@ impl DetailWindow {
 		[origin.x as f32, origin.y as f32, self.texel_size(), self.resolution as f32]
 	}
 
+	/// Half the side of the simulation domain (m): world XZ spans [-half, half].
+	pub fn half_domain(&self) -> f32 {
+		0.5 * self.cell_size * self.sim_resolution as f32
+	}
+
+	/// Global detail texel index of the window's first texel.
+	pub fn origin_texel(&self) -> IVec2 {
+		self.origin_cell * TEXELS_PER_CELL as i32
+	}
+
 	/// Workgroups covering one invocation per window sim cell (8 x 8 groups).
 	pub fn cell_groups(&self) -> [u32; 3] {
 		let count = self.cells.div_ceil(8);

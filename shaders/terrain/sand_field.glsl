@@ -20,6 +20,7 @@ struct SandField {
 	float compaction;       // 0..1 flat compacted patches
 	float sedimentTint;     // 0 = pale pink-cream, 1 = darker warm / mineral-rich
 	float mineralRichness;  // 0..1 share of dark heavy minerals
+	float reliefScale;      // 0..1 procedural pocks / channels kept (0 on edited detail sand)
 };
 
 const float RIPPLE_BASE_ANGLE = 0.38;
@@ -67,6 +68,7 @@ SandField sampleSandField(vec2 worldXZ) {
 
 	field.sedimentTint = smoothstep(-0.3, 0.6, sandGradientNoise(worldXZ / 17.0 + 90.0) * 0.8 + sandGradientNoise(worldXZ / 3.7 + 12.0) * 0.4);
 	field.mineralRichness = smoothstep(0.1, 0.8, sandGradientNoise(worldXZ / 6.5 + 140.0));
+	field.reliefScale = 1.0;
 
 	return field;
 }

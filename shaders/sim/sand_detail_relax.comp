@@ -1,0 +1,142 @@
+#version 450
+// Sand detail relaxation: mass-conserving granular slope stability on the detail window, only on
+// the active tiles (indirect dispatch over uDetailWork.tiles, one workgroup per tile).
+//
+// The detail grid has no ping-pong copy, so the relaxation works in place on disjoint texel pairs.
+// One dispatch handles one pair direction and parity: direction 0 = (+1, 0), 1 = (0, +1),
+// 2 = (+1, +1), 3 = (+1, -1); a pair starts at a texel whose coordinate along the stepping axis
+// (x, or z for direction 1) has the given parity. Within a dispatch every texel belongs to at
+// most one pair, so each invocation reads both heights, moves sand from the higher to the lower
+// texel and writes both: exact conservation without atomics. Eight dispatches make one sweep.
+// A pair belongs to the tile of its first texel.
+//
+// Critical slope from moisture and compaction (see detailStrength): dry ~33 deg, damp or pressed
+// cut walls ~70 deg, ~30 deg under standing water. Bedrock (T.a) is never exposed further.
+// Sand that slides makes the receiving texel loose and keeps its tiles active.
+//
+// Push constants: p0 = (direction 0..3, parity 0/1, transfer rate 0..1, 0)
+// Dispatch: indirect, uDetailWork.dispatchX groups of 8 x 16 invocations (one pair each).
+
+#include "sand_detail_editing.glsl"
+
+layout(local_size_x = 8, local_size_y = 16) in;
+
+const ivec2 PAIR_DIRECTIONS[4] = ivec2[4](ivec2(1, 0), ivec2(0, 1), ivec2(1, 1), ivec2(1, -1));
+// Height moves below this are ignored (they do not keep a tile awake).
+const float SETTLED_TRANSFER = 2.0e-5;
+const float LOOSE_TRANSFER = 0.0015;
+
+const float REPOSE_JITTER = 0.25;
+
+float hashPair(ivec2 texel, int direction) {
+	uvec2 key = uvec2(texel) * uvec2(1664525u, 1013904223u) + uint(direction) * 2654435761u;
+	uint value = (key.x ^ (key.y >> 15)) * 2246822519u;
+	value ^= value >> 13;
+	value *= 3266489917u;
+	value ^= value >> 16;
+
+	return float(value) / 4294967295.0;
+}
+
+struct PairTexel {
+	ivec2 texel;
+	float height;
+	vec4 aux;
+	vec4 cell;      // sim cell: g moisture, a bedrock
+};
+
+PairTexel loadPairTexel(ivec2 globalTexel) {
+	PairTexel state;
+	state.texel = globalTexel;
+	state.height = loadDetailHeight(globalTexel);
+	state.aux = loadDetailAux(globalTexel);
+	state.cell = imageLoad(iTsrc, detailTexelCell(globalTexel));
+
+	return state;
+}
+
+// First texel of this invocation's pair inside the tile.
+ivec2 pairFirstTexel(ivec2 tileOrigin, int direction, int parity) {
+	ivec2 thread = ivec2(gl_LocalInvocationID.xy);
+	ivec2 local = direction == 1 ? ivec2(thread.y, 2 * thread.x + parity) : ivec2(2 * thread.x + parity, thread.y);
+
+	return tileOrigin + local;
+}
+
+void receiveSand(inout PairTexel receiver, float amount) {
+	if (amount > LOOSE_TRANSFER) {
+		receiver.aux.b = max(receiver.aux.b, smoothstep(LOOSE_TRANSFER, 4.0 * LOOSE_TRANSFER, amount));
+		storeDetailAux(receiver.texel, receiver.aux);
+	}
+}
+
+// Relaxes this invocation's pair; returns true when sand moved.
+bool relaxPair(ivec2 firstTexel, int direction, float rate) {
+	ivec2 secondTexel = firstTexel + PAIR_DIRECTIONS[direction];
+	if (!detailTexelInWindow(firstTexel) || !detailTexelInWindow(secondTexel)) {
+		return false;
+	}
+
+	PairTexel first = loadPairTexel(firstTexel);
+	PairTexel second = loadPairTexel(secondTexel);
+
+	float distance = detailTexelSize() * (direction >= 2 ? 1.41421356 : 1.0);
+	float water = max(imageLoad(iW, detailTexelCell(firstTexel)).r, imageLoad(iW, detailTexelCell(secondTexel)).r);
+	float reposeTangent = detailPairReposeTangent(
+		detailStrength(first.aux, first.cell.g),
+		detailStrength(second.aux, second.cell.g),
+		water,
+		first.aux.g,
+		second.aux.g
+	);
+
+	// A little static jitter of the critical slope breaks the octagonal facets of the 8-neighbour
+	// scheme into the irregular flanks of real heaps.
+	reposeTangent *= 1.0 + REPOSE_JITTER * (hashPair(firstTexel, direction) - 0.5);
+
+	float difference = first.height - second.height;
+	float excess = abs(difference) - reposeTangent * distance;
+	if (excess <= 0.0) {
+		return false;
+	}
+
+	bool firstIsHigher = difference > 0.0;
+	PairTexel donor = firstIsHigher ? first : second;
+	PairTexel receiver = firstIsHigher ? second : first;
+
+	// Half the excess levels the pair exactly at the critical slope; the rate under-relaxes.
+	float transfer = min(0.5 * excess * rate, max(donor.height - donor.cell.a, 0.0));
+	if (transfer < SETTLED_TRANSFER) {
+		return false;
+	}
+
+	storeDetailHeight(donor.texel, donor.height - transfer);
+	storeDetailHeight(receiver.texel, receiver.height + transfer);
+	receiveSand(receiver, transfer);
+
+	return true;
+}
+
+shared bool groupMoved;
+
+void main() {
+	int direction = int(pc.p0.x + 0.5);
+	int parity = int(pc.p0.y + 0.5);
+	float rate = pc.p0.z;
+
+	if (gl_LocalInvocationIndex == 0u) {
+		groupMoved = false;
+	}
+	barrier();
+
+	ivec2 tileOrigin = unpackTile(uDetailWork.tiles[gl_WorkGroupID.x]) * ACTIVITY_TILE;
+	if (relaxPair(pairFirstTexel(tileOrigin, direction, parity), direction, rate)) {
+		groupMoved = true;
+	}
+
+	// Sand that moved keeps this tile and its neighbours (whose pairs touch it) awake.
+	barrier();
+	if (gl_LocalInvocationIndex == 0u && groupMoved) {
+		sandDetailMarkBlockActive(tileOrigin, ivec2(ACTIVITY_TILE), RELAX_ACTIVE_FRAMES);
+	}
+}

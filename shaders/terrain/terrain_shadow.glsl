@@ -22,14 +22,16 @@ float shadowJitter(vec3 worldPos) {
 }
 
 // Soft shadow factor: 1 lit, 0 occluded. Penumbra width = distance * SHADOW_PENUMBRA_ANGLE.
-float terrainSunShadow(vec3 worldPos, vec3 normal) {
+// The march starts `startTravel` metres along the sun ray (a finer march may cover the start,
+// see sand_detail_surface.glsl); step lengths continue the geometric series from there.
+float terrainSunShadowFrom(vec3 worldPos, vec3 normal, float startTravel) {
 	vec3 sunDirection = normalize(G.sunDir.xyz);
 	float cosToNormal = clamp(dot(sunDirection, normal), 0.05, 1.0);
 	// Slope scaled bias: grazing sun needs more lift to avoid self shadowing.
 	vec3 origin = worldPos + normal * (0.015 + 0.04 * (1.0 - cosToNormal));
 	float baseStep = cellSize() * 0.5;
-	float stepLength = baseStep;
-	float travel = baseStep * (0.5 + shadowJitter(worldPos));
+	float stepLength = max(baseStep, startTravel * (SHADOW_STEP_GROWTH - 1.0));
+	float travel = startTravel + stepLength * (0.5 + shadowJitter(worldPos));
 	float elevationCos = sqrt(max(1.0 - sunDirection.y * sunDirection.y, 0.0));
 	float visibility = 1.0;
 
@@ -57,6 +59,10 @@ float terrainSunShadow(vec3 worldPos, vec3 normal) {
 	}
 
 	return visibility * visibility * (3.0 - 2.0 * visibility);
+}
+
+float terrainSunShadow(vec3 worldPos, vec3 normal) {
+	return terrainSunShadowFrom(worldPos, normal, 0.0);
 }
 
 // Cosine-weighted sky visibility of a heightfield point from horizon scanning: for each of
