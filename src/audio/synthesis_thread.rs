@@ -10,7 +10,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{JoinHandle, Thread};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::engine::WaterSynth;
 use super::handoff::{SharedControls, TripleReader};
@@ -78,9 +78,13 @@ fn run(
 	let mut chunk = vec![0.0f32; CHUNK_FRAMES * 2];
 	let mut failed = false;
 	let target = TARGET_FRAMES.min(writer.capacity());
+	let chunk_duration = Duration::from_secs_f64(CHUNK_FRAMES as f64 / synth.sample_rate().max(1.0) as f64);
 
 	while running.load(Ordering::Relaxed) {
 		while writer.buffered() + CHUNK_FRAMES <= target {
+			// Profiler: the chunk as a scope of this thread, and its time against the audio it makes.
+			let _scope = crate::profile!("synthesis_chunk");
+			let started = Instant::now();
 			if !failed {
 				// A panic in a synthesis model silences the audio instead of killing the thread.
 				failed = catch_unwind(AssertUnwindSafe(|| {
@@ -95,6 +99,7 @@ fn run(
 				chunk.fill(0.0);
 			}
 			writer.push(&chunk);
+			crate::profiler::load_meter::AUDIO_SYNTHESIS.record(started.elapsed(), chunk_duration);
 		}
 		std::thread::park_timeout(PARK_TIMEOUT);
 	}

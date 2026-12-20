@@ -32,6 +32,7 @@ impl Engine {
 
 	/// Advances by whole sub-steps; the remainder is bridged by interpolation, see `blend`.
 	pub fn update(&mut self, dt: f64) {
+		let _scope = crate::profile!("physics");
 		self.events.begin();
 		self.frame = mix(self.frame, dt, 0.1);
 		self.spare += dt;
@@ -44,6 +45,7 @@ impl Engine {
 		let end = self.time + dt;
 		self.carry.begin_frame(dt);
 		for i in 0..n {
+			let _step = crate::profile!("physics_step");
 			self.visitor.advance(&mut self.world, (i + 1) as f64 / n as f64);
 			let left = (n - 1 - i) as f64 * STEP;
 			self.step(end - left - self.spare, left);
@@ -103,6 +105,7 @@ impl Engine {
 	}
 
 	fn step(&mut self, now: f64, left: f64) {
+		let integrate = crate::profile!("integrate");
 		self.awake = 0;
 		for id in 0..self.bodies.len() {
 			let b = &mut self.bodies[id];
@@ -122,7 +125,11 @@ impl Engine {
 			self.awake += 1;
 			self.integrate(id, now, left);
 		}
+		drop(integrate);
+		let rapier = crate::profile!("rapier");
 		let met = self.step_world();
+		drop(rapier);
+		let contacts = crate::profile!("contacts");
 		for id in 0..self.bodies.len() {
 			let b = &self.bodies[id];
 			if !b.fixed && b.enabled && !b.asleep {
@@ -132,6 +139,7 @@ impl Engine {
 		for (a, b, started) in met {
 			self.collide(a, b, started, now);
 		}
+		drop(contacts);
 		for id in 0..self.bodies.len() {
 			let b = &self.bodies[id];
 			if b.calm > CALM_TIME && !b.asleep && b.enabled {

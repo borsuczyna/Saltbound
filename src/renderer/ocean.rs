@@ -112,6 +112,7 @@ impl OceanResources {
 		let settings = &self.settings;
 		let tiles = (N as u32) / 8;
 		dispatcher.compute_default(self.evolve, variant, &push([0.0; 4], [0.0; 4]), [tiles, tiles, CASCADES]);
+		dispatcher.gpu_mark("evolve");
 		for direction in [0.0, 1.0] {
 			dispatcher.compute_default(
 				self.fft,
@@ -120,12 +121,14 @@ impl OceanResources {
 				[N as u32, 1, CASCADES],
 			);
 		}
+		dispatcher.gpu_mark("fft");
 		dispatcher.compute_default(
 			self.assemble,
 			variant,
 			&push([settings.choppiness, 0.0, 0.0, 0.0], [0.0; 4]),
 			[tiles, tiles, CASCADES],
 		);
+		dispatcher.gpu_mark("assemble");
 		dispatcher.compute_default(
 			self.foam,
 			variant,
@@ -135,9 +138,11 @@ impl OceanResources {
 			),
 			[tiles, tiles, CASCADES],
 		);
+		dispatcher.gpu_mark("foam");
 		// Displacement (xyz) and slope / foam / slope-energy (xyzw) mip chains for filtered sampling.
 		generate_mips(dispatcher.context, dispatcher.command_buffer, &self.displacement);
 		generate_mips(dispatcher.context, dispatcher.command_buffer, &self.normal);
+		dispatcher.gpu_mark("mips");
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {

@@ -94,6 +94,7 @@ impl LitterBodies {
 
 	/// Watches the bodies after the physics step: how long each has rested.
 	pub fn update(&mut self, engine: &Engine, dt: f32) {
+		let _scope = crate::profile!("litter_bodies");
 		for body in &mut self.bodies {
 			let b = &engine.bodies[body.slot];
 			let resting = b.v.length() < 0.03 && b.w.length() < 0.2 && engine.carry.body != Some(body.slot);

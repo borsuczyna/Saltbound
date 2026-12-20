@@ -230,6 +230,7 @@ impl Game {
 			self.ground.receive(answer); // ---- Ground cover ----
 		}
 		if let Some(window) = &feedback.window {
+			let _scope = crate::profile!("terrain_mirror");
 			self.field.update_window(
 				window.origin,
 				crate::renderer::WINDOW_SIZE,
@@ -269,8 +270,10 @@ impl Game {
 			self.environment.running = false;
 			self.environment.hour = (self.environment.hour + scrub as f32 * dt * 0.6).rem_euclid(24.0);
 		}
+		let player_scope = crate::profile!("player");
 		self.player.update(input, &self.camera, &mut self.rock_interaction.player_world(&self.field), dt);
 		self.camera.position = self.player.eye_position();
+		drop(player_scope);
 		self.update_rocks(input, dt, mouse_captured);
 	}
 
@@ -286,8 +289,12 @@ impl Game {
 		if grab.pressed && self.ground.take(&mut self.rock_interaction, hand) {
 			grab.pressed = false;
 		}
+		let rocks_scope = crate::profile!("rocks_and_bodies");
 		self.rock_interaction.update(&mut self.rocks, hand, grab, dt);
+		drop(rocks_scope);
+		let ground_scope = crate::profile!("ground_cover");
 		self.ground.update(&self.rock_interaction, dt);
+		drop(ground_scope);
 	}
 
 	/// "Too heavy to lift" and similar feedback for the window title.
@@ -436,7 +443,9 @@ impl Game {
 	}
 
 	pub fn frame_input(&mut self, input: &Input, dt: f32, mouse_captured: bool, aspect: f32) -> FrameInput {
+		let tool_scope = crate::profile!("sand_tool");
 		let tool = self.build_tool(input, dt, mouse_captured);
+		drop(tool_scope);
 		let eye = self.camera.position;
 		let eye_point = Vec2::new(eye.x, eye.z);
 		let surface = self.field.water_surface_at(eye_point);
@@ -447,7 +456,9 @@ impl Game {
 		sand_launches.extend(self.take_due_pour());
 		self.rock_upload = rock_upload;
 		let probe_questions = self.rock_interaction.ask();
+		let ground_scope = crate::profile!("ground_cover");
 		let ground = self.ground.frame(&self.rock_interaction, eye, self.raycast_sand()); // ---- Ground cover ----
+		drop(ground_scope);
 		FrameInput {
 			view: self.camera.view_matrix(),
 			proj: self.camera.projection_matrix(aspect),

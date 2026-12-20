@@ -13,6 +13,7 @@ square of `domain_size` (160 m) centred on the origin, discretised into N x N ce
 | `src/sim/` | sand / water solver ordering, tools (dig / deposit / push), GPU state resources |
 | `src/world/` | CPU procedural island generation, noise, CPU height mirror for player collision |
 | `src/game.rs`, `player.rs`, `camera.rs`, `input.rs` | gameplay |
+| `src/profiler/`, `src/renderer/gpu_profiler/` | CPU scopes, GPU timestamps, frame statistics, the Profiler page and F3 window (`docs/profiler.md`) |
 | `shaders/` | GLSL, grouped by subsystem; `bindings.glsl` defines the single shared descriptor set |
 
 ## GPU frame

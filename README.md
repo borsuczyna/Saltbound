@@ -29,13 +29,15 @@ Options: `--quality low|medium|high|ultra`, `--seed N`, `--validation`, `--no-va
 | Mouse wheel | brush radius |
 | F | fly mode |
 | Tab | open or close the environment panel and release or restore the cursor |
+| F3 | show or hide the profiler window (see `docs/profiler.md`) |
 | T / Y | scrub time forward / backward and pause playback |
 | Esc | close the panel, otherwise release mouse or exit |
 
 ## Environment panel
 
-Press **Tab** to edit the running simulation with the mouse. The panel uses
-Dear ImGui after tone mapping and starts closed. Building imgui-sys requires
+Press **Tab** to edit the running simulation with the mouse. The pages (Sky,
+Waves, Light, Sand, Rocks, Ground, Flora, Audio, View, Profiler) are listed in
+a sidebar on the left. The panel uses Dear ImGui after tone mapping and starts closed. Building imgui-sys requires
 a C++ compiler, such as Visual Studio Build Tools with the C++ workload.
 
 - **Sky** sets the hour, day length in real minutes, sunrise bearing, solar power,

@@ -179,11 +179,11 @@ impl SandGrid {
 
 		let bodies = self.sizes.sand.min(BODY_CELLS);
 		dispatcher.compute_default(pipelines.body_map, variant, &constants(*parity), square(bodies));
-		mark("sand_bodies");
+		mark("sand/bodies");
 
 		dispatcher.compute_default(pipelines.soak, variant, &constants(*parity), square(GROUND_CELLS));
 		*parity ^= pair::GROUND;
-		mark("sand_ground");
+		mark("sand/ground");
 
 		// The list of awake tiles starts empty: no groups in x, one in y and z.
 		reset_arguments(dispatcher, tiles);
@@ -194,11 +194,11 @@ impl SandGrid {
 		dispatcher.compute_default(pipelines.list, variant, &constants(*parity), square(tile_count));
 		dispatcher.compute_indirect(pipelines.evolve, variant, &constants(*parity), tiles.buffer, 0);
 		*parity ^= pair::SAND | pair::SAND_STATE;
-		mark("sand_evolve");
+		mark("sand/evolve");
 
 		let seepage = self.sizes.water / 2;
 		dispatcher.compute_default(pipelines.seep, variant, &constants(*parity), square(seepage));
-		mark("sand_seep");
+		mark("sand/seep");
 
 		self.frame = self.frame.wrapping_add(1);
 		self.wake_all = false;
