@@ -14,6 +14,7 @@
 //! After the opaque pass (`record_draw`) the plants are drawn into the same targets with two
 //! indexed indirect calls (meshes, grass). See docs/flora.md.
 
+mod bark_textures;
 mod canopy;
 mod draws;
 pub mod gpu_layout;

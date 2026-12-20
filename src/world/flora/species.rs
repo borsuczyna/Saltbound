@@ -59,9 +59,11 @@ fn trunk(height: f32, lean: f32, recovery: f32, bend: f32, base_radius: f32) -> 
 		recovery,
 		bend,
 		wobble: 0.5,
-		ring_spacing: [0.27, 0.1],
+		// Leaf scars 10 cm apart at the foot, 6.5 cm under the crown, as on old coconut trunks (and the
+		// bark scan, whose rings shaders/flora/flora_bark_textures.glsl lays onto these).
+		ring_spacing: [0.1, 0.065],
 		collar: 0.7,
-		scar_depth: 0.011,
+		scar_depth: 0.008,
 		crown_swell: 0.3,
 	}
 }
@@ -183,7 +185,7 @@ pub fn models_of(catalogue: &[ModelSpec], kind: PlantKind) -> Vec<usize> {
 pub fn palm_detail(lod: usize) -> PalmDetail {
 	match lod {
 		0 => PalmDetail {
-			trunk: TrunkDetail { sides: 22, rings_per_metre: 4.0, relief_rings: 8.0, relief_height: 3.5 },
+			trunk: TrunkDetail { sides: 22, rings_per_metre: 4.0, relief_rings: 6.0, relief_height: 3.5 },
 			frond: FrondDetail { leaflets: 50, leaflet_segments: 4, rachis_segments: 12, widen: 1.0, solid_rachis: true, folded: true },
 			coconut_sides: 10,
 			roots: RootDetail { thick: 10, thin: 34, sides: 4, segments: 4 },

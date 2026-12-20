@@ -11,7 +11,7 @@ carry the port header; see "Flora port" in `docs/swash_port.md`.
 |---|---|
 | `random.rs` | PCG32 `FloraRng` (forkable streams) and hashes |
 | `mesh.rs` | `FloraVertex` (8 words: position, snorm normal + material, param, across + baked occlusion, wind weights, tint + extra) and `MeshBuilder` (ribbons, tubes, seamed tubes) |
-| `trunk.rs` | Coconut trunk: leaning axis that recovers towards the vertical (C) with an optional S bend and a two-frequency meander; taper, mid swelling, crown shaft swollen by the leaf bases; a lobed bole that goes on 0.4 m into the sand; leaf-scar rings as a ring coordinate (integrated along the axis, closer near the crown) offset round the trunk (tilt that turns along it, waviness), each ring its own depth; near the foot the lip over every scar is modelled (8 vertex rings per scar up to 3.5 m, fading to 2 by 6 m), normals from the surface's derivatives; the seam is duplicated so the bark coordinate round the trunk runs 0..1 |
+| `trunk.rs` | Coconut trunk: leaning axis that recovers towards the vertical (C) with an optional S bend and a two-frequency meander; taper, mid swelling, crown shaft swollen by the leaf bases; a lobed bole that goes on 0.4 m into the sand; leaf-scar rings as a ring coordinate (integrated along the axis, closer near the crown) offset round the trunk (tilt that turns along it, waviness), each ring its own depth; near the foot the lip over every scar is modelled (6 vertex rings per scar up to 3.5 m, fading to 2 by 6 m; scars 10 cm apart at the foot, 6.5 cm under the crown, 8 mm lip), normals from the surface's derivatives; the seam is duplicated so the bark coordinate round the trunk runs 0..1 |
 | `roots.rs` | Root plate: 10 stouter and 34 thin roots leaving the bole just above the sand and diving into it (nearest level, mature palms) |
 | `crown_base.rs` | Under the crown: a fibrous leaf sheath clasping the crown shaft below every frond (narrowing into the petiole, older ones outside, ragged lower edge) and 5 broken old frond stubs (boots) on mature palms |
 | `frond.rs` | Pinnate frond: curved rachis (elevation, droop, curl) on a stout petiole; leaflets per side scaled by the frond length, raised in a V on young fronds and let down in an inverted V on old ones, gravity hang, each folded along its midrib (two strips, own normals) at the nearest level and flat with bent normals beyond; ragged gaps, dry hanging variant |
@@ -65,6 +65,7 @@ Bindings (see `shaders/common/bindings.glsl`):
 | 187 | `uFloraCanopy`, canopy cover and heights over the domain (RGBA8 256^2) |
 | 188 | how each plant stands on the ground (`flora_ground.glsl`): foot now, rooted or uprooted, toppling direction, angle and rate, fall velocity |
 | 189 | free (impostors) |
+| 202-204 | the palm bark scan (`flora_bark_textures.glsl`, `src/renderer/flora/bark_textures.rs`): BC3 sRGB colour + height, BC5 normal, BC5 roughness + occlusion, one-layer arrays with mips; 205 reserved |
 
 Per frame, before the simulation (`FloraRenderer::record_prepare`):
 
@@ -104,14 +105,22 @@ sequence, arching out, dead ones flopping, quiver; the foot follows the live san
 sink, uprooted ones are built upright on their fallen foot and laid over).
 
 `flora.frag` (`flora_material.glsl`, `flora_bark.glsl`, `flora_leaf.glsl`, `flora_lighting.glsl`;
-all procedural, no texture files):
+procedural except the bark scan):
 
-- **bark**: pale grey-beige weathered wood, long darker streaks, vertical fissures (ridged noise
-  that wraps round the trunk), fine fibres, the scar crease with its lip, unevenly deep and broken
-  in places; pale and dark lichen (more on the shaded underside), bleached where the trunk faces
-  up, damp and sand-stained at the foot, browner under the crown. The relief bends the normal by
-  bump mapping without tangents (`flora_bump.glsl`, Mikkelsen 2010) and darkens its hollows
-  (cavity); fissures and fibres fade with the pixel footprint, the crease with the ring footprint;
+- **bark**: the CC0 scan of a sun-bleached coconut trunk (Poly Haven `palm_tree_bark`, see
+  `assets/flora/LICENSES.md`), wrapped three times round the trunk; along it the scan's ten
+  leaf-scar rings (found by `tools/bark_textures.py`, `flora_bark_rings.glsl`) are laid one by one
+  onto the modelled rings (ring k of a tree onto scan ring k + a per-tree offset, mod 10), so every
+  texture ring sits on a ring of the mesh, follows its tilt and waviness, and the rings are 10 cm
+  apart at the foot, 6.5 cm under the crown. Every tile of ten rings turns round the trunk by its
+  own amount (the joint lies in a scar). The scan's normal map bends the normal through a frame
+  built from the screen derivatives of the position and of (around, ring) (Schüler 2013), on top
+  of the shaded scar lip where the mesh does not model it (bump mapping without tangents,
+  `flora_bump.glsl`, Mikkelsen 2010, fading with the ring footprint); roughness and occlusion
+  (cavity) come from the scan. Procedural on top: a tint per tree, large weathering patches,
+  bleaching where the trunk faces up, the damp, sand-stained foot with green algae in the hollows
+  of the shaded side, browner bark under the crown towards the colour of the leaf bases. All reads
+  use explicit gradients (the coordinate jumps at the seam, the tile joints and the last ring);
 - **fibre** of the sheaths (woven, hairy), **roots**, the golden **petiole** turning green along the
   **rachis**;
 - **leaflets**: deep saturated green and glossy above (roughness 0.3), paler and matte below, pale
@@ -199,7 +208,7 @@ detail (level switch scale), sun shadows, grass shadows, shadow area, wind.
 | bend (two springs, water lookups) + ground (9 sand lookups per low plant) + cull (~1.5k plants, up to 16k tussocks) | < 0.08 ms |
 | shadow map, plant layer (2048^2, ~40 palms at LOD1 (~7.5k triangles) + shrubs + near grass) | 0.3-0.5 ms |
 | rock layer (only when the projection steps or rocks move) | ~0.1 ms when redrawn |
-| view: meshes (~0.8-1.2 M triangles: ~10-15 palms at LOD0 within 20 m) + grass (~0.15 M) with two-sided leaf shading, procedural bark | 1.0-1.7 ms |
+| view: meshes (~0.8-1.2 M triangles: ~10-15 palms at LOD0 within 20 m) + grass (~0.15 M) with two-sided leaf shading, scanned bark | 1.0-1.7 ms |
 | shadow lookups added to terrain, water, rocks, GI | ~0.1-0.2 ms |
 
 Total about 1.6-2.5 ms on Ultra; Medium/Low halve it through density, distances and map size. The
@@ -207,8 +216,10 @@ detail setting (or `level_height` in `gpu_layout.rs`) is the lever if the grove 
 
 ## Known gaps
 
-- No textures: bark and leaves are procedural. A scanned palm bark or leaflet atlas (CC0) would add
-  photographic detail; bindings 188-189 are free for it.
+- The bark is a scan (bindings 202-204); the leaves are still procedural. A leaflet atlas would
+  need its own bindings (205 is reserved next to the bark).
+- The bark scan repeats three times round a trunk; the per-tile turn and the per-tree ring offset
+  hide it between trees and along the trunk, not round one trunk.
 - Leaflets are geometry, not alpha cards: at the middle level they are widened to keep the cover,
   so the crown thins slightly at the 20 m switch.
 

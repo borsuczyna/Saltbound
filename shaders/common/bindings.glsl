@@ -129,6 +129,8 @@ layout(set=0, binding=127, r32f) uniform image2D iRockWetness;
 // 185 (bend field) in flora_bend.glsl, 188 (how each plant stands on the ground) in flora_ground.glsl.
 layout(set=0, binding=186) uniform sampler2DArrayShadow uSunShadow;   // d16, layer 0 plants, 1 rocks (sun_shadow.glsl)
 layout(set=0, binding=187) uniform sampler2D uFloraCanopy;            // rgba8 over the domain (flora_canopy.glsl)
+// 202 uBarkAlbedo, 203 uBarkNormal, 204 uBarkSurface (palm bark scan, 205 reserved):
+// shaders/flora/flora_bark_textures.glsl.
 // ---- /Vegetation ----
 
 #endif

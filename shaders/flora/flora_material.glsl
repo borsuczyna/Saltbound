@@ -1,4 +1,4 @@
-// Surfaces of the generated plants: palm bark (flora_bark.glsl), the brown fibre of the leaf
+// Surfaces of the generated plants: palm bark (flora_bark.glsl, the photographed scan), the brown fibre of the leaf
 // sheaths under the crown, roots, leaflets, rachis, dead fronds and shrub leaves
 // (flora_leaf.glsl), coconuts, stems and the grass (whose colour the blade shader computes).
 // Leaves carry a transmittance for the light that passes through the blade; bark and fibre bend
@@ -56,10 +56,8 @@ FloraSurface floraTrunk(FloraMaterialInput surfaceInput) {
 	bark.along = surfaceInput.extra * max(surfaceInput.trunkLength, 0.5);
 	bark.seed = fract(surfaceInput.seed * 3.17);
 	// The nearest mesh models the lip near the foot; the shading adds the rest everywhere.
-	bark.ringRelief = surfaceInput.level == 0u ? mix(0.35, 1.0, smoothstep(3.5, 6.0, bark.along)) : 1.0;
-	float footprint = length(fwidth(surfaceInput.position));
-	float ringFootprint = fwidth(bark.ring);
-	bark.fade = vec3(1.0 - smoothstep(0.004, 0.012, footprint), 1.0 - smoothstep(0.0015, 0.005, footprint), 1.0 - smoothstep(0.05, 0.16, ringFootprint));
+	bark.ringRelief = surfaceInput.level == 0u ? mix(0.2, 1.0, smoothstep(3.5, 6.0, bark.along)) : 1.0;
+	bark.ringFade = 1.0 - smoothstep(0.05, 0.16, fwidth(bark.ring));
 
 	FloraSurface surface;
 	surface.normal = surfaceInput.normal;

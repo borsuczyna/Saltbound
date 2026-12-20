@@ -1,7 +1,8 @@
 //! Photographed forest floor under the palm grove (bindings 199-201): three CC0 scans decoded at
 //! startup, filtered into mip chains, block compressed and uploaded as layers of three texture
 //! arrays. The terrain blends them by the ground map (shaders/terrain/floor), the litter meshes take
-//! their colours from the same scans.
+//! their colours from the same scans. The palm bark (src/renderer/flora/bark_textures.rs) goes
+//! through the same encoding and upload (`encode_set`, `upload_maps`).
 
 mod block_compress;
 mod sets;
@@ -47,16 +48,18 @@ pub struct FloorTextures {
 	pub layers: [FloorLayerInfo; FLOOR_LAYERS],
 }
 
-/// The compressed levels of one map of one layer, finest first.
-struct EncodedLayer {
+/// The compressed levels of the three maps of one layer, finest first.
+pub(crate) struct EncodedLayer {
 	color: Vec<Vec<u8>>,
 	normal: Vec<Vec<u8>>,
 	surface: Vec<Vec<u8>>,
 	sides: Vec<usize>,
-	means: FloorMeans,
+	pub(crate) means: FloorMeans,
 }
 
-fn encode_set(albedo: &[u8], normal: &[u8], surface: &[u8]) -> EncodedLayer {
+/// Decodes the three embedded JPEGs of a scan (colour, normal, surface; square, power of two), builds
+/// their mip chains and block compresses every level.
+pub(crate) fn encode_set(albedo: &[u8], normal: &[u8], surface: &[u8]) -> EncodedLayer {
 	let (albedo, side) = decode(albedo, 3);
 	let (normal, normal_side) = decode(normal, 3);
 	let (surface, surface_side) = decode(surface, 3);
@@ -113,7 +116,17 @@ fn upload_array(context: &VulkanContext, pool: vk::CommandPool, format: vk::Form
 	image
 }
 
-fn create_sampler(context: &VulkanContext) -> vk::Sampler {
+/// The three texture arrays of `layers`, in their layer order: BC3 sRGB colour + height, BC5 normal,
+/// BC5 roughness + occlusion.
+pub(crate) fn upload_maps(context: &VulkanContext, pool: vk::CommandPool, layers: &[EncodedLayer]) -> (Image, Image, Image) {
+	let albedo = upload_array(context, pool, vk::Format::BC3_SRGB_BLOCK, layers, |layer| &layer.color);
+	let normal = upload_array(context, pool, vk::Format::BC5_UNORM_BLOCK, layers, |layer| &layer.normal);
+	let surface = upload_array(context, pool, vk::Format::BC5_UNORM_BLOCK, layers, |layer| &layer.surface);
+	(albedo, normal, surface)
+}
+
+/// Trilinear, 8x anisotropic, repeating.
+pub(crate) fn create_sampler(context: &VulkanContext) -> vk::Sampler {
 	let repeat = vk::SamplerAddressMode::REPEAT;
 	let info = vk::SamplerCreateInfo::default()
 		.mag_filter(vk::Filter::LINEAR)
@@ -133,9 +146,7 @@ impl FloorTextures {
 	pub fn new(context: &VulkanContext, pool: vk::CommandPool) -> Self {
 		let started = std::time::Instant::now();
 		let encoded: Vec<EncodedLayer> = FLOOR_SETS.par_iter().map(|set| encode_set(set.albedo, set.normal, set.surface)).collect();
-		let albedo = upload_array(context, pool, vk::Format::BC3_SRGB_BLOCK, &encoded, |layer| &layer.color);
-		let normal = upload_array(context, pool, vk::Format::BC5_UNORM_BLOCK, &encoded, |layer| &layer.normal);
-		let surface = upload_array(context, pool, vk::Format::BC5_UNORM_BLOCK, &encoded, |layer| &layer.surface);
+		let (albedo, normal, surface) = upload_maps(context, pool, &encoded);
 		let layers = std::array::from_fn(|index| FloorLayerInfo {
 			means: encoded[index].means,
 			tile: FLOOR_SETS[index].tile,
