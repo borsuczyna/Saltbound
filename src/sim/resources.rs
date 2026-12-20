@@ -3,6 +3,7 @@
 use ash::vk;
 
 use super::sand::SandResources;
+use super::climate::create_climate_buffer;
 use crate::vulkan::commands::submit_once;
 use crate::vulkan::image::ImageDesc;
 use crate::vulkan::upload::fill_image;
@@ -22,6 +23,8 @@ pub struct SimResources {
 	pub counters: Buffer,
 	pub handful: Buffer,
 	pub sand: SandResources,
+	/// Wave climate for the open-ocean surface (binding 110), rewritten every frame.
+	pub climate: Buffer,
 }
 
 fn storage_sampled_usage() -> vk::ImageUsageFlags {
@@ -58,6 +61,7 @@ impl SimResources {
 				(5 + 128 * 2) * 16,
 				vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
 			),
+			climate: create_climate_buffer(context),
 			counters: Buffer::device_local(
 				context,
 				(COUNTER_COUNT * 4) as u64,
@@ -112,6 +116,7 @@ impl SimResources {
 				}
 				context.device.cmd_fill_buffer(command_buffer, self.handful.buffer, 0, vk::WHOLE_SIZE, 0);
 				context.device.cmd_fill_buffer(command_buffer, self.counters.buffer, 0, vk::WHOLE_SIZE, 0);
+				context.device.cmd_fill_buffer(command_buffer, self.climate.buffer, 0, vk::WHOLE_SIZE, 0);
 			}
 		});
 
@@ -135,5 +140,6 @@ impl SimResources {
 		self.handful.destroy(context);
 		self.counters.destroy(context);
 		self.sand.destroy(context);
+		self.climate.destroy(context);
 	}
 }

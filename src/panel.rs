@@ -76,7 +76,7 @@ impl Panel {
 					ui.text_disabled("Scrubbing the clock pauses the cycle.");
 				}
 				if let Some(_tab) = ui.tab_item("Waves") {
-					for (i,(label,a,p,c)) in [("Calm",0.06,6.0,0.2),("Swell",0.34,4.6,1.0),("Rough",0.56,3.8,1.5)].iter().enumerate() {
+					for (i,(label,a,p,c)) in [("Calm",0.1,6.5,0.0),("Swell",0.24,6.2,0.0),("Rough",0.42,5.2,0.6)].iter().enumerate() {
 						if i>0 { ui.same_line(); }
 						if ui.button(*label) { sim.swell_amplitude=*a; sim.swell_period=*p; e.cross_sea=*c; }
 					}
@@ -118,7 +118,7 @@ impl Panel {
 					ui.slider("Infiltration",0.0,0.01,&mut sim.infiltration_rate);
 					ui.separator();
 					if ui.button("Reset sand and wave settings") {
-						*sim=SimSettings::default(); e.swell_angle=0.0; e.cross_sea=1.0; game.brush_radius=0.7;
+						*sim=SimSettings::default(); e.swell_angle=0.0; e.cross_sea=0.0; game.brush_radius=0.7;
 					}
 					if self.confirm {
 						ui.text_wrapped("Replace this island and discard terrain edits?");
@@ -134,7 +134,7 @@ impl Panel {
 					let mut fov=game.camera.fov_y.to_degrees();
 					if ui.slider("Vertical FOV",40.0,100.0,&mut fov) { game.camera.fov_y=fov.to_radians(); }
 					ui.separator();
-					for (mode,label) in [(0,"Final image"),(1,"Moisture"),(2,"Water depth"),(3,"Disturbance"),(4,"Normals"),(5,"FFT ocean only"),(7,"Wave elevation"),(8,"Flow and foam"),(9,"Foam state")] {
+					for (mode,label) in [(0,"Final image"),(1,"Moisture"),(2,"Water depth"),(3,"Disturbance"),(4,"Normals"),(5,"FFT ocean only"),(7,"Wave elevation"),(8,"Flow and foam"),(9,"Breaking, foam and RTGI tiles")] {
 						ui.radio_button(label,&mut game.debug_mode,mode);
 					}
 					ui.separator();

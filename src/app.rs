@@ -192,12 +192,45 @@ impl App {
 			let target_frame = self.args.screenshot_frame.unwrap_or_else(|| {
 				self.args.preset.as_deref().and_then(crate::preset::find).map_or(240, |preset| preset.frames)
 			});
-			if running.game.frame == target_frame {
-				running.renderer.save_screenshot(path);
-				self.exit_requested = true;
+			if let Some(capture) = sequence_capture(running.game.frame, target_frame, &self.args) {
+				running.renderer.save_screenshot(&sequence_path(path, capture.frame, capture.is_sequence));
+				self.exit_requested = capture.is_last;
 			}
 		}
 	}
+}
+
+/// One frame of a `--screenshot` capture (a single image, or one step of an `--every` / `--count` sequence).
+struct SequenceCapture {
+	frame: u32,
+	is_sequence: bool,
+	is_last: bool,
+}
+
+fn sequence_capture(frame: u32, first_frame: u32, args: &Args) -> Option<SequenceCapture> {
+	let is_sequence = args.sequence_interval > 0 && args.sequence_count > 1;
+	if !is_sequence {
+		return (frame == first_frame).then_some(SequenceCapture { frame, is_sequence, is_last: true });
+	}
+
+	let offset = frame.checked_sub(first_frame)?;
+	let index = offset / args.sequence_interval;
+	let on_step = offset % args.sequence_interval == 0;
+	(on_step && index < args.sequence_count).then_some(SequenceCapture {
+		frame,
+		is_sequence,
+		is_last: index + 1 == args.sequence_count,
+	})
+}
+
+/// "shot.png" becomes "shot_0420.png" for sequence frames.
+fn sequence_path(path: &str, frame: u32, is_sequence: bool) -> String {
+	if !is_sequence {
+		return path.to_string();
+	}
+
+	let stem = path.strip_suffix(".png").unwrap_or(path);
+	format!("{stem}_{frame:04}.png")
 }
 
 impl App {

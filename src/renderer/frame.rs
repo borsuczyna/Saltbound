@@ -7,6 +7,7 @@ use super::globals::{Globals, GlobalsInput, GLOBALS_STRIDE};
 use super::post::PostSettings;
 use super::readback::{record_copies, WINDOW_SIZE};
 use super::{Feedback, FrameInput, Renderer, WindowUpdate};
+use crate::sim::climate::record_climate_update;
 use crate::sim::dispatch::Dispatcher;
 use crate::sim::solver::SandScene;
 use crate::vulkan::commands::{memory_barrier, transition_image, transition_raw};
@@ -181,6 +182,7 @@ impl Renderer {
 		self.simulation.record(&dispatcher, dt, &input.tool, &sand_scene, &mut |label| {
 			profiler.mark(context, command_buffer, slot, label)
 		});
+		record_climate_update(&dispatcher, &self.sim_resources.climate, &self.simulation.climate());
 		let variant = self.simulation.parity.variant();
 		if input.global_illumination {
 			self.global_illumination.record(&dispatcher, variant);

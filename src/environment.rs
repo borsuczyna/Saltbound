@@ -26,7 +26,7 @@ impl Environment {
 			minutes_per_day: 30.0,
 			bearing: 0.0,
 			sunlight: 12.0, moonlight: 1.0, sky: 1.0,
-			swell_angle: 0.0, cross_sea: 1.0,
+			swell_angle: 0.0, cross_sea: 0.0,
 			bloom: 0.05, vignette: 0.15, hud: true,
 		};
 		// Invert the tilted orbit on the morning half of the day.

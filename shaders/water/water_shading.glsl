@@ -9,6 +9,16 @@
 #include "water_reflection.glsl"
 #include "water_refraction.glsl"
 #include "water_underwater.glsl"
+#include "water_foam.glsl"
+#include "water_crest.glsl"
+
+// Share of the light scattered by the milky veil that leaves the water towards the viewer.
+const float WATER_VEIL_SCATTER_WEIGHT = 0.6;
+const float WATER_VEIL_DENSITY = 1.5;           // in-scatter growth per unit aeration
+// Light leaving the veil has crossed some water, so it is milky turquoise rather than foam white.
+const vec3 WATER_VEIL_TINT = vec3(0.80, 0.97, 0.95);
+const float WATER_VEIL_BED_EXTINCTION = 2.4;    // the veil hides the bed, but stays translucent
+const float WATER_CONTACT_LINE_DARKENING = 0.45;
 
 struct WaterSurfaceInput {
 	vec3 position;
@@ -19,7 +29,7 @@ struct WaterSurfaceInput {
 	float simWeight;
 	float depth;            // sim water depth (large outside the domain)
 	float distanceToCamera;
-	float foam;
+	WaterFoam foam;
 	vec2 pixel;
 };
 
@@ -60,19 +70,28 @@ vec3 waterShadeFromAbove(WaterSurfaceInput surface, out vec3 bedTerm) {
 	bedTerm = refraction.bedColor * transmission;
 
 	vec3 color = refraction.inScatter * transmission + reflection * fresnel + glitter;
-	float foamMask = surface.foam;
 	// Bubbles scatter skylight and diffuse sunlight over a broad lobe.
-	// Keep some light from below in the aerated layer at the breaker.
 	vec3 foamNormal = normalize(mix(surface.normal, vec3(0.0, 1.0, 0.0), 0.45));
 	vec3 foamColor = waterFoamColor(foamNormal);
-	float air = textureLod(uFoam, surface.simUV, 0.0).g * surface.simWeight;
-	float scattering = 1.0 - exp(-1.6 * air);
-	bedTerm *= 1.0 - scattering;
-	color += foamColor * (0.58 * scattering * transmission);
 
+	// Milky veil: air in the water column hides the bed and scatters light back up, as a soft volume.
+	float aeration = surface.foam.aeration;
+	float veilScattering = 1.0 - exp(-WATER_VEIL_DENSITY * aeration);
+	bedTerm *= exp(-WATER_VEIL_BED_EXTINCTION * aeration);
+	color += foamColor * WATER_VEIL_TINT * (WATER_VEIL_SCATTER_WEIGHT * veilScattering * transmission);
+
+	// Thin crests glow when the sun is behind them.
+	color += waterCrestGlow(surface.position, surface.simUV, surface.normal, surface.viewDir, surface.simWeight,
+			surface.distanceToCamera) * transmission * (1.0 - veilScattering);
+
+	float foamMask = surface.foam.coverage;
 	vec3 nonBed = mix(color, foamColor, foamMask);
 	bedTerm *= 1.0 - foamMask;
-	return nonBed;
+
+	// Dark meniscus just inside an advancing contact line.
+	float darkening = 1.0 - WATER_CONTACT_LINE_DARKENING * surface.foam.contactLine * (1.0 - foamMask);
+	bedTerm *= darkening;
+	return nonBed * darkening;
 }
 
 // Unpolarised Fresnel reflectance for light travelling from water (n = 1.333) towards air.

@@ -33,7 +33,7 @@ vec3 waterSubsurfaceLight() {
 }
 
 vec3 waterScatterColor(float turbidity) {
-	return mix(WATER_SCATTER_ALBEDO, WATER_SAND_TINT * 0.6, clamp(turbidity * 0.35, 0.0, 0.85));
+	return mix(WATER_SCATTER_ALBEDO, WATER_SEDIMENT_SCATTER, 0.85 * smoothstep(0.3, 2.5, turbidity));
 }
 
 vec3 waterInScatter(float pathLength, float turbidity, vec3 light) {

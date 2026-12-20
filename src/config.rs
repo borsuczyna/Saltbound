@@ -129,6 +129,8 @@ pub struct SimSettings {
 	pub evaporation_rate: f32,
 	pub foam_gain: f32,
 	pub foam_decay: f32,
+	/// Fading rate (1/s) of the milky aerated veil once the breaking stops.
+	pub veil_decay: f32,
 	pub dig_speed: f32,
 	pub deposit_speed: f32,
 	pub advection_strength: f32,
@@ -159,14 +161,15 @@ impl Default for SimSettings {
 			infiltration_rate: 0.002,
 			groundwater_drain: 0.00003,
 			wet_rate: 2.0,
-			evaporation_rate: 0.012,
+			evaporation_rate: 0.025,
 			foam_gain: 1.2,
-			foam_decay: 0.58,
+			foam_decay: 0.5,
+			veil_decay: 1.5,
 			dig_speed: 1.6,
 			deposit_speed: 0.012,
 			advection_strength: 1.0,
-			swell_amplitude: 0.34,
-			swell_period: 4.6,
+			swell_amplitude: 0.24,
+			swell_period: 6.2,
 			seep_rate: 0.08,
 			water_table_level: 0.0,
 			moisture_drain_down: 0.12,
@@ -174,11 +177,19 @@ impl Default for SimSettings {
 	}
 }
 
+/// Direction (radians from +X towards +Z) the main swell travels in: straight onto the spawn beach.
+/// Matches `SWELL_MAIN_DIRECTION` in `shaders/sim/water_swell.glsl`.
+pub fn swell_travel_direction() -> f32 {
+	let travel = -crate::world::coast::SPAWN_DIRECTION;
+	travel.y.atan2(travel.x)
+}
+
 /// Ocean spectrum parameters.
 #[derive(Clone, Copy)]
 pub struct OceanSettings {
 	pub cascade_lengths: [f32; 3],
 	pub wind_speed: f32,
+	/// Direction the wind waves travel in (radians from +X towards +Z).
 	pub wind_direction: f32,
 	pub fetch: f32,
 	pub choppiness: f32,
@@ -193,7 +204,8 @@ impl Default for OceanSettings {
 		Self {
 			cascade_lengths: [400.0, 80.0, 16.0],
 			wind_speed: 3.6,
-			wind_direction: 0.4,
+			// Light wind from the open sea, aligned with the swell: the chop stays long-crested.
+			wind_direction: swell_travel_direction(),
 			fetch: 20000.0,
 			choppiness: 0.3,
 			foam_gain: 1.0,

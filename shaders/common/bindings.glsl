@@ -114,5 +114,11 @@ layout(set=0, binding=101) uniform sampler2DArray uClumpSurface;
 // ---- Sand detail editing (102-103), see shaders/common/sand_detail_editing.glsl ----
 layout(set=0, binding=102, r32ui) uniform uimage2D iSandDetailActivity; // per 16 x 16 texel tile: frames of relaxation left (toroidal)
 // Storage buffer 103 (detail work: active tile list, stamp scratch) is declared in sand_detail_editing.glsl.
+// ---- Water (reserved range 110-119) ----
+// Wave climate shared by the solver's wave-maker and the open-ocean surface. Rewritten every frame
+// (vkCmdUpdateBuffer) after the simulation passes, so the swell clock matches the simulated surface.
+layout(set=0, binding=110, std430) readonly buffer WaterClimate {
+    vec4 swell;     // x = amplitude (m), y = period (s), z = swell clock (s, solver time), w = unused
+} uClimate;
 
 #endif

@@ -53,5 +53,7 @@ pub fn sources<'a>(
 		taa_output: &targets.taa_output,
 		// ---- /A5 ----
 		sand: &sim.sand,
+		// ---- Water ----
+		water_climate: &sim.climate,
 	}
 }

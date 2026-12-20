@@ -82,6 +82,8 @@ pub mod binding {
 	// ---- Sand detail editing (102-103) ----
 	pub const SAND_DETAIL_ACTIVITY_STORE: u32 = 102;
 	pub const SAND_DETAIL_WORK: u32 = 103;
+	// ---- Water (reserved range 110-119) ----
+	pub const WATER_CLIMATE: u32 = 110;
 }
 
 /// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
@@ -121,6 +123,8 @@ pub struct BindingSources<'a> {
 	pub taa_output: &'a Image,
 	// ---- /A5 ----
 	pub sand: &'a crate::sim::sand::SandResources,
+	// ---- Water ----
+	pub water_climate: &'a Buffer,
 }
 
 pub struct Samplers {
@@ -225,6 +229,8 @@ impl GlobalDescriptors {
 		// ---- Sand detail editing ----
 		add(SAND_DETAIL_ACTIVITY_STORE, Kind::STORAGE_IMAGE);
 		add(SAND_DETAIL_WORK, Kind::STORAGE_BUFFER);
+		// ---- Water ----
+		add(WATER_CLIMATE, Kind::STORAGE_BUFFER);
 
 		unsafe {
 			let layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&layout_bindings);
@@ -246,7 +252,7 @@ impl GlobalDescriptors {
 				vk::DescriptorPoolSize::default().ty(Kind::UNIFORM_BUFFER_DYNAMIC).descriptor_count(count),
 				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 36),
 				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 52),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 16),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 18),
 			];
 			let pool_info = vk::DescriptorPoolCreateInfo::default()
 				.max_sets(count)
@@ -443,6 +449,8 @@ impl GlobalDescriptors {
 		// ---- Sand detail editing ----
 		list.push(storage(SAND_DETAIL_ACTIVITY_STORE, &sand.editing.activity));
 		list.push(buffer(SAND_DETAIL_WORK, Kind::STORAGE_BUFFER, &sand.editing.work, vk::WHOLE_SIZE));
+		// ---- Water ----
+		list.push(buffer(WATER_CLIMATE, Kind::STORAGE_BUFFER, sources.water_climate, vk::WHOLE_SIZE));
 		list
 	}
 

@@ -2,6 +2,7 @@
 
 use ash::vk;
 
+use super::climate::WaterClimate;
 use super::dispatch::{push, push_wide, Dispatcher};
 use super::sand::{SandFrame, SandSystem};
 use super::tools::{ToolCommand, ToolMode};
@@ -164,7 +165,7 @@ impl Simulation {
 		let substep_dt = (frame_dt / substeps as f32).min(settings.max_substep);
 		let spin_up = if self.frames_recorded < SPIN_UP_FRAMES { SPIN_UP_EXTRA_SUBSTEPS } else { 0 };
 		self.frames_recorded += 1;
-		let foam = push([substep_dt, settings.foam_gain, settings.foam_decay, 0.0], [0.0; 4]);
+		let foam = push([substep_dt, settings.foam_gain, settings.foam_decay, settings.veil_decay], [0.0; 4]);
 		for _ in 0..substeps + spin_up {
 			let flux = push_wide(
 				[substep_dt, settings.manning_roughness, settings.water_viscosity, settings.water_drag],
@@ -229,6 +230,11 @@ impl Simulation {
 	/// Rebuilds the detail window from the sim heightfield (after the island is replaced).
 	pub fn reset_sand(&mut self) {
 		self.sand.reset();
+	}
+
+	/// Swell parameters and the solver clock after this frame's substeps, for the open-ocean surface.
+	pub fn climate(&self) -> WaterClimate {
+		WaterClimate::new(self.settings.swell_amplitude, self.settings.swell_period, self.sim_time)
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {

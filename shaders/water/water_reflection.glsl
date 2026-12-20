@@ -18,7 +18,8 @@ float waterFresnel(float cosTheta) {
 // (gOceanSlopeVariance, written by waterOceanFiltered; GGX alpha^2 ~ slope variance).
 float waterGlitterRoughness(float distanceToCamera, float depth) {
 	float distanceTerm = 0.03 + distanceToCamera * 0.00002;
-	float shallowTerm = 0.03 * (1.0 - smoothstep(0.02, 0.4, depth));
+	// Unresolved ripples roughen shallow water, but a film of a few millimetres is a near-perfect mirror.
+	float shallowTerm = 0.03 * smoothstep(0.006, 0.03, depth) * (1.0 - smoothstep(0.05, 0.4, depth));
 	float baseAlpha = distanceTerm + shallowTerm;
 	float alphaSquared = baseAlpha * baseAlpha + gOceanSlopeVariance;
 	return clamp(sqrt(alphaSquared), 0.025, 0.45);

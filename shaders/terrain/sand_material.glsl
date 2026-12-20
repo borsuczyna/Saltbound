@@ -6,6 +6,7 @@
 
 #include "sand_meso.glsl"
 #include "sand_micro.glsl"
+#include "water_film.glsl"
 
 const vec3 SAND_ALBEDO_PALE = vec3(0.66, 0.545, 0.455);   // pale pink-cream
 const vec3 SAND_ALBEDO_WARM = vec3(0.57, 0.455, 0.365);   // mineral-rich, slightly darker
@@ -59,7 +60,8 @@ SandSurface buildSandSurface(SandField field, vec2 worldXZ, float footprint, flo
 	// Once the free surface covers the bed it owns the interface reflection.
 	float wash = textureLod(uFoam, worldToUv(worldXZ), 0.0).b;
 	float mottling = sandBandNoise(worldXZ, 0.085, footprint, 8.0);
-	float sheen = smoothstep(0.14, 0.95, wash - 0.11 * micro.filmBreak + 0.10 * mottling);
+	// The gloss of a drained film breaks into sharp-edged mirror patches as it fades (water_film.glsl).
+	float sheen = filmMirrorCoverage(wash - 0.11 * micro.filmBreak + 0.10 * (mottling - 0.5), worldXZ, footprint);
 	float exposed = 1.0 - smoothstep(0.0012, 0.010, field.waterDepth);
 	film = max(film, sheen) * exposed;
 
