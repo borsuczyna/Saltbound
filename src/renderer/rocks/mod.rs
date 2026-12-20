@@ -82,7 +82,7 @@ impl RockRenderer {
 	/// Rocks moved (held, thrown, rolling): new poses, uploaded at the start of the next frame.
 	/// The wetness maps travel with the rocks; the height map follows only when `refresh_static`
 	/// (a rock came to rest or left its place), not on every frame of a flight.
-	pub fn update_instances(&mut self, instances: &[RockInstance], refresh_static: bool) {
+	pub fn update_poses(&mut self, instances: &[RockInstance], refresh_static: bool) {
 		self.instance_count = instances.len().min(MAX_INSTANCES) as u32;
 		let refresh = refresh_static || self.pending_upload.as_ref().is_some_and(|(_, pending)| *pending);
 		self.pending_upload = Some((gpu_layout::field_buffer_bytes(instances), refresh));

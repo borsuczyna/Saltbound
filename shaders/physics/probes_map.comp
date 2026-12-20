@@ -1,0 +1,26 @@
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/probes.wgsl (probes_overview)
+#version 450
+
+// A few rows of the coarse map of the whole domain: rows first, first + step, ... Per cell
+// [level, depth, sand, moisture] [flow x, flow z, foam, breaking].
+// Dispatch: (map size / 8, rows / 8) workgroups.
+
+#include "probes_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main() {
+	uvec2 id = gl_GlobalInvocationID.xy;
+	uint size = probeMapSize();
+	uint row = uint(pc.p0.z) + id.y * probeMapStep();
+	if (id.x >= size || row >= size) {
+		return;
+	}
+	vec2 uv = (vec2(id.x, row) + 0.5) / float(size);
+	vec2 p = (uv - 0.5) * G.sim.x;
+	vec4 water = groundWater(p);
+	uint o = probeMapBase() + (id.y * size + id.x) * 2u;
+	probeAnswers[o] = vec4(water.w, max(water.x, 0.0), probeSand(p), groundSandState(p).x);
+	probeAnswers[o + 1u] = vec4(water.yz, 0.0, 0.0);
+}

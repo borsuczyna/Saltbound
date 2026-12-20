@@ -1,0 +1,71 @@
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/probes.wgsl (probes_points)
+#version 450
+
+// One invocation per point question. Answer (4 vec4, see PROBE in src/physics/probe_port.rs):
+//   [level, depth, flow x, flow z] [sand, slope x, slope z, moisture]
+//   [foam, breaking, level slope x, level slope z] [rise, looseness, solid top, solid bottom]
+// Dispatch: ceil(points / 64) workgroups.
+
+#include "probes_common.glsl"
+
+layout(local_size_x = 64) in;
+
+// Rate at which the water surface rises, m/s, from continuity: -div(depth * velocity).
+float waterRise(vec2 p, float reach) {
+	vec4 east = groundWater(p + vec2(reach, 0.0));
+	vec4 west = groundWater(p - vec2(reach, 0.0));
+	vec4 north = groundWater(p + vec2(0.0, reach));
+	vec4 south = groundWater(p - vec2(0.0, reach));
+	float divergence = (east.x * east.y - west.x * west.y + north.x * north.z - south.x * south.z) / (2.0 * reach);
+	return -divergence;
+}
+
+// Highest and lowest rock surface above the point; ROCK_NO_HEIGHT and its negative where none.
+vec2 solidSpan(vec2 p) {
+	const float FAR = 60.0;
+	float distance;
+	vec3 normal;
+	int index;
+	float top = ROCK_NO_HEIGHT;
+	float bottom = -ROCK_NO_HEIGHT;
+	if (rockEnabled() && rockRayIntersect(vec3(p.x, FAR, p.y), vec3(0.0, -1.0, 0.0), 2.0 * FAR, distance, normal, index)) {
+		top = FAR - distance;
+		if (rockRayIntersect(vec3(p.x, -FAR, p.y), vec3(0.0, 1.0, 0.0), 2.0 * FAR, distance, normal, index)) {
+			bottom = distance - FAR;
+		}
+	}
+	return vec2(top, bottom);
+}
+
+void main() {
+	uint id = gl_GlobalInvocationID.x;
+	if (id >= uint(pc.p0.x)) {
+		return;
+	}
+	vec4 q = probeQueries[probeRayLimit() * 2u + id];
+	vec2 p = q.xy;
+	float reach = max(q.z, 0.01);
+	vec2 ex = vec2(reach, 0.0);
+	vec2 ey = ex.yx;
+	vec4 water = groundWater(p);
+	vec4 state = groundSandState(p);
+	float sand = probeSand(p);
+	float w = probeWaterReach(reach);
+
+	uint o = probePointBase() + id * 4u;
+	probeAnswers[o] = vec4(water.w, max(water.x, 0.0), water.yz);
+	probeAnswers[o + 1u] = vec4(
+		sand,
+		(probeSand(p + ex) - probeSand(p - ex)) / (2.0 * reach),
+		(probeSand(p + ey) - probeSand(p - ey)) / (2.0 * reach),
+		state.x);
+	// Foam and breaking are not part of the ground query contract; they only shape sounds in swash.
+	probeAnswers[o + 2u] = vec4(
+		0.0,
+		0.0,
+		(probeWater(p + vec2(w, 0.0)).x - probeWater(p - vec2(w, 0.0)).x) / (2.0 * w),
+		(probeWater(p + vec2(0.0, w)).x - probeWater(p - vec2(0.0, w)).x) / (2.0 * w));
+	// Looseness 0..1; packed sand (negative w) counts as the grown beach.
+	probeAnswers[o + 3u] = vec4(waterRise(p, w), max(state.w, 0.0), solidSpan(p));
+}

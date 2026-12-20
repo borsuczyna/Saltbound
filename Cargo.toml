@@ -16,6 +16,7 @@ imgui = "0.12"
 imgui-rs-vulkan-renderer = { version = "1.16", features = ["dynamic-rendering"] }
 cpal = "0.18"
 jpeg-decoder = { version = "0.3.2", default-features = false }
+rapier3d = "0.36"
 
 [profile.release]
 opt-level = 3

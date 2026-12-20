@@ -24,6 +24,7 @@ impl Renderer {
 		}
 		let mut feedback = self.collect_feedback(slot);
 		feedback.acoustics = self.acoustics.collect(slot); // ---- Audio ----
+		feedback.probe_answers = self.probes.collect(slot); // ---- Body probes ----
 
 		let acquired = unsafe {
 			self.context.swapchain_loader.acquire_next_image(
@@ -103,6 +104,7 @@ impl Renderer {
 				water: readback.water().to_vec(),
 			}),
 			acoustics: None, // ---- Audio ---- filled by `render`
+			probe_answers: None, // ---- Body probes ---- filled by `render`
 		}
 	}
 
@@ -198,6 +200,9 @@ impl Renderer {
 		self.acoustics.record(&dispatcher, variant, slot, self.resolution, self.domain_size, &acoustic_input);
 		self.profiler.mark(context, command_buffer, slot, "audio");
 		// ---- /Audio ----
+		// ---- Body probes ---- sand and water around the bodies, read back two frames later
+		self.probes.record(&dispatcher, variant, slot, &input.probe_questions);
+		self.profiler.mark(context, command_buffer, slot, "probes");
 		self.rocks.record_wetness(&dispatcher, variant, dt);
 		self.profiler.mark(context, command_buffer, slot, "rocks_wetness");
 		if input.global_illumination {

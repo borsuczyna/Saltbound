@@ -5,6 +5,7 @@ mod audio;
 mod excavation;
 mod environment;
 mod panel;
+mod physics;
 mod camera;
 mod cli;
 mod config;

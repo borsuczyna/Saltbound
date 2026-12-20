@@ -43,7 +43,8 @@ in small appended blocks, so the merge stays mechanical.
 
 ### Rock instances (binding 120, `shaders/common/rock_field.glsl`)
 
-Written by bodies every frame a rock moves (`RockRenderer::update_poses` path). Besides the pose:
+Written by bodies every frame (`RockRenderer::update_poses`, the whole field; `refresh_static` is set
+when a rock came to rest, left its rest or came loose). Besides the pose:
 
 - `RockInstance.linearVelocity`: xyz m/s of the centre, w = seconds since the rock last moved (0 while moving).
 - `RockInstance.angularVelocity`: xyz rad/s, w = 1 for a fixed scenery boulder (prints nothing, swash `sandsim_frozen`).
@@ -69,8 +70,18 @@ vec2  groundWaterSlope(vec2 worldXZ);         // d surface / dx, dz
 The bodies port runs the probes (swash `Probes.ts` / `probes.wgsl` / `Ground.ts`: point and ray
 queries, 2-3 frames latency, extrapolated by value + gradient) on top of these.
 
+Probe passes (`src/physics/probe_gpu.rs`, `shaders/physics/probes_*.comp`) are recorded after the
+climate update and the acoustic analysis, i.e. on the finished sand and water state of the frame,
+and read back after the slot's fence. Bindings: 170 questions, 171 answers (storage buffers,
+layout in `shaders/physics/probes_common.glsl`). Besides the five functions above they read only
+`G.sim` and the rock field (`rockRayIntersect`, for the solid span of a point). Foam and breaking
+are answered as 0 (not part of the contract).
+
 ### Sand moved by bodies
 
 Bodies never edit sand directly. Prints, furrows and packing come from the body maps (sim).
+`RockInteraction::take_frame` hands over an always empty `RockSandFrame`: the CPU no longer issues
+rock stamps (kinds 5 and 6 of the sand detail editing); sim removes their consumers and then
+`src/world/rocks/sand_contact.rs`.
 Volumes that bodies or hands put down or take (swash `Sand.mound`, lumps, the handful) go through
 the existing tool path (`ToolCommand` / sand detail editing), extended by sim if needed.

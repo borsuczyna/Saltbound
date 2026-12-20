@@ -1,0 +1,109 @@
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/probes.wgsl (probes_rays)
+#version 450
+
+// First sand or water surface along a ray. Answer (4 vec4):
+//   [kind (0 none, 1 sand, 2 water), distance, x, y] [z, normal xyz]
+//   [water depth, sand, level, eye under water] [0]
+// Dispatch: one workgroup per ray.
+
+#include "probes_common.glsl"
+
+layout(local_size_x = 1) in;
+
+struct ProbeHeights {
+	float sand;
+	float level;
+	float depth;
+};
+
+ProbeHeights probeHeights(vec2 p) {
+	vec2 water = probeWater(p);
+	return ProbeHeights(probeSand(p), water.x, water.y);
+}
+
+// 0 in the open, 1 below sand, 2 on the other side of the water surface than the eye.
+float probeSide(vec3 position, bool under) {
+	ProbeHeights h = probeHeights(position.xz);
+	if (position.y <= h.sand) {
+		return 1.0;
+	}
+	if (h.depth > probeFilm() && (position.y < h.level) != under) {
+		return 2.0;
+	}
+	return 0.0;
+}
+
+void main() {
+	uint id = gl_WorkGroupID.x;
+	if (id >= uint(pc.p0.y)) {
+		return;
+	}
+	vec4 a = probeQueries[id * 2u];
+	vec4 b = probeQueries[id * 2u + 1u];
+	vec3 eye = a.xyz;
+	vec3 d = b.xyz;
+	float far = a.w;
+	ProbeHeights start = probeHeights(eye.xz);
+	bool under = start.depth > probeFilm() && eye.y < start.level;
+	uint o = id * 4u;
+
+	float t = 0.0;
+	float last = 0.0;
+	float kind = 0.0;
+	for (int i = 0; i < 360; i++) {
+		vec3 position = eye + d * t;
+		kind = probeSide(position, under);
+		if (kind > 0.5 || t >= far) {
+			break;
+		}
+		ProbeHeights h = probeHeights(position.xz);
+		// Far above everything a ray may hurry, near a surface it has to look closely.
+		float room = position.y - max(h.sand, h.level);
+		if (under) {
+			room = min(h.level - position.y, position.y - h.sand);
+		}
+		if (d.y > 0.0 && position.y > 6.0) {
+			break;
+		}
+		last = t;
+		t = min(far, t + clamp(0.45 * room, 0.012 + 0.0035 * t, 2.5));
+	}
+	if (kind < 0.5) {
+		probeAnswers[o] = vec4(0.0, far, 0.0, 0.0);
+		probeAnswers[o + 1u] = vec4(0.0);
+		probeAnswers[o + 2u] = vec4(0.0);
+		probeAnswers[o + 3u] = vec4(0.0);
+		return;
+	}
+	for (int i = 0; i < 12; i++) {
+		float m = 0.5 * (last + t);
+		float k = probeSide(eye + d * m, under);
+		if (k > 0.5) {
+			t = m;
+			kind = k;
+		} else {
+			last = m;
+		}
+	}
+	vec3 position = eye + d * t;
+	ProbeHeights h = probeHeights(position.xz);
+	// Gradient over a distance that grows with the footprint of a pointer.
+	vec2 e = vec2(0.03 + 0.004 * t, 0.0);
+	vec2 gradient;
+	if (kind > 1.5) {
+		vec2 w = vec2(probeWaterReach(e.x), 0.0);
+		gradient = vec2(
+			probeWater(position.xz + w).x - probeWater(position.xz - w).x,
+			probeWater(position.xz + w.yx).x - probeWater(position.xz - w.yx).x) / (2.0 * w.x);
+	} else {
+		gradient = vec2(
+			probeSand(position.xz + e) - probeSand(position.xz - e),
+			probeSand(position.xz + e.yx) - probeSand(position.xz - e.yx)) / (2.0 * e.x);
+	}
+	vec3 n = normalize(vec3(-gradient.x, 1.0, -gradient.y));
+	probeAnswers[o] = vec4(kind, t, position.xy);
+	probeAnswers[o + 1u] = vec4(position.z, n);
+	probeAnswers[o + 2u] = vec4(max(h.depth, 0.0), h.sand, h.level, under ? 1.0 : 0.0);
+	probeAnswers[o + 3u] = vec4(0.0);
+}

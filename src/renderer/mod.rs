@@ -82,6 +82,8 @@ pub struct FrameInput {
 	pub sand_pour: Option<crate::sim::sand::pour::SandPour>,
 	/// Rocks: resting contacts and imprints of moving rocks for the sand detail editing.
 	pub rock_sand: crate::world::rocks::sand_contact::RockSandFrame,
+	/// Body physics: questions about sand and water for the GPU probes.
+	pub probe_questions: crate::physics::probe_port::ProbeQuestions,
 }
 
 /// Window of terrain / water cells read back from the GPU.
@@ -101,6 +103,8 @@ pub struct Feedback {
 	// ---- Audio ----
 	/// Acoustic descriptor of a finished frame (see src/audio).
 	pub acoustics: Option<AcousticReadback>,
+	/// Body physics: answers of the GPU probes of a finished frame.
+	pub probe_answers: Option<crate::physics::probe_port::ProbeAnswers>,
 }
 
 pub struct Renderer {
@@ -125,6 +129,7 @@ pub struct Renderer {
 	post: PostPipelines,
 	taa: Taa, // ---- A5 ----
 	acoustics: AcousticAnalysis, // ---- Audio ----
+	probes: crate::physics::probe_gpu::GpuProbes, // ---- Body probes ----
 	profiler: GpuProfiler,
 	globals_buffer: Buffer,
 	frames: Vec<FrameSync>,
@@ -166,6 +171,7 @@ impl Renderer {
 		let post = PostPipelines::new(&context, &descriptors);
 		let taa = Taa::new(&context, descriptors.pipeline_layout); // ---- A5 ----
 		let acoustics = AcousticAnalysis::new(&context, descriptors.pipeline_layout); // ---- Audio ----
+		let probes = crate::physics::probe_gpu::GpuProbes::new(&context, descriptors.pipeline_layout); // ---- Body probes ----
 		let profiler = GpuProfiler::new(&context);
 
 		let globals_buffer = Buffer::host(
@@ -199,6 +205,7 @@ impl Renderer {
 			post,
 			taa,
 			acoustics,
+			probes,
 			profiler,
 			globals_buffer,
 			frames,
@@ -232,6 +239,7 @@ impl Renderer {
 			&self.targets,
 			&self.acoustics.bins,
 			&self.rocks.resources,
+			(&self.probes.questions, &self.probes.answers),
 		);
 		self.descriptors.write(&self.context, &sources);
 	}
@@ -301,7 +309,7 @@ impl Renderer {
 
 	/// New poses of moved rocks (held, thrown, settled), uploaded with the next frame.
 	pub fn update_rocks(&mut self, upload: &crate::world::rocks::interaction::RockUpload) {
-		self.rocks.update_instances(&upload.instances, upload.refresh_static);
+		self.rocks.update_poses(&upload.instances, upload.refresh_static);
 	}
 
 	pub fn device_name(&self) -> String {
@@ -332,6 +340,7 @@ impl Drop for Renderer {
 		self.post.destroy(context);
 		self.taa.destroy(context); // ---- A5 ----
 		self.acoustics.destroy(context); // ---- Audio ----
+		self.probes.destroy(context); // ---- Body probes ----
 		self.profiler.destroy(context);
 		self.simulation.destroy(context);
 		self.sim_resources.destroy(context);
