@@ -77,6 +77,10 @@ pub struct Game {
 	pub audio: crate::audio::AudioSettings,
 	/// Scripted pit-and-channel excavation of the audio scenarios.
 	excavation: Option<crate::excavation::ExcavationScript>,
+	// ---- Vegetation ----
+	pub flora: crate::config::FloraSettings,
+	/// Set by the panel when the island must be planted again (density, shadow map size).
+	pub flora_replant: bool,
 }
 
 impl Game {
@@ -171,7 +175,19 @@ impl Game {
 			pending_pour,
 			audio: crate::audio::AudioSettings::default(),
 			excavation,
+			flora: args.quality.flora(),
+			flora_replant: false,
 		}
+	}
+
+	/// The trunks of a new planting become fixed obstacles for the player and the rocks.
+	pub fn attach_flora(&mut self, planting: &crate::world::flora::FloraPlanting) {
+		let capsules: Vec<_> = planting
+			.trunks
+			.iter()
+			.map(|trunk| crate::physics::obstacles::Capsule { from: trunk.from, to: trunk.to, radius: trunk.radius })
+			.collect();
+		self.rock_interaction.bodies.set_obstacles(&capsules);
 	}
 
 	/// Takes over the island's rock field; the reference position becomes the rock nearest to the player.
@@ -440,6 +456,7 @@ impl Game {
 			sand_launches,
 			sand_mounds,
 			probe_questions,
+			flora: self.flora,
 		}
 	}
 

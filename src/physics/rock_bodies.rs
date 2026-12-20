@@ -18,6 +18,7 @@ use super::ground::GroundSample;
 use super::groups;
 use super::hull::{hull, BodyShape};
 use super::lookup::GroundKind;
+use super::obstacles::{Capsule, StaticObstacles};
 use super::probe_port::{ProbeAnswers, ProbeQuestions};
 use super::rapier_glue::{from_vector, pose, to_vector};
 use super::rigid::{Surface, ROCK};
@@ -51,11 +52,24 @@ pub struct RockBodies {
 	links: Vec<Link>,
 	/// Convex hulls already built, per archetype and scale.
 	hulls: Vec<(usize, f32, BodyShape)>,
+	/// Palm trunks and other fixed obstacles; they stay when the rock field is replaced.
+	obstacles: StaticObstacles,
 }
 
 impl RockBodies {
 	pub fn new(domain: f64) -> Self {
-		Self { engine: Engine::new(domain), shapes: CollisionShapes::build(), links: Vec::new(), hulls: Vec::new() }
+		Self {
+			engine: Engine::new(domain),
+			shapes: CollisionShapes::build(),
+			links: Vec::new(),
+			hulls: Vec::new(),
+			obstacles: StaticObstacles::default(),
+		}
+	}
+
+	/// Replaces the fixed obstacles that are not rocks (palm trunks).
+	pub fn set_obstacles(&mut self, capsules: &[Capsule]) {
+		self.obstacles.replace(&mut self.engine.world, capsules);
 	}
 
 	/// Puts the rocks of a new field into an empty world. Masses follow the hulls, as in swash
