@@ -13,6 +13,7 @@ const float CREST_MAX_DISTANCE = 90.0;          // m from the camera
 const float CREST_SCATTERING = 1.6;             // 1/m: forward in-scatter along the sun path
 const float CREST_EXTINCTION = 0.9;             // 1/m: loss along the sun path
 const float CREST_THICK_BODY_PATH = 2.5;        // m added when the sun path never leaves the water
+const float CREST_MIN_WATER_DEPTH = 0.02;       // m: a probe under dry sand (a pit wall) is not water
 
 // Length (m) of water the sun ray crosses before reaching this point of the surface.
 float crestSunPathLength(vec2 uv, float height, vec2 towardSun, float sunSlope) {
@@ -24,8 +25,13 @@ float crestSunPathLength(vec2 uv, float height, vec2 towardSun, float sunSlope) 
 	for (int probe = 0; probe < 5; ++probe) {
 		float distanceToSun = probes[probe];
 		float rayHeight = height + distanceToSun * sunSlope;
-		float surface = waterSimSurface(uv + towardSun * (distanceToSun * uvPerMetre));
-		submerged = step(rayHeight, surface);
+		vec2 probeUv = uv + towardSun * (distanceToSun * uvPerMetre);
+		float depth = waterSimDepth(probeUv);
+		if (depth < CREST_MIN_WATER_DEPTH) {
+			// The sun ray runs into dry sand (a bank or pit wall), not through a crest: no glow.
+			return CREST_THICK_BODY_PATH * 4.0;
+		}
+		submerged = step(rayHeight, waterBedHeight(probeUv) + depth);
 		pathLength += (distanceToSun - previous) * submerged;
 		previous = distanceToSun;
 	}

@@ -41,10 +41,15 @@ float filmMirrorCoverage(float level, vec2 xz, float footprint) {
 	if (level >= 1.0) {
 		return 1.0;
 	}
+	if (level <= 0.0) {
+		return 0.0;
+	}
 
 	float threshold = mix(FILM_FIRST_GAP, FILM_LAST_PATCH, 1.0 - max(level, 0.0));
 	float edge = clamp(2.5 * footprint, 0.006, 0.25);
-	return smoothstep(threshold - edge, threshold + edge, filmBlotches(xz));
+	// The last patches shrink away as the level reaches zero, so dry sand never carries a mirror.
+	float lastPatches = smoothstep(0.0, 0.12, level);
+	return smoothstep(threshold - edge, threshold + edge, filmBlotches(xz)) * lastPatches;
 }
 
 // Coverage of a water film of the given depth (m) over the bed.
