@@ -12,6 +12,8 @@ raw-window-handle = "0.6"
 glam = { version = "0.29", features = ["bytemuck"] }
 bytemuck = { version = "1", features = ["derive"] }
 rayon = "1"
+imgui = "0.12"
+imgui-rs-vulkan-renderer = { version = "1.16", features = ["dynamic-rendering"] }
 
 [profile.release]
 opt-level = 3

@@ -71,7 +71,7 @@ impl RenderTargets {
 			| vk::ImageUsageFlags::SAMPLED
 			| vk::ImageUsageFlags::TRANSFER_SRC
 			| vk::ImageUsageFlags::TRANSFER_DST;
-		let post_a = Image::new(context, &ImageDesc::new_2d(width, height, HDR_FORMAT, post_usage));
+		let post_a = Image::new(context, &ImageDesc::new_2d(width, height, HDR_FORMAT, post_usage | vk::ImageUsageFlags::COLOR_ATTACHMENT));
 		let post_b = Image::new(context, &ImageDesc::new_2d(width, height, HDR_FORMAT, post_usage));
 
 		// ---- A5 ----

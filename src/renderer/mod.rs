@@ -8,6 +8,7 @@ pub mod frame_sync;
 pub mod globals;
 mod gpu_profiler;
 mod ocean;
+mod overlay;
 mod post;
 mod readback;
 mod scene;
@@ -51,6 +52,7 @@ pub struct FrameInput {
 	pub time: f32,
 	pub dt: f32,
 	pub sun_direction: Vec3,
+	pub environment: crate::environment::Environment,
 	pub underwater: bool,
 	pub exposure: f32,
 	pub debug_mode: u32,
@@ -83,6 +85,7 @@ pub struct Feedback {
 }
 
 pub struct Renderer {
+	overlay: Option<imgui_rs_vulkan_renderer::Renderer>,
 	pub resolution: u32,
 	pub domain_size: f32,
 	pub simulation: Simulation,
@@ -149,6 +152,7 @@ impl Renderer {
 		let render_finished = Self::create_semaphores(&context, swapchain.images.len());
 
 		let renderer = Self {
+			overlay: None,
 			resolution,
 			domain_size,
 			simulation,
@@ -220,6 +224,7 @@ impl Renderer {
 			ocean_lengths: self.ocean_settings.cascade_lengths,
 			ocean_time_scale: 1.0,
 			debug_mode: 0,
+			environment: crate::environment::Environment::new(10.0,Vec2::X),
 			path_trace: false,
 			glossy_rays: false,
 			rock: None,
@@ -267,6 +272,7 @@ impl Renderer {
 impl Drop for Renderer {
 	fn drop(&mut self) {
 		unsafe { self.context.device.device_wait_idle().ok() };
+		drop(self.overlay.take());
 		let context = &self.context;
 		for frame in &self.frames {
 			frame.destroy(context);

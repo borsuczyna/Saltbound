@@ -16,7 +16,7 @@ const WORKGROUP_SIZE: u32 = 8;
 
 pub struct LightingResources {
 	pub cache: Image,
-	last_key: Option<(glam::Vec3, Option<glam::Vec3>, bool)>,
+	last_key: Option<(glam::Vec3, Option<glam::Vec3>, bool, [f32; 3])>,
 	cache_pipeline: vk::Pipeline,
 }
 
@@ -35,9 +35,18 @@ impl LightingResources {
 	/// Camera, frame index and exposure do not affect world-space irradiance.
 	/// GPU tile classification handles erosion, digging and moisture after simulation.
 	pub fn record_frame(&mut self, dispatcher: &Dispatcher, variant: usize, input: &super::FrameInput) {
-		let key = (input.sun_direction, input.rock, input.path_trace);
-		let reset = self.last_key != Some(key);
-		self.last_key = Some(key);
+		let e = input.environment;
+		let key = (input.sun_direction, input.rock, input.path_trace, [e.sunlight,e.moonlight,e.sky]);
+		// Keep direct light smooth during playback. Rebuild indirect light
+		// only after a quarter degree of accumulated solar travel.
+		let reset = match self.last_key {
+			Some((sun, rock, active, power)) if e.running => {
+				sun.distance_squared(key.0) >= 0.004363_f32.powi(2)
+					|| rock != key.1 || active != key.2 || power != key.3
+			}
+			_ => self.last_key != Some(key),
+		};
+		if reset { self.last_key = Some(key); }
 		let groups = LIGHT_CACHE_SIZE / WORKGROUP_SIZE;
 		// Each compute_default ends in a memory barrier. The three stages use
 		// disjoint regions of one atlas and never sample a neighbour being written.

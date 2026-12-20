@@ -25,6 +25,7 @@ pub struct Globals {
 	pub misc: [f32; 4],
 	pub trace: [f32; 4],
 	pub rock: [f32; 4],
+	pub environment: [f32; 4],
 }
 
 // Shared with shaders/common/bindings.glsl. Dynamic uniform slots are 512 bytes.
@@ -38,6 +39,7 @@ pub struct GlobalsInput {
 	pub camera_position: Vec3,
 	pub time: f32,
 	pub sun_direction: Vec3,
+	pub environment: crate::environment::Environment,
 	pub screen_size: (u32, u32),
 	pub domain_size: f32,
 	pub resolution: u32,
@@ -74,7 +76,9 @@ impl Globals {
 			],
 			sun_direction: [input.sun_direction.x, input.sun_direction.y, input.sun_direction.z, 0.0],
 			// Top-of-atmosphere illuminance scale; angular radius of the sun disc (rad).
-			sun_irradiance: [12.0, 12.0, 12.0, 0.00465],
+			sun_irradiance: [input.environment.sunlight, input.environment.sunlight, input.environment.sunlight, 0.00465],
+			environment: [input.environment.moonlight, input.environment.sky,
+				input.environment.swell_angle.to_radians(), input.environment.cross_sea],
 			screen: [width, height, 1.0 / width, 1.0 / height],
 			sim: [
 				input.domain_size,

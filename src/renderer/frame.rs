@@ -15,7 +15,7 @@ const FIXED_POINT_SCALE: f32 = 1.0e-6;
 
 impl Renderer {
 	/// Renders one frame. Returns feedback from the frame that previously used this slot.
-	pub fn render(&mut self, input: &FrameInput) -> Feedback {
+	pub fn render(&mut self, input: &FrameInput, gui: Option<&imgui::DrawData>) -> Feedback {
 		let slot = self.frame_slot;
 		unsafe {
 			self.context.device.wait_for_fences(&[self.frames[slot].in_flight], true, u64::MAX).unwrap();
@@ -47,7 +47,7 @@ impl Renderer {
 			self.lighting_mode = mode;
 		}
 		self.upload_globals(slot, input);
-		self.record(slot, image_index as usize, input);
+		self.record(slot, image_index as usize, input, gui);
 
 		let command_buffers = [self.frames[slot].command_buffer];
 		let wait_semaphores = [self.frames[slot].image_available];
@@ -111,6 +111,7 @@ impl Renderer {
 			camera_position: input.camera_position,
 			time: input.time,
 			sun_direction: input.sun_direction,
+			environment: input.environment,
 			screen_size: (self.targets.width, self.targets.height),
 			domain_size: self.domain_size,
 			resolution: self.resolution,
@@ -132,7 +133,7 @@ impl Renderer {
 		self.previous_view_proj = input.proj * view;
 	}
 
-	fn record(&mut self, slot: usize, image_index: usize, input: &FrameInput) {
+	fn record(&mut self, slot: usize, image_index: usize, input: &FrameInput, gui: Option<&imgui::DrawData>) {
 		let context = &self.context;
 		let command_buffer = self.frames[slot].command_buffer;
 		unsafe {
@@ -181,9 +182,9 @@ impl Renderer {
 		self.profiler.mark(context, command_buffer, slot, "taa");
 
 		let post_settings = PostSettings {
-			bloom_intensity: 0.05,
+			bloom_intensity: input.environment.bloom,
 			tonemapper: 0.0,
-			vignette: 0.15,
+			vignette: input.environment.vignette,
 			sand_fill: input.sand_fill,
 			hud_dim: input.hud_dim,
 			show_hud: input.show_hud,
@@ -191,6 +192,9 @@ impl Renderer {
 		self.post.record(&dispatcher, variant, self.targets.width, self.targets.height, &post_settings);
 		self.profiler.mark(context, command_buffer, slot, "post");
 
+		if let (Some(backend),Some(data)) = (&mut self.overlay,gui) {
+			super::overlay::draw(context,command_buffer,&self.targets.post_a,backend,data);
+		}
 		self.present_blit(command_buffer, image_index);
 		self.profiler.mark(context, command_buffer, slot, "present");
 
