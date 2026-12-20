@@ -8,6 +8,7 @@
 //! - `sand_contact`, `water_forces`, `splash`, `events`: what sand and water do to bodies,
 //! - `ground`, `lookup`, `probe_port`, `probe_gpu`: what the CPU knows about sand and water,
 //! - `carry`, `visitor`: the hands and the player's capsule,
+//! - `wading`: what the water does to the player (drag, buoyancy, footing),
 //! - `rock_bodies`: the rock field of the island as bodies (swash `Physics.ts`).
 
 pub mod carry;
@@ -27,6 +28,7 @@ pub mod rock_bodies;
 pub mod sand_contact;
 pub mod splash;
 pub mod visitor;
+pub mod wading;
 pub mod water_forces;
 
 /// m/s^2, as in swash.

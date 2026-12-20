@@ -10,10 +10,13 @@ use crate::sim::dispatch::{push, Dispatcher};
 use crate::vulkan::pipeline::{create_graphics_pipeline, GraphicsDesc};
 use crate::vulkan::{descriptors::GlobalDescriptors, VulkanContext};
 
-/// Water mesh layout: camera-centred polar grid with log-spaced rings.
+/// Water mesh layout: camera-centred polar grid with log-spaced rings. The first ring starts at
+/// the point below the camera: any hole there is a disc around the player's feet where the water
+/// is not drawn at all (the triangles of the centre fan collapse to one point on one side and
+/// are dropped by the rasteriser, which costs nothing).
 pub const WATER_SEGMENTS: u32 = 512;
 pub const WATER_RINGS: u32 = 384;
-const WATER_INNER_RADIUS: f32 = 0.3;
+const WATER_INNER_RADIUS: f32 = 0.0;
 const WATER_OUTER_RADIUS: f32 = 24000.0;
 
 pub struct ScenePipelines {

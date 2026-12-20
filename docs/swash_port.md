@@ -152,6 +152,24 @@ volume as grains. `RockSandFrame` and `src/world/rocks/sand_contact.rs` are gone
   (float bits), read back for the next time step. `c[0]` / `c[1]` = sand removed / added by the tools
   (1e-6 m3), from the main grid (the relief only refines the shape of what it took or laid).
 
+## The player in the water
+
+The player is not a Rapier body; it reads the CPU mirror of the water (`HeightField`, the 96-cell
+readback window around the feet: solver depth, the surf's cell-centred velocity, drawn level) through
+`PlayerWorld::water_sample`, which adds the surface slope and the rate of rise (-div(h u)) over one and
+a half cells.
+
+- From swash `Walker.ts`: wading slows the legs (speed / sqrt(1 + 5 d^1.3), slower start and stop in
+  deep water, weaker jumps), the switch between wading and swimming follows the mean depth with
+  hysteresis (1.3 m in, 1.12 m out), and a swimmer is carried by 0.6 of the current.
+- Not in swash, `src/physics/wading.rs`: the push on a wader. Drag 1/2 rho Cd A |u_rel| u_rel on the
+  submerged legs, trunk and head (Cd 1.1, doubled at the front of a bore, A weighted with the
+  logarithmic bed profile of `water_forces::near_bed`), plus the pressure of the sloping surface
+  (rho g V 1.5 grad eta). Buoyancy takes weight off the feet; the footing is the smaller of sole
+  friction (0.5) and the toppling lever (0.13 m over half the immersed height). Below it the feet only
+  creep (up to 0.25 m/s); above it the player slides with kinetic friction (0.8 of the footing) and
+  loses most of the control of the legs.
+
 ## Known gaps
 
 - Rills (swash `Rills.ts`) need the pail's pour of water (`Bucket.ts`), which Saltbound lacks.

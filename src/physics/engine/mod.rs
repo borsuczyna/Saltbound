@@ -17,6 +17,8 @@ mod sleep;
 mod step;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod water_tests;
 
 use std::collections::HashMap;
 
