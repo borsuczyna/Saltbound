@@ -9,7 +9,7 @@
 //              slots reserved by the cut. Grain i takes R3 sample i: (radius^2, azimuth, height
 //              fraction) in the cut. Its volume is
 //              the cut volume / count, its moisture and material anchor those of the spot it came
-//              from. Dispatch: SAND_CLUMP_MAX_GRAINS / 256 groups (surplus invocations exit).
+//              from, its soil share that of the layer it came from (grainSoil). Dispatch: SAND_CLUMP_MAX_GRAINS / 256 groups (surplus invocations exit).
 //   1 HOLD:    every held grain is pulled towards its home in the ball by a damped spring (sand
 //              "attracted to the middle"). The home keeps the grain's neighbourhood: the top
 //              surface of the cut becomes the skin of the ball (Lambert equal-area mapping of the
@@ -29,6 +29,8 @@
 #include "sand_particles.glsl"
 #include "sand_relief.glsl"
 #include "sand_clump.glsl"
+#include "ground_soil.glsl"
+#include "soil_layers.glsl"
 
 layout(local_size_x = 256) in;
 
@@ -72,6 +74,13 @@ vec3 homeOffset(SandClump clump, uint grainIndex) {
 	return offset;
 }
 
+// Soil share of the sand `below` metres under the surface at worldXZ, at `top`: the cut is recorded
+// before the apply pass of the frame, so the tracer still shows the surface the hands took.
+float grainSoil(vec2 worldXZ, float top, float below) {
+	vec2 uv = groundUv(worldXZ);
+	return clamp(soilAtDepth(uv, soilTracerAt(uv), top, below), 0.0, 1.0);
+}
+
 void emitGrain(SandClump clump, int slot, uint grainIndex) {
 	vec3 unitSample = sandClumpGrainSample(grainIndex);
 	vec2 local = sandClumpFootprintPoint(unitSample.xy, clump.shape);
@@ -83,10 +92,13 @@ void emitGrain(SandClump clump, int slot, uint grainIndex) {
 	float bottom = clump.ground.x - clump.shape.z + dot(planeSlope, worldXZ - clump.extra.xy);
 	// Between the ground and the cut below it, which rises to the ground along its wall.
 	float depth = sandClumpCutDepthShare(-sandClumpShapeDistance(local, clump.shape), clump.shape.x, clump.cloud.y);
-	float height = bottom + max(surface.r, 0.0) * (1.0 - depth * (1.0 - unitSample.z));
+	float top = max(surface.r, 0.0);
+	float below = top * depth * (1.0 - unitSample.z);
+	float height = bottom + top - below;
+	float soil = grainSoil(worldXZ, bottom + top, below);
 
 	float volume = clump.velocity.w / float(clump.emission.y);
-	sandParticleEmitHeld(clump.emission.x + grainIndex, vec3(worldXZ.x, height, worldXZ.y), volume, surface.g, worldXZ,
+	sandParticleEmitHeld(clump.emission.x + grainIndex, vec3(worldXZ.x, height, worldXZ.y), volume, surface.g, soil, worldXZ,
 			uint(slot), grainIndex, sandClumpSerial(clump));
 }
 

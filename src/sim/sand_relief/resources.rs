@@ -23,6 +23,12 @@ const TILE_BYTES: u64 = ARGS_OFFSET + 16 + 2 * MAX_TILES * 4 + MAX_JOBS as u64 *
 /// Bytes of the bank: head, owners, pages, tiles (SandReliefBank).
 const BANK_BYTES: u64 = 16 + BANK * 8 + (PAGES * PAGES) as u64 * 4 + BANK * 512 * 4;
 
+/// Halves of the transit buffer: sand read and written by alternate steps, then the soil in each
+/// (`sandExcessSoil` in shaders/sim/sand_grid/sand_grid_common.glsl).
+pub const TRANSIT_HALVES: u64 = 4;
+/// Offset of the soil halves behind the sand halves, in halves.
+pub const TRANSIT_SOIL_HALVES: u64 = 2;
+
 /// Cells per side of the transit grid of a main grid of `cells` (swash transitSide): a quarter of the
 /// domain around the visitor, a power of two.
 pub fn transit_side(cells: u32) -> u32 {
@@ -38,9 +44,12 @@ pub struct ReliefResources {
 	pub fine_change: Image,
 	/// Height changes of the main grid by grains and held sand (r32i, sand cells).
 	pub cell_change: Image,
+	/// The changes of `cell_change` laid by grains, weighted by their soil share (r32i, sand cells).
+	pub cell_soil: Image,
 	pub tiles: Buffer,
 	pub fresh: Buffer,
 	pub bank: Buffer,
+	/// Sand in transit (two halves), then the soil in it (two halves of the same layout).
 	pub transit: Buffer,
 	/// Bytes of one half of the transit grid.
 	pub transit_half: u64,
@@ -71,10 +80,11 @@ impl ReliefResources {
 			relief_mips,
 			fine_change: square(texels),
 			cell_change: square(sand_cells),
+			cell_soil: square(sand_cells),
 			tiles: buffer(TILE_BYTES),
 			fresh: buffer(MAX_JOBS as u64 * (SIDE * SIDE) as u64 * 4),
 			bank: buffer(BANK_BYTES),
-			transit: buffer(2 * transit_half),
+			transit: buffer(TRANSIT_HALVES * transit_half),
 			transit_half,
 		};
 		resources.initialise(context, pool);
@@ -86,7 +96,7 @@ impl ReliefResources {
 		submit_once(context, pool, |command_buffer| unsafe {
 			let device = &context.device;
 			let zero = vk::ClearColorValue { uint32: [0; 4] };
-			for image in [&self.relief, &self.fine_change, &self.cell_change] {
+			for image in [&self.relief, &self.fine_change, &self.cell_change, &self.cell_soil] {
 				transition_image(context, command_buffer, image, vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL);
 				device.cmd_clear_color_image(command_buffer, image.image, vk::ImageLayout::GENERAL, &zero, &[image.subresource_range()]);
 			}
@@ -100,7 +110,7 @@ impl ReliefResources {
 		for &view in &self.relief_mips {
 			unsafe { context.device.destroy_image_view(view, None) };
 		}
-		for image in [&self.relief, &self.fine_change, &self.cell_change] {
+		for image in [&self.relief, &self.fine_change, &self.cell_change, &self.cell_soil] {
 			image.destroy(context);
 		}
 		for buffer in [&self.tiles, &self.fresh, &self.bank, &self.transit] {

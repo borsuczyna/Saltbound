@@ -25,8 +25,9 @@ struct SandParticle {
 	vec4 velocity;  // xyz (m/s), w = state (see SAND_PARTICLE_STATE_*)
 	vec4 extra;     // x = moisture (0..1, set at emission); yzw owner defined (age, contact normal ...)
 	vec4 tag;       // persistent identity, survives compaction: x = owning clump slot + 1 (0 = none),
-	                // y = grain index in that clump, z = 1 when the emitter set the material anchor
-	                // (extra.zw), w = serial of the owning clump's cut
+	                // y = grain index in that clump, z = bit 0: the emitter set the material anchor
+	                // (extra.zw), bits 1-10: soil share of the grain in 1/1023 (sandParticleTagZ),
+	                // w = serial of the owning clump's cut
 };
 
 // Owner layout of SandParticle.extra (all zero at emission):
@@ -211,6 +212,17 @@ float sandParticleSunVisibility(vec3 worldPos, vec3 sunDir) {
 	return visibility * 0.25;
 }
 
+// Soil share of a grain (0 beach sand .. 1 soil of the grove) in steps of the tag, carried from where
+// it was taken to where it lands (sandDepositVolume).
+const float SAND_PARTICLE_SOIL_STEPS = 1023.0;
+
+// tag.z of a particle: whether the emitter set the material anchor, and its soil share. A small
+// integer, exact as a float.
+float sandParticleTagZ(bool anchored, float soil) {
+	uint share = uint(round(clamp(soil, 0.0, 1.0) * SAND_PARTICLE_SOIL_STEPS));
+	return float((anchored ? 1u : 0u) | (share << 1u));
+}
+
 #ifdef SAND_PARTICLES_WRITABLE
 // Reserves `count` consecutive ring-buffer slots and returns the first one. Slot i of the
 // reservation is (first + i) % capacity. Any system may emit (clumps release into it, spills ...).
@@ -218,30 +230,36 @@ uint sandParticleAllocate(uint count) {
 	return atomicAdd(sandParticleControl.emitHead, count) % sandParticleControl.capacity;
 }
 
-// Writes one new flying particle. `moisture` (0..1) decides cohesion and colour of the sand.
-void sandParticleEmit(uint index, vec3 position, float volume, vec3 velocity, float moisture) {
+// Writes one new flying particle. `moisture` (0..1) decides cohesion and colour of the sand, `soil`
+// (0..1) is its soil share.
+void sandParticleEmit(uint index, vec3 position, float volume, vec3 velocity, float moisture, float soil) {
 	SandParticle particle;
 	particle.position = vec4(position, volume);
 	particle.velocity = vec4(velocity, SAND_PARTICLE_STATE_FLYING);
 	particle.extra = vec4(moisture, 0.0, 0.0, 0.0);
-	particle.tag = vec4(0.0);
+	particle.tag = vec4(0.0, 0.0, sandParticleTagZ(false, soil), 0.0);
 	sandParticles.particle[index % sandParticleControl.capacity] = particle;
 }
 
-// Writes one grain of a held clump: state HELD, at rest, with the clump tag and the world XZ it
-// was cut from as its material anchor.
-void sandParticleEmitHeld(uint index, vec3 position, float volume, float moisture, vec2 anchorXZ, uint clumpSlot, uint grainIndex, uint clumpSerial) {
+// Writes one grain of a held clump: state HELD, at rest, with the clump tag, the world XZ it was cut
+// from as its material anchor and the soil share of the layer it was cut from.
+void sandParticleEmitHeld(uint index, vec3 position, float volume, float moisture, float soil, vec2 anchorXZ, uint clumpSlot, uint grainIndex, uint clumpSerial) {
 	SandParticle particle;
 	particle.position = vec4(position, volume);
 	particle.velocity = vec4(0.0, 0.0, 0.0, SAND_PARTICLE_STATE_HELD);
 	particle.extra = vec4(moisture, 0.0, anchorXZ);
-	particle.tag = vec4(float(clumpSlot + 1u), float(grainIndex), 1.0, float(clumpSerial));
+	particle.tag = vec4(float(clumpSlot + 1u), float(grainIndex), sandParticleTagZ(true, soil), float(clumpSerial));
 	sandParticles.particle[index % sandParticleControl.capacity] = particle;
 }
 #endif
 
 bool sandParticleHasAnchor(SandParticle particle) {
-	return particle.tag.z > 0.5;
+	return (uint(particle.tag.z + 0.5) & 1u) != 0u;
+}
+
+// Soil share of the sand of the particle, 0..1.
+float sandParticleSoil(SandParticle particle) {
+	return float(uint(particle.tag.z + 0.5) >> 1u) / SAND_PARTICLE_SOIL_STEPS;
 }
 
 // Clump slot owning the particle, or -1.

@@ -18,7 +18,7 @@ pub mod window;
 use ash::vk;
 use glam::Vec2;
 
-use resources::{transit_side, ReliefResources, ARGS_OFFSET, BANK};
+use resources::{transit_side, ReliefResources, ARGS_OFFSET, BANK, TRANSIT_SOIL_HALVES};
 use window::{ReliefWindow, MAX_JOBS, PAGES};
 
 use super::dispatch::{push_full, Dispatcher};
@@ -139,14 +139,17 @@ impl SandRelief {
 		params.sand.g = [self.transit_in() as f32, 1.0, 0.0, 0.0];
 	}
 
-	/// Empties the half of the transit grid the main grid writes in this step. Record before it.
+	/// Empties the half of the transit grid the main grid writes in this step, and the soil in it.
+	/// Record before it.
 	pub fn record_transit_clear(&self, dispatcher: &Dispatcher, resources: &ReliefResources) {
 		let context = dispatcher.context;
 		let half = resources.transit_half;
-		let out = (1 - self.transit_in()) as u64 * half;
+		let out = (1 - self.transit_in()) as u64;
 		memory_barrier(context, dispatcher.command_buffer);
-		unsafe {
-			context.device.cmd_fill_buffer(dispatcher.command_buffer, resources.transit.buffer, out, half, 0);
+		for place in [out, out + TRANSIT_SOIL_HALVES] {
+			unsafe {
+				context.device.cmd_fill_buffer(dispatcher.command_buffer, resources.transit.buffer, place * half, half, 0);
+			}
 		}
 		memory_barrier(context, dispatcher.command_buffer);
 	}

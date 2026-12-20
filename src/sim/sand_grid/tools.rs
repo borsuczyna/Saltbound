@@ -150,8 +150,10 @@ impl SandTools {
 			_ => (GROOVE_DEPTH, GROOVE_REACH * radius),
 		};
 		let first = if follows.is_some() { 0.0 } else { 1.0 };
+		// A pour lays down the soil share the hands carry (sandPourAt in sand_grid_common.glsl).
+		let soil = if tool.mode == ToolMode::Deposit { tool.soil.clamp(0.0, 1.0) } else { 0.0 };
 		let c = tool.center;
-		self.queue.push_back([start.x, start.y, c.x, c.y, radius, amount, kind, reach, first, seed, 0.0, 0.0]);
+		self.queue.push_back([start.x, start.y, c.x, c.y, radius, amount, kind, reach, first, seed, soil, 0.0]);
 	}
 
 	/// A foot came down on the sand.

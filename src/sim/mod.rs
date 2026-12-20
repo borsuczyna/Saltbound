@@ -4,6 +4,7 @@ pub mod beach;
 pub mod big_wave;
 pub mod dispatch;
 pub mod images;
+pub mod inventory;
 pub mod params;
 pub mod resources;
 pub mod sand;

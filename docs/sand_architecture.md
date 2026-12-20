@@ -105,7 +105,7 @@ The tools, the foot prints and the crater hollows are one queue (`sand_grid::too
 
 ## Bindings
 
-95 / 96 change images, 97-101 and 104 particles and clumps, 106-109 particle buffers, 150-159 the
+95 / 96 change images (210 the soil of the laid sand), 97-101 and 104 particles and clumps, 106-109 particle buffers, 150-159 the
 simulation core, 160-165 the fine relief and the transit grid (see `shaders/common/bindings.glsl`,
 `src/vulkan/descriptors.rs`, `docs/swash_port.md`).
 
@@ -123,7 +123,8 @@ lifecycle:
   at the default brush, a hole as wide as a damp one; swash's one hand closes on 0.3 l), or damp sand
   (moisture from 0.08) for a ball of 12 cm. Nothing is cut where the roots of a tree hold the sand
   (see "Root plates"). The cut also updates the soil tracer (`sand_particle_deposit.comp`): the layer
-  below is laid open, landed grains cover the soil as sand. The cut volume is emitted at once as N particles in
+  below is laid open, and every grain carries the soil share of the layer it was cut from, which it
+  lays down where it lands (`docs/swash_port.md`, "Soil carried by dug sand"). The cut volume is emitted at once as N particles in
   state HELD (volume = cut volume / N, moisture and material anchor of the spot each came from),
   tagged with the clump (`SandParticle.tag`: slot + 1, grain index, anchor flag, cut serial).
 - Held: the particle system keeps HELD particles alive (compaction, sun-space shadow map) but gives

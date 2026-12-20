@@ -7,12 +7,15 @@
 // transit around bodies near the visitor, the beach recovering its profile under running water, and
 // the state: moisture from the water, the ground water and drying, the water film, ripples and
 // packing. Soil travels with the sand and holds it (soil_evolve.glsl, soil_law.glsl), and so do the
-// roots of the trees (root_evolve.glsl).
+// roots of the trees (root_evolve.glsl). Sand laid down keeps its soil share: the pour of the hands
+// brings the share they carry, transit the share it left with (soil_layers.glsl).
 //
 // Writes what the tools did to each cell into RG32_HIDDEN (r; g: what slid), which the fine relief
 // shows at its exact shape or cancels (shaders/sim/sand_relief/relief_refine.comp).
 //
-// The sand that tools cut or add is booked into uCnt.c[0] / c[1] (1e-6 m3), exactly as stored.
+// The sand that the spade cuts and the tools add is booked into uCnt.c[0] / c[1] (1e-6 m3), exactly as
+// stored, and the soil in the cut sand into c[2] (soilOfCut), so the hands carry it to where they
+// pour. Feet, furrows and crater hollows move sand on the ground; none of it goes into the hands.
 //
 // Push constants: p3.w = parity mask. Reads the current height and state, writes the others.
 // Dispatch: indirect from uSandTiles.args, one workgroup per awake tile.
@@ -27,6 +30,8 @@ layout(local_size_x = 16, local_size_y = 16) in;
 // Sand moved by the tools in this workgroup, in 1e-9 m3.
 shared uint wCut;
 shared uint wPut;
+// Soil in the sand cut by the tools, in 1e-9 m3.
+shared uint wCutSoil;
 
 void main() {
 	uint index = gl_LocalInvocationIndex;
@@ -44,6 +49,7 @@ void main() {
 		wSqueeze = 0u;
 		wCut = 0u;
 		wPut = 0u;
+		wCutSoil = 0u;
 	}
 	barrier();
 
@@ -62,15 +68,18 @@ void main() {
 		// What the tools of this step make of the sand counts at once: a lump that lands holds in its
 		// first step.
 		vec4 felt = s;
+		vec2 poured = vec2(0.0);
 		if (touched && !frozen) {
 			float before = h;
 			h += sandToolAt(p, before);
+			poured = sandPourAt(p, before);
 			even = sandLevelling(p);
 			felt = sandMark(s, p, sandBareAt(uv, h), before);
 		}
 		vec4 ground = sampleGround(uv);
 		SandStrength force = sandStrengthOf(felt.x, felt.w, h - ground.y, depth, sandPerched(h - ground.x));
-		wSoil[0][k] = soilTracer(c);
+		// Poured sand covers the surface layer with the soil share the hands carry.
+		wSoil[0][k] = soilLaid(soilTracer(c), poured.x, poured.x > 0.0 ? poured.y / poured.x : 0.0);
 		force = soilStrength(force, soilEffect(wSoil[0][k]), felt.x, h - ground.y, depth);
 		if (force.crit > 0.8) {
 			// Damp walls stand, and so do pillars and fins of grown or packed sand (Pakpour et al. 2012:
@@ -110,6 +119,7 @@ void main() {
 					land = sandLands(c, h, land);
 				}
 				h += float(land) / SAND_EXCESS;
+				wSoil[0][k] = soilLaid(wSoil[0][k], float(land) / SAND_EXCESS, sandTransitSoil(c));
 			}
 		}
 		if (h > roof) {
@@ -227,20 +237,24 @@ void main() {
 		if (sandInTransit(p) && nearest.x < 9) {
 			int given = sandExcessIn(c);
 			if (given != 0) {
-				atomicAdd(uTransit.excess[sandExcessOut(c + nearest)], given);
+				sandTransitAdd(sandExcessOut(c + nearest), given, sandTransitSoil(c));
 				atomicOr(wNote, SAND_CHANGED);
 			}
 		}
 	}
-	// What the tools did here, booked as cut or added sand, and handed to the fine relief.
+	// What the tools did here, handed to the fine relief. What the spade took goes into the hands with
+	// its soil (soilOfCut); what the tools laid down is booked as added sand.
 	float tool = 0.0;
 	if (touched && !frozen) {
 		tool = sandToolAt(p, oldHeight);
-		uint volume = uint(abs(tool) * pDx() * pDx() * 1.0e9 + 0.5);
-		if (tool < 0.0) {
+		float dug = sandDugAt(p, oldHeight);
+		if (dug > 0.0) {
+			uint volume = uint(dug * pDx() * pDx() * 1.0e9 + 0.5);
 			atomicAdd(wCut, volume);
-		} else if (tool > 0.0) {
-			atomicAdd(wPut, volume);
+			atomicAdd(wCutSoil, uint(float(volume) * clamp(soilOfCut(uv, oldSoil, oldHeight, dug), 0.0, 1.0) + 0.5));
+		}
+		if (tool > 0.0) {
+			atomicAdd(wPut, uint(tool * pDx() * pDx() * 1.0e9 + 0.5));
 		}
 	}
 	imageStore(iSimRg32[RG32_HIDDEN_STORE], c, vec4(tool, slid, 0.0, 0.0));
@@ -250,8 +264,12 @@ void main() {
 	vec2 along = clamp(2.0 * pDt() / pDx() * unpackHalf2x16(wLoad[k]) * (wRoof[k] < 900.0 ? 1.0 : 0.0), vec2(-0.45), vec2(0.45));
 	// Taken back below a moving body and not added above: it settles with what is still to go out.
 	int owed = 0;
-	if (sandInTransit(p) && wRoof[k] < 900.0 && sandTravels(p, wRoof[k], sandExcessIn(c))) {
-		owed = sandExcessIn(c);
+	float transitSoil = 0.0;
+	if (sandInTransit(p)) {
+		transitSoil = sandTransitSoil(c);
+		if (wRoof[k] < 900.0 && sandTravels(p, wRoof[k], sandExcessIn(c))) {
+			owed = sandExcessIn(c);
+		}
 	}
 	// Change of packing below a sinking body in this step, see sandPacks.
 	float packing = 0.0;
@@ -277,19 +295,19 @@ void main() {
 		// At the edge of the body it goes out onto the lowest open sand beside it, but not into the
 		// furrow behind a moving body; inside it travels along.
 		SandAround out_ = sandAround(c);
+		// The cell's own sand goes with the soil of its surface, the transit with its own.
 		if (out_.low < 1.0e8 && dot(out_.step, v) >= -0.25 * max(length(v), 0.03)) {
-			sandCarry(c, over, out_.step);
-			sandCarry(c, owed, along);
+			sandCarry(c, over, out_.step, soil);
 		} else if (length(v) < 0.03) {
-			sandCarry(c, over, sandOutward(k));
-			sandCarry(c, owed, along);
+			sandCarry(c, over, sandOutward(k), soil);
 		} else {
-			sandCarry(c, over + owed, along);
+			sandCarry(c, over, along, soil);
 		}
+		sandCarry(c, owed, along, transitSoil);
 		h -= float(over) / SAND_EXCESS;
 		atomicOr(wNote, SAND_CHANGED);
 	} else if (owed != 0) {
-		sandCarry(c, owed, along);
+		sandCarry(c, owed, along, transitSoil);
 		atomicOr(wNote, SAND_CHANGED);
 	}
 	bool open = wRoof[k] > 900.0 && wRoof[k] < SAND_FROZEN;
@@ -303,13 +321,13 @@ void main() {
 			if (given != 0) {
 				vec2 on = sandOnward(p);
 				if (any(notEqual(on, vec2(0.0)))) {
-					sandCarry(c, given, on / (abs(on.x) + abs(on.y)));
+					sandCarry(c, given, on / (abs(on.x) + abs(on.y)), transitSoil);
 					atomicOr(wNote, SAND_CHANGED);
 				} else if (given > 0) {
 					// What did not land at the start (sandLands, with the same height) runs on downhill.
 					int rest = given - sandLandsWith(a, oldHeight + tool, given);
 					if (rest > 0) {
-						sandCarry(c, rest, a.step);
+						sandCarry(c, rest, a.step, transitSoil);
 						atomicOr(wNote, SAND_CHANGED);
 					}
 				}
@@ -320,7 +338,7 @@ void main() {
 		// off it (sandOffFlank).
 		int off = mapped ? int(floor(min(sandOffFlank(k, a, h), 1.0) * SAND_EXCESS)) : 0;
 		if (off > 0) {
-			sandCarry(c, off, a.step);
+			sandCarry(c, off, a.step, soil);
 			h -= float(off) / SAND_EXCESS;
 			atomicOr(wNote, SAND_CHANGED);
 		}
@@ -335,7 +353,11 @@ void main() {
 		// minutes, single marks only very slowly.
 		if (wRoof[k] > 900.0 && !frozen) {
 			float working = smoothstep(0.1, 0.7, speed) * smoothstep(1.2, 0.5, depth);
-			h += working * pDt() * (g.w / 60.0 + (origin - h) / pRecovery()) * soilErodibility(soilEffect(soil));
+			float recovered = working * pDt() * (g.w / 60.0 + (origin - h) / pRecovery()) * soilErodibility(soilEffect(soil));
+			h += recovered;
+			// What the water brings back is the ground the beach is made of; what it takes away lays open
+			// the layer below (see the end).
+			soil = soilLaid(soil, recovered, soilBelow(uv, 0.0));
 		}
 	}
 
@@ -414,10 +436,11 @@ void main() {
 	if (frozen) {
 		s = painted;
 	}
-	// Sand that left lays open the layer below: soil down to the depth of the ground map, sand below.
+	// Sand that left lays open the layer below: a heap of what lies on top down to the undisturbed
+	// surface, then soil down to the depth of the ground map, sand below (soilUnder).
 	float lost = max(oldHeight - h, 0.0);
 	if (lost > 0.0 && !frozen) {
-		soil = mix(soil, soilBelow(uv, origin - h), min(lost / SOIL_LAYER, 1.0));
+		soil = mix(soil, soilUnder(uv, origin - h, soil), min(lost / SOIL_LAYER, 1.0));
 	}
 	soil = frozen ? oldSoil : sandDither(clamp(soil, 0.0, 1.0), fract(random.x * 7.31 + random.y * 3.17));
 	s = vec4(sandDither(s.x, random.x), s.y < 2.0e-4 ? 0.0 : s.y, sandDither(s.z, random.y), sandDither(s.w, fract(random.x + random.y)));
@@ -443,6 +466,9 @@ void main() {
 		}
 		if (wPut > 0u) {
 			atomicAdd(uCnt.c[1], (wPut + 500u) / 1000u);
+		}
+		if (wCutSoil > 0u) {
+			atomicAdd(uCnt.c[2], (wCutSoil + 500u) / 1000u);
 		}
 	}
 }

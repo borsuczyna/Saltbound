@@ -101,6 +101,8 @@ bool advance(inout SandParticle particle, uint seed) {
 
 	float randomValue = hashFloat(seed + 0x68e31da4u * frameIndex());
 	float volume = particle.position.w;
+	// The soil it was taken with lands with it.
+	float soil = sandParticleSoil(particle);
 
 	if (particle.velocity.w == SAND_PARTICLE_STATE_RESIDUE) {
 		if (!particleRockEnabled()) {
@@ -129,7 +131,7 @@ bool advance(inout SandParticle particle, uint seed) {
 
 		if (sliding && motion.support == SUPPORT_SAND) {
 			if (motion.restTime > SAND_SETTLE_TIME || motion.stateTime > SAND_MAX_SLIDE_TIME) {
-				sandDepositVolume(motion.position.xz, volume, randomValue);
+				sandDepositVolume(motion.position.xz, volume, soil, randomValue);
 				return false;
 			}
 		}
@@ -155,7 +157,7 @@ bool advance(inout SandParticle particle, uint seed) {
 		}
 
 		if (particle.velocity.w == SAND_PARTICLE_STATE_FLYING && motion.stateTime > MAX_FLIGHT_TIME) {
-			sandDepositVolume(motion.position.xz, volume, randomValue);
+			sandDepositVolume(motion.position.xz, volume, soil, randomValue);
 			return false;
 		}
 	}
@@ -163,7 +165,7 @@ bool advance(inout SandParticle particle, uint seed) {
 	// Leaving the simulated domain: the sand joins the heightfield at the border.
 	float halfDomain = 0.5 * G.sim.x - cellSize();
 	if (any(greaterThan(abs(motion.position.xz), vec2(halfDomain)))) {
-		sandDepositVolume(clamp(motion.position.xz, vec2(-halfDomain), vec2(halfDomain)), volume, randomValue);
+		sandDepositVolume(clamp(motion.position.xz, vec2(-halfDomain), vec2(halfDomain)), volume, soil, randomValue);
 		return false;
 	}
 

@@ -13,7 +13,8 @@ use crate::sim::sand::craters::SandCrater;
 use crate::sim::sand::footsteps::Footing;
 use crate::sim::sand::pour::{self, SandPour};
 use crate::sim::sand_grid::tools::SandMound;
-use crate::sim::tools::{deposit_profile_integral, Inventory, ToolCommand, ToolMode};
+use crate::sim::inventory::Inventory;
+use crate::sim::tools::{deposit_profile_integral, ToolCommand, ToolMode};
 use crate::world::heightfield::HeightField;
 use crate::world::island::Island;
 use crate::world::rocks::handling::Hand;
@@ -226,7 +227,7 @@ impl Game {
 
 	/// Applies feedback from the GPU (sand removed, CPU terrain mirror, exposure).
 	pub fn apply_feedback(&mut self, feedback: &Feedback) {
-		self.inventory.add(feedback.removed_volume);
+		self.inventory.add(feedback.removed_volume, feedback.removed_soil);
 		if let Some(answers) = &feedback.probe_answers {
 			self.rock_interaction.receive(std::slice::from_ref(answers));
 		}
@@ -379,14 +380,15 @@ impl Game {
 			};
 		}
 		if deposit && self.inventory.carried_volume > 1.0e-4 {
-			let budget = self.inventory.take(DEPOSIT_VOLUME_RATE * dt.min(1.0 / 30.0));
-			let peak = (budget / deposit_profile_integral(radius)).min(0.08);
+			let handful = self.inventory.take(DEPOSIT_VOLUME_RATE * dt.min(1.0 / 30.0));
+			let peak = (handful.volume / deposit_profile_integral(radius)).min(0.08);
 			return ToolCommand {
 				mode: ToolMode::Deposit,
 				center,
 				radius,
 				amount: peak,
 				direction: Vec2::ZERO,
+				soil: handful.soil,
 				..ToolCommand::NONE
 			};
 		}
@@ -441,6 +443,7 @@ impl Game {
 			radius: (self.brush_radius * 0.25).clamp(GRAB_MIN_RADIUS, GRAB_MAX_RADIUS),
 			amount: if hit.is_some() { 1.0 } else { 0.0 },
 			direction: Vec2::ZERO,
+			soil: 0.0,
 			aim_point,
 			aim_yaw: forward.x.atan2(forward.z),
 		}

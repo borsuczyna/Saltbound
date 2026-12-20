@@ -1,7 +1,9 @@
 //! A CPU mirror of how the sand grid carries the soil tracer (shaders/common/soil_law.glsl,
-//! shaders/sim/sand_grid/soil_evolve.glsl), on a row of cells: water moves sand between neighbours,
-//! each face once, slowed by the soil of the cell it leaves, and the arriving sand mixes into the top
-//! layer. Checks that sand is neither made nor lost and the tracer stays a share.
+//! shaders/common/soil_layers.glsl, shaders/sim/sand_grid/soil_evolve.glsl), on a row of cells: water
+//! moves sand between neighbours, each face once, slowed by the soil of the cell it leaves, and the
+//! arriving sand mixes into the top layer. Checks that sand is neither made nor lost and the tracer
+//! stays a share. Sand laid down by the hands, by grains or by transit mixes in by mass with the soil
+//! it carries (`soil_laid`), and digging lays open what lies under the surface (`soil_under`).
 
 const SOIL_LAYER: f64 = 0.02;
 
@@ -15,6 +17,27 @@ fn soil_mix(own: f64, gain: [f64; 2], their: [f64; 2]) -> f64 {
 		return own;
 	}
 	(own * SOIL_LAYER + gain[0] * their[0] + gain[1] * their[1]) / (SOIL_LAYER + total)
+}
+
+/// soilLaid: `gain` metres with the soil share `their` laid on a surface layer holding `own`.
+fn soil_laid(own: f64, gain: f64, their: f64) -> f64 {
+	soil_mix(own, [gain.max(0.0), 0.0], [their.clamp(0.0, 1.0), 0.0])
+}
+
+/// soilUnder: the layer `dug` metres below the undisturbed surface, under a surface layer holding
+/// `own`; `ground` is the soil share of the ground map there (its depth taken as deep enough).
+fn soil_under(dug: f64, own: f64, ground: f64) -> f64 {
+	if dug <= 0.0 {
+		own
+	} else {
+		ground
+	}
+}
+
+/// The surface layer after `lost` metres left a cell, as the sand step and the apply pass do.
+fn soil_after_loss(soil: f64, lost: f64, dug: f64, ground: f64) -> f64 {
+	let t = (lost / SOIL_LAYER).min(1.0);
+	soil + (soil_under(dug, soil, ground) - soil) * t
 }
 
 /// One step of transport on a row: `load(i)` is the flux from cell i to i + 1 (negative: back).
@@ -61,6 +84,60 @@ mod tests {
 		// Soil crossed the edge and sand reached the soil, but the grove still holds its soil.
 		assert!(soil[n / 2 + 1] > 0.0 && soil[n / 2 - 2] < 1.0);
 		assert!(soil[2] > 0.9);
+	}
+
+	/// Lays `total` metres in pieces of `piece`, as grains or a pour arrive over several frames.
+	fn lay(mut soil: f64, total: f64, piece: f64, their: f64) -> f64 {
+		let mut laid = 0.0;
+		while laid < total {
+			soil = soil_laid(soil, piece, their);
+			laid += piece;
+		}
+		soil
+	}
+
+	#[test]
+	fn dug_soil_dumped_on_the_beach_is_soil() {
+		// A scoop of grove soil, 5 cm high, landing in 2 mm pieces on bare beach sand.
+		let soil = lay(0.0, 0.05, 0.002, 1.0);
+		assert!(soil > 0.9, "the heap shows {soil}");
+	}
+
+	#[test]
+	fn sand_dumped_on_soil_stays_sand() {
+		let soil = lay(1.0, 0.05, 0.002, 0.0);
+		assert!(soil < 0.1, "the heap shows {soil}");
+	}
+
+	#[test]
+	fn mixing_is_by_mass() {
+		// As much half-soil sand as the surface layer holds: the share comes half way.
+		let soil = soil_laid(0.0, SOIL_LAYER, 0.5);
+		assert!((soil - 0.25).abs() < 1e-12);
+		// Nothing laid, nothing changes; a thin dusting changes little.
+		assert_eq!(soil_laid(0.3, 0.0, 1.0), 0.3);
+		assert!(soil_laid(0.0, 0.0005, 1.0) < 0.03);
+		// Laying the same share again changes nothing.
+		assert!((soil_laid(0.4, 0.01, 0.4) - 0.4).abs() < 1e-12);
+	}
+
+	#[test]
+	fn a_heap_of_soil_stays_soil_as_it_wears_down() {
+		// A heap on the beach (no soil in the ground map), 6 cm above the undisturbed surface.
+		let mut soil = lay(0.0, 0.06, 0.002, 1.0);
+		let mut height = 0.06;
+		// Wash or the spade takes 4 cm: still above the beach, still the heap.
+		for _ in 0..20 {
+			height -= 0.002;
+			soil = soil_after_loss(soil, 0.002, -height, 0.0);
+		}
+		assert!(soil > 0.9, "the worn heap shows {soil}");
+		// Dug a few layers below the beach, the sand under it shows again.
+		for _ in 0..50 {
+			height -= 0.002;
+			soil = soil_after_loss(soil, 0.002, -height, 0.0);
+		}
+		assert!(soil < 0.1, "below the beach it shows {soil}");
 	}
 
 	#[test]

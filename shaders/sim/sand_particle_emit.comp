@@ -8,10 +8,12 @@
 //   p0 = (disc centre xyz (m), radius (m))
 //   p1 = (thickness (m), particle count, volume per particle (m^3), moisture)
 //   p2 = (velocity xyz (m/s), random speed (m/s))
+//   p3 = (soil share 0..1 of the sand, or negative: that of the ground below the centre, 0, 0, 0)
 // Dispatch: ceil(count / 256) x 1 x 1.
 
 #define SAND_PARTICLES_WRITABLE
 #include "sand_particles.glsl"
+#include "ground_soil.glsl"
 
 layout(local_size_x = 256) in;
 
@@ -38,6 +40,8 @@ void main() {
 	float moisture = pc.p1.w;
 	vec3 velocity = pc.p2.xyz;
 	float randomSpeed = pc.p2.w;
+	// Sand thrown out of a crater is what lay there: soil in the grove, sand on the beach.
+	float soil = pc.p3.x >= 0.0 ? pc.p3.x : soilTracerAt(groundUv(centre.xz));
 
 	uint groupStart = gl_WorkGroupID.x * gl_WorkGroupSize.x;
 	uint groupCount = min(gl_WorkGroupSize.x, count - min(groupStart, count));
@@ -67,5 +71,5 @@ void main() {
 	vec3 outward = vec3(offset.x, 0.0, offset.z) / max(radius, 1e-3);
 	vec3 particleVelocity = velocity + randomDirection * randomSpeed * emitHash(index * 5u + 3u) + outward * randomSpeed;
 
-	sandParticleEmit(groupFirstSlot + (index - groupStart), centre + offset, volume, particleVelocity, moisture);
+	sandParticleEmit(groupFirstSlot + (index - groupStart), centre + offset, volume, particleVelocity, moisture, soil);
 }

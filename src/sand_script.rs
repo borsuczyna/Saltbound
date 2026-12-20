@@ -66,10 +66,11 @@ pub fn scripted_tool_demo(game: &mut Game, dt: f32) -> Option<ToolCommand> {
 	}
 	if within(frame, DEMO_DEPOSIT_FRAMES) && game.inventory.carried_volume > 1.0e-4 {
 		let radius = 0.32;
-		let budget = game.inventory.take(DEMO_DEPOSIT_RATE * step);
-		let peak = (budget / deposit_profile_integral(radius)).min(0.08);
+		let handful = game.inventory.take(DEMO_DEPOSIT_RATE * step);
+		let peak = (handful.volume / deposit_profile_integral(radius)).min(0.08);
 		let center = aim + right * DEMO_SIDE_OFFSET;
-		return Some(ToolCommand { mode: ToolMode::Deposit, center, radius, amount: peak, direction: Vec2::ZERO, ..ToolCommand::NONE });
+		let soil = handful.soil;
+		return Some(ToolCommand { mode: ToolMode::Deposit, center, radius, amount: peak, direction: Vec2::ZERO, soil, ..ToolCommand::NONE });
 	}
 	if within(frame, DEMO_PUSH_FRAMES) {
 		let travelled = (frame - DEMO_PUSH_FRAMES.0) as f32 / 60.0 * DEMO_PUSH_SPEED;

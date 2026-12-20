@@ -53,10 +53,14 @@ ground map; `sand_evolve` moves it with the sand:
 - **Transport by water**: each face flux is the sand flux (`sandWash`) times the erodibility of the
   cell it leaves (`soilErodibility`: 0.16 on full soil). Both sides of a face evaluate the same
   number, so the sand volume stays exact (the CPU mirror `soil_check.rs` tests this).
-- **Mixing**: sand that arrives (by water or by sliding) mixes into a 2 cm surface layer
-  (`soilMix`), returning the old value exactly when nothing arrives. Sand that leaves lays open the
-  layer below: soil down to the depth of the ground map, sand below (`soilBelow`). Digging through
-  thin soil therefore exposes sand; a heap of beach sand dumped on soil looks like sand.
+- **Mixing**: sand that arrives (by water, by sliding, from the hands, as grains or as transit)
+  mixes into a 2 cm surface layer by mass with the soil share it carries (`soilMix`, `soilLaid` in
+  `soil_layers.glsl`), returning the old value exactly when nothing arrives. Sand that leaves lays
+  open the layer below (`soilUnder`): above the undisturbed surface a heap of what its surface shows,
+  below it soil down to the depth of the ground map, sand below (`soilBelow`). Digging through thin
+  soil therefore exposes sand; a heap of beach sand dumped on soil looks like sand, and a heap of dug
+  soil dumped on the beach is soil, bare (no litter or grass grows on it), until it is dug or washed
+  down to the beach (see "Soil carried by dug sand" in `docs/swash_port.md`).
 - **Strength** (`soilStrength`): Culmann's wedge with the cohesion of soil (3 kPa dry, 8.5 kPa damp,
   1.5 kPa as mud) and a friction angle of 40 degrees (24 as mud): pit walls in soil stand steeper and
   higher; slides are 0.35 as fast; soil undermines less.

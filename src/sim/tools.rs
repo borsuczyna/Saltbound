@@ -1,4 +1,4 @@
-//! Player sand tools (dig / deposit / push) and the carried sand volume.
+//! Player sand tools (dig / deposit / push). The carried sand is `crate::sim::inventory`.
 
 use glam::{Vec2, Vec3};
 
@@ -20,6 +20,9 @@ pub struct ToolCommand {
 	/// Dig depth (m), deposit peak height (m) push depth (m), or grab hit flag.
 	pub amount: f32,
 	pub direction: Vec2,
+	/// Soil share (0 beach sand .. 1 soil of the grove) of the sand a deposit lays down: what the
+	/// hands carry (`Inventory::take`).
+	pub soil: f32,
 	// ---- Grab (sand clumps) ----
 	/// World point the held clump follows: the reticle's sand hit, or a point along the view
 	/// ray when the reticle misses the sand (`amount` = 0).
@@ -35,29 +38,10 @@ impl ToolCommand {
 		radius: 1.0,
 		amount: 0.0,
 		direction: Vec2::ZERO,
+		soil: 0.0,
 		aim_point: Vec3::ZERO,
 		aim_yaw: 0.0,
 	};
-}
-
-/// Sand carried by the player, in cubic metres. There is no carrying limit: everything dug is
-/// kept and can be deposited again, so the sand volume of the beach is conserved.
-#[derive(Default)]
-pub struct Inventory {
-	pub carried_volume: f32,
-}
-
-impl Inventory {
-	/// Adds sand removed by digging.
-	pub fn add(&mut self, volume: f32) {
-		self.carried_volume += volume;
-	}
-
-	pub fn take(&mut self, volume: f32) -> f32 {
-		let taken = volume.min(self.carried_volume);
-		self.carried_volume -= taken;
-		taken
-	}
 }
 
 /// Volume integral of the deposit profile `(1 - r/R)^1.2` over a disc of radius R, in

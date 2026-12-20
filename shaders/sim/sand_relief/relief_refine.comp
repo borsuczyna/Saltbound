@@ -9,7 +9,8 @@
 //   as sand in transit, which puts it down around them;
 // - two steps of sliding by the same law as on the main grid;
 // - running water wears the relief away, saturated sand closes it, trails grow behind stones.
-// What vanishes from the relief here is not lost: it goes into the main grid (transit).
+// What vanishes from the relief here is not lost: it goes into the main grid (transit), with the soil
+// share of the cell it came from.
 //
 // Dispatch: indirect from uRelief.args, one workgroup per job.
 
@@ -105,6 +106,9 @@ float giveShare() { return rTexel() * rTexel() / (rCell() * rCell()); }
 // in sand_grid_common.glsl), also after the window has moved on.
 bool handsBack(vec2 p) { return all(lessThanEqual(abs(p - rCentre()), vec2(0.5 * rMapped() - 0.3))); }
 
+// Soil share of the surface of main grid cell c, which the relief refines.
+float reliefSoil(ivec2 c) { return soilTracer(clamp(c, ivec2(0), sandLast())); }
+
 // Gives sand of one texel back to the main grid: what a body cut away, which the main grid brings to
 // the edge of the body, and relief that vanished here.
 void handBack(vec2 p, float amount, ivec2 first) {
@@ -116,7 +120,7 @@ void handBack(vec2 p, float amount, ivec2 first) {
 	if (all(greaterThanEqual(l, ivec2(0))) && all(lessThan(l, ivec2(GIVE)))) {
 		atomicAdd(wGive[l.y * GIVE + l.x], int(round(amount * SAND_EXCESS)));
 	} else {
-		atomicAdd(uTransit.excess[reliefExcessAt(c)], int(round(amount * giveShare() * SAND_EXCESS)));
+		sandTransitAdd(reliefExcessAt(c), int(round(amount * giveShare() * SAND_EXCESS)), reliefSoil(c));
 	}
 	atomicOr(wNotes, NOTE_EXCESS);
 }
@@ -399,7 +403,7 @@ void main() {
 		int give = wGive[index];
 		ivec2 c = first + ivec2(int(index) % GIVE, int(index) / GIVE);
 		if (give != 0) {
-			atomicAdd(uTransit.excess[reliefExcessAt(c)], int(round(float(give) * giveShare())));
+			sandTransitAdd(reliefExcessAt(c), int(round(float(give) * giveShare())), reliefSoil(c));
 		}
 	}
 	if (index == 0u) {
