@@ -1,15 +1,16 @@
 //! Per-frame glue between the player, the rock bodies (`physics::rock_bodies`) and the systems
 //! that read rock state: the renderer and the GPU simulations get the moved instances (pose and
 //! `RockMotion`), the probes carry the bodies' questions about sand and water to the GPU and
-//! their answers back. Bodies never edit sand: prints and furrows come from the sim's body maps.
+//! their answers back. Prints and furrows come from the sim's body maps; the sand a heavy impact
+//! throws out of its crater is handed to the sand simulation (`sim::sand::craters`).
 
 use glam::{DVec3, Vec2, Vec3};
 
 use super::handling::{Hand, RockHandling};
-use super::sand_contact::RockSandFrame;
 use super::{RockField, RockInstance};
 use crate::physics::probe_port::{ProbeAnswers, ProbeQuestions};
 use crate::physics::rock_bodies::RockBodies;
+use crate::sim::sand::craters::SandCrater;
 use crate::player::PlayerWorld;
 use crate::world::heightfield::HeightField;
 
@@ -75,11 +76,20 @@ impl RockInteraction {
 		self.handling.script_throw(&mut self.bodies, hand);
 	}
 
-	/// The frame's sand requests (always empty: the sim prints rocks from their motion) and the
-	/// instances to upload.
-	pub fn take_frame(&mut self, rocks: &RockField) -> (RockSandFrame, Option<RockUpload>) {
+	/// The craters of this frame's impacts and the instances to upload.
+	pub fn take_frame(&mut self, rocks: &RockField) -> (Vec<SandCrater>, Option<RockUpload>) {
 		let upload = RockUpload { instances: rocks.instances.clone(), refresh_static: std::mem::take(&mut self.refresh_static) };
-		(RockSandFrame::default(), Some(upload))
+		let craters = std::mem::take(&mut self.bodies.engine.events.craters)
+			.into_iter()
+			.map(|c| SandCrater {
+				at: Vec2::new(c.x as f32, c.z as f32),
+				radius: c.radius as f32,
+				volume: c.volume as f32,
+				moisture: c.moisture as f32,
+				velocity: c.velocity.as_vec3(),
+			})
+			.collect();
+		(craters, Some(upload))
 	}
 
 	/// The ground the player walks on: sand and water from the CPU terrain mirror, rocks as bodies.

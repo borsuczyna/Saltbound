@@ -24,7 +24,6 @@ void main() {
 	vec2 uv = p / pDomain() + 0.5;
 	vec4 s = sampleState(uv);
 	float h = sampleHeight(uv);
-	float dug = sampleOrigin(uv).x - h;
 	// What a spade brings up: the sand from 5 cm below the cut, damp unless the ground water is far down.
 	float below = sandBareAt(uv, h - 0.05);
 	float soaked = smoothstep(0.84, 0.985, s.x);
@@ -35,17 +34,9 @@ void main() {
 	float gain = 1.0;
 	float toes = 1.0;
 	float second = s.w;
-	if (kind == SAND_DIG) {
-		// Its walls stand as steep as the sand they lay bare: above the ground water the damp sand below
-		// the dry skin, as grown sand that the spade only scrapes, its wall as high as the hole is deep
-		// (Culmann); below it saturated sand (sandBowl). Water standing in the hole does not soak the
-		// walls above it.
-		float table = sampleGround(uv).x;
-		float damp = max(min(s.x, 0.8), sandBareAt(uv, max(h - 0.05, table + 0.05)));
-		float scraped = s.w < 0.0 ? s.w : max(s.w, 0.15);
-		gain = min(SAND_DIG_SLOPE, sandStrengthOf(damp, scraped, max(dug, 0.0), 0.0, sandPerched(h - table)).crit);
-		second = table;
-		toes = sandDigLevel(k, gain, table);
+	if (kind == SAND_DIG || kind == SAND_POUR) {
+		// Depth of the soft brush at its middle: the volume of this step over its area.
+		gain = sandOpB(k).y / max(sandSoftArea(k), 1e-6);
 	}
 	if (kind == SAND_PRESS || kind == SAND_GROOVE) {
 		gain = (1.0 - 0.3 * soaked + 0.25 * max(dry, loose)) * firm;
@@ -66,9 +57,6 @@ void main() {
 	}
 	if (kind == SAND_LUMP && sandOpB(k).y > 0.0) {
 		toes = sandLumpLevel(k);
-	}
-	if (kind == SAND_POUR) {
-		toes = sandPourLevel(k, sandPourSlope(moisture));
 	}
 	uSandTiles.feel[k] = vec4(moisture, second, gain, toes);
 }

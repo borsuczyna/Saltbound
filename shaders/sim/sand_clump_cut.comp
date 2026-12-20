@@ -1,5 +1,5 @@
 #version 450
-// Cuts a clump out of the sand detail window in ONE frame (the reference cuts instantly).
+// Cuts a clump out of the sand in ONE frame (the reference cuts instantly).
 //
 // Two dispatches on the frame the grab button goes down, in this order:
 //   mode 0 CAPTURE: one invocation per iClumpSurface texel of the layer. Copies the ground
@@ -7,14 +7,15 @@
 //                   moisture, disturbance and ripple amplitude the procedural material needs),
 //                   so the clump renders as exactly the ground it came from.
 //                   Dispatch: (SAND_CLUMP_SURFACE_SIZE / 16)^2 groups.
-//   mode 1 CARVE:   a single workgroup lowers every detail texel inside the footprint to the
-//                   clump bottom (respecting bedrock), sums the removed volume exactly in fixed
-//                   point, marks the walls compacted so relaxation keeps them steep, marks the
-//                   changed detail tiles active, and writes the clump record (ball radius and
-//                   grain count follow from the volume) with one reserved particle slot per
-//                   grain (sand_clump_grains.comp EMIT fills them). Nothing is changed when the
-//                   cut is invalid or the slot is still held; whenever any sand was removed a
-//                   clump record is written, so no volume is ever lost.
+//   mode 1 CARVE:   a single workgroup lowers the surface on every texel of the fine relief inside
+//                   the footprint to the clump bottom (respecting bedrock) through the change
+//                   images (sand_deposit.glsl): the main grid takes the change over in this frame
+//                   and the fine relief shows the exact cut. It sums the removed volume exactly
+//                   in the same integer steps and writes the clump record (ball radius and grain
+//                   count follow from the volume) with one reserved particle slot per grain
+//                   (sand_clump_grains.comp EMIT fills them). Nothing is changed when the cut is
+//                   invalid or the slot is still held; whenever any sand was removed a clump
+//                   record is written, so no volume is ever lost.
 //                   Dispatch: 1 x 1 x 1.
 //
 // Push constants:
@@ -23,19 +24,13 @@
 
 #define SAND_CLUMP_WRITABLE
 #define SAND_PARTICLES_WRITABLE
-#include "sand_particles.glsl"
+#include "sand_deposit.glsl"
 #include "sand_clump_plan.glsl"
-#include "sand_detail_editing.glsl"
 
 layout(local_size_x = 16, local_size_y = 16) in;
 
 const int MODE_CAPTURE = 0;
 const int MODE_CARVE = 1;
-// Detail texels within this many texels of the outline count as wall.
-const float WALL_BAND_TEXELS = 1.5;
-// Fresh moisture written into the floor of the hole: sand below the surface is damper.
-const float HOLE_FRESH_MOISTURE = 0.32;
-const float HOLE_FLOOR_COMPACTION = 0.7;
 // Every held grain carries about this much sand: a 35 cm x 8 cm disc becomes ~45k grains.
 const float GRAIN_VOLUME = 1.7e-7;
 const int MIN_GRAINS = 1024;
@@ -43,7 +38,7 @@ const int MIN_GRAINS = 1024;
 // about 2 * BALL_GRID_REACH radii of the 64 voxels).
 const float BALL_GRID_REACH = 1.8;
 
-shared uint removedUnits;
+shared uint removedSteps;
 
 ClumpCutPlan currentPlan() {
 	return planClumpCut(pc.p0.xy, pc.p0.z, pc.p1.x);
@@ -68,35 +63,24 @@ void capture(ClumpCutPlan plan) {
 	float topHeight = sandSurfaceHeight(worldXZ) - clumpCutBottomHeight(plan, worldXZ);
 
 	SandField field = sampleSandField(worldXZ);
-	float moisture = max(field.moisture, sandDetailAux(worldXZ).r);
-	imageStore(iClumpSurface, ivec3(texel, surfaceLayer()), vec4(topHeight, moisture, field.disturbance, field.rippleAmplitude));
+	imageStore(iClumpSurface, ivec3(texel, surfaceLayer()), vec4(topHeight, field.moisture, field.disturbance, field.rippleAmplitude));
 }
 
-// Lowers one detail texel inside the footprint; returns the removed height in fixed point.
-uint carveTexel(ClumpCutPlan plan, ivec2 globalTexel, vec2 worldXZ) {
-	ivec2 slot = detailSlot(globalTexel);
-	float height = imageLoad(iSandDetail, slot).r;
+// Share of the outer footprint over which the hands' cut rises back to the ground: the walls of a
+// scooped handful run out smoothly (zero slope at the rim) instead of standing as a cut cylinder.
+const float CUT_BEVEL = 0.35;
+
+// Lowers one texel inside the footprint, `inside` metres from its outline; returns the removed height
+// in change steps.
+uint carveTexel(ClumpCutPlan plan, ivec2 texel, vec2 worldXZ, float inside) {
+	float height = sandSurfaceHeight(worldXZ);
 	float bedrock = simSandFloor(worldToUv(worldXZ));
-	float floorHeight = max(clumpCutBottomHeight(plan, worldXZ), bedrock);
-
-	uint units = uint(max(height - floorHeight, 0.0) * DETAIL_DEPOSIT_SCALE);
-	imageStore(iSandDetail, slot, vec4(height - float(units) / DETAIL_DEPOSIT_SCALE));
-
-	return units;
-}
-
-// Fresh-cut state: compacted walls stay vertical, the damp floor reads as freshly exposed.
-void markCutAux(ivec2 globalTexel, float outlineDistance, bool inside) {
-	ivec2 slot = detailSlot(globalTexel);
-	vec4 aux = imageLoad(iSandDetailAux, slot);
-	if (abs(outlineDistance) < WALL_BAND_TEXELS * detailTexelSize()) {
-		aux.g = 1.0;
-	}
-	if (inside) {
-		aux.r = max(aux.r, HOLE_FRESH_MOISTURE);
-		aux.g = max(aux.g, HOLE_FLOOR_COMPACTION);
-	}
-	imageStore(iSandDetailAux, slot, aux);
+	float t = clamp(inside / (CUT_BEVEL * plan.shape.x), 0.0, 1.0);
+	float cut = mix(height, clumpCutBottomHeight(plan, worldXZ), t * t * (3.0 - 2.0 * t));
+	float floorHeight = max(cut, bedrock);
+	uint steps = uint(max(height - floorHeight, 0.0) / SAND_CHANGE_STEP);
+	sandChangeAt(texel, -int(steps));
+	return steps;
 }
 
 void writeClumpRecord(ClumpCutPlan plan, float volume) {
@@ -125,36 +109,31 @@ void writeClumpRecord(ClumpCutPlan plan, float volume) {
 
 void carve(ClumpCutPlan plan) {
 	if (gl_LocalInvocationIndex == 0) {
-		removedUnits = 0u;
+		removedSteps = 0u;
 	}
 	barrier();
 
 	vec4 frame = clumpCutFrame(plan);
-	float reach = plan.extent * 1.42 + 2.0 * detailTexelSize();
-	int radiusTexels = int(ceil(reach / detailTexelSize()));
+	float texel = sandChangeTexel();
+	float reach = plan.extent * 1.42 + 2.0 * texel;
+	int radiusTexels = int(ceil(reach / texel));
 	int side = 2 * radiusTexels + 1;
-	ivec2 firstTexel = detailTexelAt(plan.centre) - ivec2(radiusTexels);
+	ivec2 firstTexel = ivec2(floor(plan.centre / texel)) - ivec2(radiusTexels);
 
-	uint localUnits = 0u;
+	uint localSteps = 0u;
 	for (int index = int(gl_LocalInvocationIndex); index < side * side; index += 256) {
 		ivec2 globalTexel = firstTexel + ivec2(index % side, index / side);
-		vec2 worldXZ = detailTexelToWorld(globalTexel);
-		float outlineDistance = sandClumpShapeDistance(sandClumpWorldToCut(worldXZ, frame), plan.shape);
-		bool inside = outlineDistance < 0.0;
-		if (inside) {
-			localUnits += carveTexel(plan, globalTexel, worldXZ);
+		vec2 worldXZ = (vec2(globalTexel) + 0.5) * texel;
+		float outline = sandClumpShapeDistance(sandClumpWorldToCut(worldXZ, frame), plan.shape);
+		if (outline < 0.0) {
+			localSteps += carveTexel(plan, globalTexel, worldXZ, -outline);
 		}
-		markCutAux(globalTexel, outlineDistance, inside);
 	}
-	atomicAdd(removedUnits, localUnits);
+	atomicAdd(removedSteps, localSteps);
 	barrier();
 
-	if (gl_LocalInvocationIndex == 0) {
-		float texelArea = detailTexelSize() * detailTexelSize();
-		if (removedUnits > 0u) {
-			writeClumpRecord(plan, float(removedUnits) / DETAIL_DEPOSIT_SCALE * texelArea);
-		}
-		sandDetailMarkBlockActive(firstTexel, ivec2(side), STAMP_ACTIVE_FRAMES);
+	if (gl_LocalInvocationIndex == 0 && removedSteps > 0u) {
+		writeClumpRecord(plan, float(removedSteps) * SAND_CHANGE_STEP * texel * texel);
 	}
 }
 

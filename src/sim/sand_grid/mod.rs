@@ -4,11 +4,12 @@
 //! The main sand grid over the whole domain (`shaders/sim/sand_grid/`): the beach as running water,
 //! the ground water, gravity, tools and bodies shape it. Work is done in tiles of 16 x 16 cells that
 //! sleep while nothing changes; awake tiles are listed on the GPU and walked by an indirect
-//! dispatch. The sand detail window (`src/sim/sand/`) refines this grid around the player.
+//! dispatch. The fine relief (`src/sim/sand_relief/`) refines this grid around the visitor; sand it
+//! cuts reaches this grid as sand in transit.
 
 mod movers;
 pub mod origin;
-mod tools;
+pub mod tools;
 
 use ash::vk;
 
@@ -17,7 +18,7 @@ use tools::SandTools;
 use super::dispatch::{push_full, Dispatcher};
 use super::images::{pair, GridSizes, BODY_CELLS, GROUND_CELLS};
 use super::params::{bits, SimParams};
-use super::tools::ToolCommand;
+use super::sand_relief::ReliefBodies;
 use crate::config::SimSettings;
 use crate::vulkan::descriptors::GlobalDescriptors;
 use crate::vulkan::pipeline::create_compute_pipeline;
@@ -29,8 +30,8 @@ pub const TILE: u32 = 16;
 /// Most tiles: a 2048 grid (SAND_MAX_TILES).
 const MAX_TILES: u64 = 16384;
 /// Bytes of the tile buffer (binding 159): indirect arguments, what each tool meets, then the
-/// flags, needs and list of every tile.
-pub const TILE_BUFFER_BYTES: u64 = 16 + 16 * 16 + 3 * MAX_TILES * 4;
+/// flags, needs, list and hand-over flags of every tile.
+pub const TILE_BUFFER_BYTES: u64 = 16 + 16 * 16 + 4 * MAX_TILES * 4;
 /// Pairs every frame of the sand swaps once: the ground water, the height and the state.
 pub const FRAME_SWAPS: u32 = pair::GROUND | pair::SAND | pair::SAND_STATE;
 /// Longest step of the sand (s): after a hitch the sand does not jump.
@@ -66,7 +67,8 @@ impl Pipelines {
 
 pub struct SandGrid {
 	pipelines: Pipelines,
-	tools: SandTools,
+	/// Queue of tools, prints and heaps; fill it before `plan`.
+	pub tools: SandTools,
 	movers: movers::Movers,
 	sizes: GridSizes,
 	domain: f32,
@@ -121,22 +123,22 @@ impl SandGrid {
 		self.movers.observe(instances);
 	}
 
-	/// Writes the sand's parameters, tool operations and movers for this frame.
-	/// `outside_detail`: the tool acts outside the sand detail window, on this grid.
+	/// Writes the sand's parameters, tool operations and movers for this frame. The fine body map
+	/// covers `mapped` metres around `centre`.
 	pub fn plan(
 		&mut self,
 		frame_dt: f32,
 		settings: &SimSettings,
 		sea_level: f32,
-		tool: &ToolCommand,
-		outside_detail: bool,
+		centre: glam::Vec2,
+		mapped: f32,
 		params: &mut SimParams,
-	) {
+	) -> ReliefBodies {
 		let dt = frame_dt.clamp(0.0, MAX_DT);
 		let cells = self.sizes.sand as f32;
 		let dx = self.domain / cells;
-		self.tools.plan(tool, outside_detail, params);
-		let movers = self.movers.plan(dt, params);
+		self.tools.flush(params);
+		let (movers, bodies) = self.movers.plan(dt, centre, mapped, self.settle, params);
 		let flag = |on: bool| if on { 1.0 } else { 0.0 };
 		let sand = &mut params.sand;
 		sand.a = [self.domain, cells, dx, dt];
@@ -145,6 +147,12 @@ impl SandGrid {
 		sand.c = [settings.sand_scour, settings.sand_recovery.max(1.0), (dt * 60.0).min(1.2), (12.0 * dx).min(0.28)];
 		sand.d = [(26.0 * dx).min(0.9), (self.frame % 1024) as f32, flag(self.wake_all), flag(self.settle)];
 		sand.e = [1.0, movers as f32, self.tools.count as f32, 0.0];
+		bodies
+	}
+
+	/// Bodies take the place of the sand without a rim in the next step (after a reset).
+	pub fn settling(&self) -> bool {
+		self.settle
 	}
 
 	/// Records one step of the sand after the water has moved. `parity`: the simulation core's mask,

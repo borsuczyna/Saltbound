@@ -1,0 +1,414 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/sand/detail.wgsl (refine)
+//
+// One tile of the fine relief in one step, with a border of two texels:
+// - the tools of this step at their exact shape (the main grid took its blurred share, RG32_HIDDEN),
+//   and the height changes of grains and held sand the main grid took over (iSandFineChange);
+// - bodies cut the surface at their underside (fine body map); what they cut goes to the main grid
+//   as sand in transit, which puts it down around them;
+// - two steps of sliding by the same law as on the main grid;
+// - running water wears the relief away, saturated sand closes it, trails grow behind stones.
+// What vanishes from the relief here is not lost: it goes into the main grid (transit).
+//
+// Dispatch: indirect from uRelief.args, one workgroup per job.
+
+#include "relief_trails.glsl"
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+shared float wSurface[2][1296];
+shared uint wHold[1296]; // roof 18 bit, steepness 7 bit (127: rigid), rate 7 bit
+shared ReliefTrail wTrail[10];
+shared uint wTrails;
+shared uint wNotes;
+// Sand for the main grid, per cell below the tile, in steps of 1 / SAND_EXCESS metres over one
+// texel. Collected here first, so that each cell is touched once.
+shared int wGive[100];
+// Which of the tile and its eight neighbours are worked on in this step, bit 3 z + x.
+shared uint wRuns;
+// Which of them lie in the window, the same bits.
+shared uint wOpen;
+
+const int GIVE = 10;
+const uint NOTE_EXCESS = 0x100u;
+
+uint packHold(float roof, SandStrength s) {
+	uint r = uint(clamp((roof + 3.0) / 6.0, 0.0, 1.0) * 262143.0);
+	uint c = s.crit >= SAND_RIGID ? 127u : uint(sqrt(clamp(s.crit / 9.0, 0.0, 1.0)) * 126.0 + 0.5);
+	return r | (c << 18u) | (uint(clamp(s.rate * 4.0, 0.0, 1.0) * 127.0) << 25u);
+}
+
+// (roof, steepness, rate)
+vec3 unpackHold(uint v) {
+	uint r = v & 0x3ffffu;
+	uint n = (v >> 18u) & 0x7fu;
+	float c = float(n) / 126.0;
+	return vec3(r == 0x3ffffu ? 1000.0 : float(r) * (6.0 / 262143.0) - 3.0, n == 127u ? SAND_RIGID : 9.0 * c * c, float(v >> 25u) * (0.25 / 127.0));
+}
+
+// Neighbour of the tile that a place of the region belongs to, as a bit of wRuns.
+uint regionBit(uint k) {
+	int x = int(k) % SAND_RELIEF_EDGE;
+	int z = int(k) / SAND_RELIEF_EDGE;
+	int a = x < 2 ? 0 : (x >= SAND_RELIEF_EDGE - 2 ? 2 : 1);
+	int b = z < 2 ? 0 : (z >= SAND_RELIEF_EDGE - 2 ? 2 : 1);
+	return 1u << uint(3 * b + a);
+}
+
+// The same law as on the main grid. Sand only crosses into a neighbour that is worked on in the
+// same step, otherwise only one side would book it. Where it would cross into one that is not,
+// the tile stays live: next step it runs together with its neighbours (see relief_pick.comp).
+// Otherwise a wall steeper than the sand stands could stay for good along the edge, while the sand
+// on both sides settles.
+float fineSlide(uint b, uint i, uint j, uint t) {
+	uint ri = regionBit(i);
+	uint rj = regionBit(j);
+	bool blocked = (wRuns & ri) == 0u || (wRuns & rj) == 0u;
+	// Only pairs across the tile's own edge matter here; the neighbour judges its own.
+	if (blocked && ((ri | rj) & 16u) == 0u) {
+		return 0.0;
+	}
+	float hi = wSurface[b][i];
+	float hj = wSurface[b][j];
+	vec3 a = unpackHold(wHold[i]);
+	vec3 c = unpackHold(wHold[j]);
+	float dn = hi - hj;
+	float dt = 0.25 * (wSurface[b][i + t] + wSurface[b][j + t] - wSurface[b][i - t] - wSurface[b][j - t]);
+	float g = sqrt(dn * dn + dt * dt);
+	bool down = dn > 0.0;
+	vec3 donor = down ? a : c;
+	float crit = donor.y * rTexel();
+	if (g <= crit + 4.0e-6) {
+		return 0.0;
+	}
+	if ((down ? hi - a.x : hj - c.x) > -1.0e-4) {
+		return 0.0;
+	}
+	if (blocked) {
+		if (donor.z > 0.0 && ((ri | rj) & wOpen) == (ri | rj)) {
+			atomicOr(wNotes, SAND_RELIEF_LIVE);
+		}
+		return 0.0;
+	}
+	return dn * (1.0 - crit / g) * donor.z * rPace();
+}
+
+ivec2 cellOf(vec2 p) { return ivec2(floor((p + 0.5 * rDomain()) / rCell())); }
+
+// Height of a neighbour in the region for the wear of the relief, or `own` where a body covers it.
+float openHeight(uint k, float own) { return unpackHold(wHold[k]).x > 900.0 ? wSurface[1][k] : own; }
+
+float giveShare() { return rTexel() * rTexel() / (rCell() * rCell()); }
+
+// Can the main grid take sand from p? It looks for it only near the middle of the window (sandInTransit
+// in sand_grid_common.glsl), also after the window has moved on.
+bool handsBack(vec2 p) { return all(lessThanEqual(abs(p - rCentre()), vec2(0.5 * rMapped() - 0.3))); }
+
+// Gives sand of one texel back to the main grid: what a body cut away, which the main grid brings to
+// the edge of the body, and relief that vanished here.
+void handBack(vec2 p, float amount, ivec2 first) {
+	if (amount == 0.0 || !handsBack(p)) {
+		return;
+	}
+	ivec2 c = cellOf(p);
+	ivec2 l = c - first;
+	if (all(greaterThanEqual(l, ivec2(0))) && all(lessThan(l, ivec2(GIVE)))) {
+		atomicAdd(wGive[l.y * GIVE + l.x], int(round(amount * SAND_EXCESS)));
+	} else {
+		atomicAdd(uTransit.excess[reliefExcessAt(c)], int(round(amount * giveShare() * SAND_EXCESS)));
+	}
+	atomicOr(wNotes, NOTE_EXCESS);
+}
+
+// Places 0..1023 are the texels of the tile, the rest is the border around them.
+ivec2 regionCell(uint n) {
+	if (n < 1024u) {
+		return ivec2(int(n % 32u) + 2, int(n / 32u) + 2);
+	}
+	int b = int(n) - 1024;
+	if (b < 72) {
+		return ivec2(b % 36, b / 36);
+	}
+	if (b < 144) {
+		return ivec2((b - 72) % 36, 34 + (b - 72) / 36);
+	}
+	if (b < 208) {
+		return ivec2((b - 144) % 2, 2 + (b - 144) / 2);
+	}
+	return ivec2(34 + (b - 208) % 2, 2 + (b - 208) / 2);
+}
+
+void listTrail(vec4 stone, vec2 centre, float half_) {
+	float l = min(12.0 * stone.w, 0.22 + 3.0 * stone.w) + 2.0 * stone.w;
+	if (stone.w <= 0.0 || any(greaterThan(abs(stone.xz - centre), vec2(half_ + l)))) {
+		return;
+	}
+	ReliefTrail t = reliefTrailOf(stone);
+	if (t.rate < 0.01) {
+		return;
+	}
+	vec4 box = reliefTrailBox(t);
+	if (any(greaterThan(box.xy, centre + half_)) || any(lessThan(box.zw, centre - half_))) {
+		return;
+	}
+	uint k = atomicAdd(wTrails, 1u);
+	if (k < 10u) {
+		wTrail[k] = t;
+	}
+}
+
+void main() {
+	uint index = gl_LocalInvocationIndex;
+	uint group = gl_WorkGroupID.x;
+	if (group >= rMaxJobs()) {
+		return;
+	}
+	uint job = uRelief.jobs[group];
+	uint slot = job & 0xffffu;
+	ivec2 tile = reliefTileAt(ivec2(int(slot) % rTiles(), int(slot) / rTiles()));
+	bool now = (job & SAND_JOB_NOW) != 0u;
+	bool tooled = (job & SAND_JOB_TOOL) != 0u;
+	bool embed = (job & SAND_JOB_EMBED) != 0u;
+	bool handed = (job & SAND_JOB_HIDDEN) != 0u;
+	uint kept = uRelief.state[slot] & SAND_RELIEF_NEW;
+	float time = rDt() * (now ? 1.0 : 4.0);
+	ivec2 first = cellOf(vec2(tile * SAND_RELIEF_SIDE) * rTexel());
+	if (index < 100u) {
+		wGive[index] = 0;
+	}
+	if (index == 0u) {
+		wTrails = 0u;
+		wNotes = 0u;
+		uint runs = 0u;
+		uint open = 0u;
+		for (int k = 0; k < 9; k++) {
+			ivec2 t = tile + ivec2(k % 3, k / 3) - 1;
+			if (reliefInWindow(t)) {
+				open |= 1u << uint(k);
+			}
+			if (k == 4 || (reliefInWindow(t) && (uRelief.state[reliefSlotOf(t)] & SAND_RELIEF_RUN) != 0u)) {
+				runs |= 1u << uint(k);
+			}
+		}
+		wRuns = runs;
+		wOpen = open;
+	}
+	barrier();
+
+	float ownBase[4];    // main grid surface
+	float ownFirst[4];   // surface before sliding
+	vec4 ownWork[4];     // depth, speed, moisture, share slid on the main grid
+	float ownPerched[4]; // see sandPerched
+
+	for (uint n = index; n < SAND_RELIEF_REGION; n += 256u) {
+		ivec2 r = regionCell(n);
+		ivec2 texel = tile * SAND_RELIEF_SIDE + r - 2;
+		vec2 p = reliefTexelWorld(texel);
+		vec2 uv = reliefUv(p);
+		float base = reliefSpline(p).x;
+		bool inside = reliefInWindow(texel >> 5);
+		float d = inside ? imageLoad(iSandRelief[0], reliefTexelSlot(texel)).x : 0.0;
+		vec4 s = sampleState(uv);
+		if (tooled) {
+			float tool = 0.0;
+			float wiped = 0.0;
+			// The fine surface before the tools of this step: the main grid has taken its share already.
+			float before = base - reliefSplineHidden(p).x + d;
+			for (uint k = 0u; k < sandOpCount(); k++) {
+				// The mean over the texel, as in the main grid.
+				if (sandOpDistance(k, p) <= sandOpB(k).w) {
+					float change = sandOpCell(k, p, rTexel(), uSandTiles.feel[k], before);
+					tool += change;
+					// Old marks vanish below a sole or in a fresh hole.
+					uint kind = sandOpKind(k);
+					if (kind == SAND_FOOT) {
+						wiped = max(wiped, 0.85 * smoothstep(0.0, 0.5, -change / max(sandOpB(k).y, 1e-4)));
+					}
+					if (kind == SAND_DIG || kind == SAND_POUR || kind == SAND_MOUND || kind == SAND_LUMP) {
+						wiped = max(wiped, min(abs(change) / 0.02, 1.0));
+					}
+				}
+			}
+			// Where the main grid would not take them over, as under a ball that lands far from the
+			// visitor, old marks stay below the new ones.
+			if (!handsBack(p)) {
+				wiped = 0.0;
+			}
+			wiped = max(wiped, 1.0 - exp(-7.0 * sandLevelling(p)));
+			// What vanishes here is not lost: the main grid takes it over, but for what the swash
+			// wears away far from the visitor.
+			float gone = d * wiped;
+			d += tool - gone;
+			if (n < SAND_RELIEF_AREA) {
+				handBack(p, gone, first);
+			}
+		}
+		// The main grid has taken its blurred share of a change, the rest belongs here: the exact
+		// shape of the tools (above) and of grains and held sand (iSandFineChange).
+		if (handed) {
+			d -= reliefSplineHidden(p).x;
+			if (inside) {
+				d += float(imageLoad(iSandFineChange, reliefTexelSlot(texel)).x) * SAND_CHANGE_UNIT;
+			}
+		}
+		// Texel by texel, also where the five samples of pick found the tile dry: the hold and the
+		// wear of the sand may not change at the edge of a tile.
+		float depth = sampleDepth(uv);
+		float roof = 1000.0;
+		bool frozen = false;
+		if (rBodies() && kept == 0u) {
+			vec2 q = reliefBodyUv(p);
+			if (all(greaterThan(q, vec2(0.002))) && all(lessThan(q, vec2(0.998)))) {
+				vec2 under = reliefUnderside(q);
+				if (under.x > 0.5) {
+					float beach = sampleOrigin(uv).x;
+					roof = under.y + beach + SAND_BEARING;
+					float top = reliefFixedTop(q);
+					if (top > -500.0) {
+						// A fixed body, as on the main grid but texel by texel: the sand inside it stays
+						// where it is, the sand over it is open, the sand below it may not rise.
+						frozen = sandFrozen(base + d, roof, top + beach);
+						if (frozen) {
+							roof = base + d;
+						} else if (base + d >= top + beach - SAND_HELD) {
+							roof = 1000.0;
+						}
+					} else {
+						float over = base + d - roof;
+						if (over > 0.0) {
+							d -= over;
+							if (n < SAND_RELIEF_AREA && !embed) {
+								handBack(p, over, first);
+							}
+						} else if (d < 0.0 && !embed && !handed && handsBack(p)) {
+							// The main grid goes on moving its own share from below the body after the
+							// cut here, most of all the heap it pushed up in front of a dragged one: the
+							// cut was made against that heap and would go as deep below the body as the
+							// heap was high, cell by cell, as ribs across a furrow. The surface keeps to
+							// the underside instead; what that takes rides on with the main grid's
+							// transit (negative there), out to the sand around the body.
+							float sank = reliefSplineOld(p).x - base;
+							float lift = min(min(sank, -over), -d);
+							if (lift > 0.0) {
+								d += lift;
+								if (n < SAND_RELIEF_AREA) {
+									handBack(p, -lift, first);
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		float firstHeight = base + d;
+		vec4 ground = sampleGround(uv);
+		float perched = sandPerched(firstHeight - ground.x);
+		SandStrength hold = sandStrengthOf(s.x, s.w, firstHeight - ground.y, depth, perched);
+		// Under a thin sheet of water a print keeps its walls for a few seconds.
+		hold.rate *= mix(1.0, 0.2, smoothstep(0.004, 0.025, depth));
+		// Frozen sand neither gives nor takes: its roof stops what would come in, this what would go.
+		if (frozen) {
+			hold.rate = 0.0;
+		}
+		uint k = uint(r.y * SAND_RELIEF_EDGE + r.x);
+		wSurface[0][k] = firstHeight;
+		wSurface[1][k] = firstHeight;
+		wHold[k] = packHold(roof, hold);
+		if (n < SAND_RELIEF_AREA) {
+			uint i = n / 256u;
+			ownBase[i] = base;
+			ownFirst[i] = firstHeight;
+			ownPerched[i] = perched;
+			float speed = depth > 0.0006 ? length(sampleFlow(uv)) : 0.0;
+			ownWork[i] = vec4(depth, speed, s.x, textureLod(uSimRg32[RG32_HIDDEN], uv, 0.0).y);
+		}
+	}
+	if ((job & SAND_JOB_STONES) != 0u) {
+		float half_ = 0.5 * float(SAND_RELIEF_SIDE) * rTexel();
+		vec2 centre = (vec2(tile) + 0.5) * 2.0 * half_;
+		for (uint i = index; i < rBoulderCount(); i += 256u) {
+			listTrail(uSimParams.boulders[i], centre, half_);
+		}
+	}
+	barrier();
+
+	for (uint b = 0u; b < 2u; b++) {
+		int lo = 1 + int(b);
+		for (uint k = index; k < SAND_RELIEF_REGION; k += 256u) {
+			int x = int(k) % SAND_RELIEF_EDGE;
+			int z = int(k) / SAND_RELIEF_EDGE;
+			if (x < lo || z < lo || x >= SAND_RELIEF_EDGE - lo || z >= SAND_RELIEF_EDGE - lo) {
+				continue;
+			}
+			wSurface[1u - b][k] = wSurface[b][k] + fineSlide(b, k - 1u, k, 36u) - fineSlide(b, k, k + 1u, 36u)
+				+ fineSlide(b, k - 36u, k, 1u) - fineSlide(b, k, k + 36u, 1u);
+		}
+		barrier();
+	}
+
+	uint trails = min(wTrails, 10u);
+	for (uint n = index; n < SAND_RELIEF_AREA; n += 256u) {
+		ivec2 r = regionCell(n);
+		uint k = uint(r.y * SAND_RELIEF_EDGE + r.x);
+		vec2 p = reliefTexelWorld(tile * SAND_RELIEF_SIDE + r - 2);
+		uint i = n / 256u;
+		vec4 work = ownWork[i];
+		float surface = wSurface[0][k];
+		if (abs(surface - ownFirst[i]) > 1.5e-5) {
+			atomicOr(wNotes, SAND_RELIEF_LIVE);
+		}
+		float d = surface - ownBase[i];
+		float slid = d;
+		// Below a body nothing wears the print away: it would only be cut again, and the sand cut
+		// twice would be handed to the main grid twice.
+		if (unpackHold(wHold[k]).x > 900.0) {
+			if (work.x > 0.0008) {
+				float wipe = sandWipe(work.y, work.x) * time;
+				// Sand under a body is out of the water's reach and no slope to wear towards: the moat
+				// beside a stone would otherwise run down into the cut below it.
+				float h = wSurface[1][k];
+				float bend = openHeight(k - 1u, h) + openHeight(k + 1u, h) + openHeight(k - 36u, h) + openHeight(k + 36u, h) - 4.0 * h;
+				d += min(1.8 * wipe, 0.2) * bend;
+				d *= exp(-0.5 * wipe);
+			}
+			// Saturated sand closes by itself where ground water wells up through it, not where water
+			// soaks down into it high on the beach; and nothing survives a landslide.
+			d *= exp(-time * 0.10 * smoothstep(0.93, 1.0, work.z) * (1.0 - ownPerched[i]) - 350.0 * max(work.w - 2.0e-4, 0.0));
+			for (uint t = 0u; t < trails; t++) {
+				vec2 shape = reliefTrailShape(p, wTrail[t]);
+				d = mix(d, shape.x, shape.y * (1.0 - exp(-wTrail[t].rate * time)));
+			}
+		}
+		// Not while the main grid hands over: many small shares add up.
+		if (!handed && abs(d) < SAND_RELIEF_FLAT) {
+			d = 0.0;
+		}
+		// Relief that the water wore away or that slid off goes into the main grid.
+		handBack(p, slid - d, first);
+		if (d != 0.0) {
+			atomicOr(wNotes, SAND_RELIEF_CONTENT);
+		}
+		uFresh.fresh[group * SAND_RELIEF_AREA + n] = d;
+	}
+	barrier();
+	if (index < 100u) {
+		int give = wGive[index];
+		ivec2 c = first + ivec2(int(index) % GIVE, int(index) / GIVE);
+		if (give != 0) {
+			atomicAdd(uTransit.excess[reliefExcessAt(c)], int(round(float(give) * giveShare())));
+		}
+	}
+	if (index == 0u) {
+		uint notes = wNotes;
+		uRelief.state[slot] = (notes & (SAND_RELIEF_CONTENT | SAND_RELIEF_LIVE)) | kept | SAND_RELIEF_RUN;
+		if ((notes & NOTE_EXCESS) != 0u) {
+			float side = float(SAND_RELIEF_SIDE) * rTexel();
+			for (int k = 0; k < 4; k++) {
+				vec2 p = (vec2(tile) + vec2(float(k & 1), float(k >> 1)) * 0.98 + 0.01) * side;
+				ivec2 t = clamp(ivec2((p / rDomain() + 0.5) * float(rMainTiles())), ivec2(0), ivec2(rMainTiles() - 1));
+				atomicOr(uSandTiles.flags[t.y * rMainTiles() + t.x], SAND_CHANGED);
+			}
+		}
+	}
+}

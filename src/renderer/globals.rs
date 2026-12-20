@@ -65,7 +65,7 @@ pub struct GlobalsInput {
 	pub surface_height_at_camera: f32,
 	/// ---- A5 ---- sub-pixel TAA jitter in NDC units (0 when TAA is off).
 	pub jitter_ndc: [f32; 2],
-	/// Sand detail window (`G.detail`), zero when unused.
+	/// Fine sand relief (`G.detail`): centre x, z, size (m), texels per side.
 	pub sand_detail: [f32; 4],
 	/// `G.simGrid`, see `Simulation::grid_globals`.
 	pub sim_grid: [f32; 4],

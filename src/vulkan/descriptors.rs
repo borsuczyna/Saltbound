@@ -55,21 +55,15 @@ pub mod binding {
 	pub const TAA_OUTPUT_STORE: u32 = 83;
 	// ---- /A5 ----
 	// ---- Sand (90-109) ----
-	pub const SAND_DETAIL_STORE: u32 = 90;
-	pub const SAND_DETAIL: u32 = 91;
-	pub const SAND_DETAIL_AUX_STORE: u32 = 92;
-	pub const SAND_DETAIL_AUX: u32 = 93;
-	pub const SAND_DETAIL_SYNC_STORE: u32 = 94;
-	pub const SAND_DEPOSIT_STORE: u32 = 95;
-	pub const COARSE_DEPOSIT_STORE: u32 = 96;
+	/// Height changes the main grid took over for the fine relief (r32i, relief texel slots).
+	pub const SAND_FINE_CHANGE_STORE: u32 = 95;
+	/// Height changes of the main grid by grains and held sand (r32i, sand cells).
+	pub const SAND_CELL_CHANGE_STORE: u32 = 96;
 	pub const SAND_PARTICLES: u32 = 97;
 	pub const SAND_PARTICLE_CONTROL: u32 = 98;
 	pub const SAND_CLUMPS: u32 = 99;
 	pub const CLUMP_SURFACE_STORE: u32 = 100;
 	pub const CLUMP_SURFACE: u32 = 101;
-	// ---- Sand detail editing (102-103) ----
-	pub const SAND_DETAIL_ACTIVITY_STORE: u32 = 102;
-	pub const SAND_DETAIL_WORK: u32 = 103;
 	// ---- Sand particles (106-109) ----
 	pub const SAND_PARTICLE_SCRATCH: u32 = 106;
 	pub const SAND_PARTICLE_SHADOW: u32 = 107;
@@ -101,6 +95,13 @@ pub mod binding {
 	pub const SIM_RGBA16: u32 = 157;
 	pub const SIM_RGBA16_STORE: u32 = 158;
 	pub const SAND_TILES: u32 = 159;
+	// ---- Fine sand relief (160-165), see shaders/common/sand_relief.glsl ----
+	pub const SAND_RELIEF: u32 = 160;
+	pub const SAND_RELIEF_STORE: u32 = 161;
+	pub const SAND_RELIEF_TILES: u32 = 162;
+	pub const SAND_RELIEF_FRESH: u32 = 163;
+	pub const SAND_RELIEF_BANK: u32 = 164;
+	pub const SAND_TRANSIT: u32 = 165;
 	// ---- Body probes (170-179) ----
 	pub const PROBE_QUESTIONS: u32 = 170;
 	pub const PROBE_ANSWERS: u32 = 171;
@@ -138,6 +139,7 @@ pub struct BindingSources<'a> {
 	pub taa_output: &'a Image,
 	// ---- /A5 ----
 	pub sand: &'a crate::sim::sand::SandResources,
+	pub relief: &'a crate::sim::sand_relief::resources::ReliefResources,
 	// ---- Simulation core ----
 	pub sim_params: &'a Buffer,
 	pub sand_tiles: &'a Buffer,
@@ -156,6 +158,8 @@ pub struct Samplers {
 	pub nearest_clamp: vk::Sampler,
 	/// Bilinear, clamped, with mip levels: the simulation arrays (the drawn water surface has mips).
 	pub linear_clamp_mips: vk::Sampler,
+	/// Bilinear, repeating, with mip levels: the fine sand relief, which wraps around.
+	pub linear_repeat_mips: vk::Sampler,
 	// ---- A1 ----
 	/// Trilinear + anisotropic repeat sampler for the ocean displacement / slope mip chains.
 	pub ocean: vk::Sampler,
@@ -202,6 +206,11 @@ impl GlobalDescriptors {
 			add_array(SIM_RGBA16_STORE, Kind::STORAGE_IMAGE, slot::RGBA16_COUNT as u32);
 			add_array(SIM_PARAMS, Kind::STORAGE_BUFFER, 1);
 			add_array(SAND_TILES, Kind::STORAGE_BUFFER, 1);
+			add_array(SAND_RELIEF, Kind::COMBINED_IMAGE_SAMPLER, 1);
+			add_array(SAND_RELIEF_STORE, Kind::STORAGE_IMAGE, crate::sim::sand_relief::resources::MIPS);
+			for index in [SAND_RELIEF_TILES, SAND_RELIEF_FRESH, SAND_RELIEF_BANK, SAND_TRANSIT] {
+				add_array(index, Kind::STORAGE_BUFFER, 1);
+			}
 		}
 		let mut add = |index: u32, kind: Kind| add_array(index, kind, 1);
 		add(GLOBALS, Kind::UNIFORM_BUFFER_DYNAMIC);
@@ -241,25 +250,15 @@ impl GlobalDescriptors {
 			add(index, Kind::STORAGE_IMAGE);
 		}
 		// ---- /A5 ----
-		for index in [
-			SAND_DETAIL_STORE,
-			SAND_DETAIL_AUX_STORE,
-			SAND_DETAIL_SYNC_STORE,
-			SAND_DEPOSIT_STORE,
-			COARSE_DEPOSIT_STORE,
-			CLUMP_SURFACE_STORE,
-		] {
+		for index in [SAND_FINE_CHANGE_STORE, SAND_CELL_CHANGE_STORE, CLUMP_SURFACE_STORE] {
 			add(index, Kind::STORAGE_IMAGE);
 		}
-		for index in [SAND_DETAIL, SAND_DETAIL_AUX, CLUMP_SURFACE, MINERALS, RELIEF, REST_HEIGHT] {
+		for index in [CLUMP_SURFACE, MINERALS, RELIEF, REST_HEIGHT] {
 			add(index, Kind::COMBINED_IMAGE_SAMPLER);
 		}
 		for index in [SAND_PARTICLES, SAND_PARTICLE_CONTROL, SAND_CLUMPS, SAND_CLUMP_FIELD] {
 			add(index, Kind::STORAGE_BUFFER);
 		}
-		// ---- Sand detail editing ----
-		add(SAND_DETAIL_ACTIVITY_STORE, Kind::STORAGE_IMAGE);
-		add(SAND_DETAIL_WORK, Kind::STORAGE_BUFFER);
 		// ---- Sand particles (106-109) ----
 		for index in [SAND_PARTICLE_SCRATCH, SAND_PARTICLE_SHADOW, SAND_PARTICLE_LAYER, SAND_PARTICLE_LIGHT] {
 			add(index, Kind::STORAGE_BUFFER);
@@ -329,7 +328,8 @@ impl GlobalDescriptors {
 				linear_clamp: make_sampler(vk::Filter::LINEAR, vk::SamplerAddressMode::CLAMP_TO_EDGE),
 				linear_repeat: make_sampler(vk::Filter::LINEAR, vk::SamplerAddressMode::REPEAT),
 				nearest_clamp: make_sampler(vk::Filter::NEAREST, vk::SamplerAddressMode::CLAMP_TO_EDGE),
-				linear_clamp_mips: Self::create_mip_sampler(context),
+				linear_clamp_mips: Self::create_mip_sampler(context, vk::SamplerAddressMode::CLAMP_TO_EDGE),
+				linear_repeat_mips: Self::create_mip_sampler(context, vk::SamplerAddressMode::REPEAT),
 				// ---- A1 ----
 				ocean: Self::create_ocean_sampler(context),
 			};
@@ -337,14 +337,14 @@ impl GlobalDescriptors {
 		}
 	}
 
-	fn create_mip_sampler(context: &VulkanContext) -> vk::Sampler {
+	fn create_mip_sampler(context: &VulkanContext, mode: vk::SamplerAddressMode) -> vk::Sampler {
 		let info = vk::SamplerCreateInfo::default()
 			.mag_filter(vk::Filter::LINEAR)
 			.min_filter(vk::Filter::LINEAR)
 			.mipmap_mode(vk::SamplerMipmapMode::LINEAR)
-			.address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-			.address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-			.address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE)
+			.address_mode_u(mode)
+			.address_mode_v(mode)
+			.address_mode_w(mode)
 			.min_lod(0.0)
 			.max_lod(vk::LOD_CLAMP_NONE);
 		unsafe { context.device.create_sampler(&info, None).unwrap() }
@@ -477,21 +477,24 @@ impl GlobalDescriptors {
 		list.push(storage(TAA_OUTPUT_STORE, sources.taa_output));
 		// ---- /A5 ----
 		let sand = sources.sand;
-		list.push(storage(SAND_DETAIL_STORE, &sand.detail));
-		list.push(sampled(SAND_DETAIL, &sand.detail, samplers.linear_repeat));
-		list.push(storage(SAND_DETAIL_AUX_STORE, &sand.detail_aux));
-		list.push(sampled(SAND_DETAIL_AUX, &sand.detail_aux, samplers.linear_repeat));
-		list.push(storage(SAND_DETAIL_SYNC_STORE, &sand.detail_sync));
-		list.push(storage(SAND_DEPOSIT_STORE, &sand.detail_deposit));
-		list.push(storage(COARSE_DEPOSIT_STORE, &sand.coarse_deposit));
+		let relief = sources.relief;
+		list.push(storage(SAND_FINE_CHANGE_STORE, &relief.fine_change));
+		list.push(storage(SAND_CELL_CHANGE_STORE, &relief.cell_change));
+		list.push(sampled(SAND_RELIEF, &relief.relief, samplers.linear_repeat_mips));
+		let mips = std::iter::once(relief.relief.view).chain(relief.relief_mips.iter().copied());
+		let infos = mips
+			.map(|view| vk::DescriptorImageInfo::default().image_view(view).image_layout(vk::ImageLayout::GENERAL))
+			.collect();
+		list.push(Resource::Images { binding: SAND_RELIEF_STORE, kind: Kind::STORAGE_IMAGE, infos });
+		list.push(buffer(SAND_RELIEF_TILES, Kind::STORAGE_BUFFER, &relief.tiles, vk::WHOLE_SIZE));
+		list.push(buffer(SAND_RELIEF_FRESH, Kind::STORAGE_BUFFER, &relief.fresh, vk::WHOLE_SIZE));
+		list.push(buffer(SAND_RELIEF_BANK, Kind::STORAGE_BUFFER, &relief.bank, vk::WHOLE_SIZE));
+		list.push(buffer(SAND_TRANSIT, Kind::STORAGE_BUFFER, &relief.transit, vk::WHOLE_SIZE));
 		list.push(storage(CLUMP_SURFACE_STORE, &sand.clump_surface));
 		list.push(sampled(CLUMP_SURFACE, &sand.clump_surface, samplers.linear_clamp));
 		list.push(buffer(SAND_PARTICLES, Kind::STORAGE_BUFFER, &sand.particles, vk::WHOLE_SIZE));
 		list.push(buffer(SAND_PARTICLE_CONTROL, Kind::STORAGE_BUFFER, &sand.particle_control, vk::WHOLE_SIZE));
 		list.push(buffer(SAND_CLUMPS, Kind::STORAGE_BUFFER, &sand.clumps, vk::WHOLE_SIZE));
-		// ---- Sand detail editing ----
-		list.push(storage(SAND_DETAIL_ACTIVITY_STORE, &sand.editing.activity));
-		list.push(buffer(SAND_DETAIL_WORK, Kind::STORAGE_BUFFER, &sand.editing.work, vk::WHOLE_SIZE));
 		// ---- Sand particles (106-109) ----
 		let particle_buffers = &sand.particle_buffers;
 		list.push(buffer(SAND_PARTICLE_SCRATCH, Kind::STORAGE_BUFFER, &particle_buffers.scratch, vk::WHOLE_SIZE));
@@ -551,6 +554,7 @@ impl GlobalDescriptors {
 			context.device.destroy_sampler(self.samplers.linear_repeat, None);
 			context.device.destroy_sampler(self.samplers.nearest_clamp, None);
 			context.device.destroy_sampler(self.samplers.linear_clamp_mips, None);
+			context.device.destroy_sampler(self.samplers.linear_repeat_mips, None);
 			context.device.destroy_sampler(self.samplers.ocean, None);
 		}
 	}

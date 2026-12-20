@@ -6,7 +6,7 @@
 #define GROUND_QUERY_GLSL
 
 #include "bindings.glsl"
-#include "sand_detail.glsl"
+#include "sand_relief.glsl"
 #include "sim_state.glsl"
 
 vec2 groundUv(vec2 worldXZ) {

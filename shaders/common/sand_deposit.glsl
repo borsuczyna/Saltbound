@@ -1,62 +1,79 @@
-// Deposition of loose sand volume into the heightfield through the deposit images.
-// OWNER: particle system. Any compute pass may deposit with sandDepositVolume(); the particle
-// system adds the accumulated images to iSandDetail (inside the detail window) or to the sim
-// height of the main sand grid (outside it) and clears them once per frame, before the detail RESOLVE.
+// Height changes of the sand from outside the sand passes: grains that come to rest, and held sand
+// cut out of the beach. OWNER: particle system. Any compute pass may change the sand through this
+// file; sand_particle_deposit.comp adds the changes of a frame to the main grid and clears them.
 //
-// Contract: write the deposit images ONLY through this file. Every deposit also grows the dirty
-// boxes in the particle control block, which bound the apply pass (nothing else is visited).
-//
-// Volume is conserved: the volume is converted into integer height units (1e-6 m per texel or
-// cell, stochastic rounding keeps it unbiased) and every unit lands in exactly one texel/cell.
+// Every change is counted in steps of SAND_CHANGE_UNIT metres over one texel of the fine relief
+// (integer atomics, stochastic rounding keeps it unbiased), so volume is conserved exactly:
+// - iSandCellChange sums them per cell of the main grid, which takes the change over first;
+// - near the visitor, where the main grid hands its changes to the fine relief, iSandFineChange
+//   keeps them per relief texel as well, and the cell's change goes into RG32_HIDDEN: the fine
+//   relief takes the blurred share out again and puts the exact shape in (relief_refine.comp).
+// Every change also grows the dirty box of cells in the particle control block, which bounds the
+// apply pass.
 // Requires: SAND_PARTICLES_WRITABLE defined before including.
 #ifndef SAND_DEPOSIT_GLSL
 #define SAND_DEPOSIT_GLSL
 
-#include "sand_detail.glsl"
+#include "sand_relief.glsl"
 #include "sand_particles.glsl"
 
-// Integer units for a real amount, rounded up with probability equal to the fraction.
-uint sandStochasticUnits(float amount, float randomValue) {
-	float whole = floor(amount);
+// Metres of height over one relief texel per step of the change images (SAND_CHANGE_UNIT in the
+// relief passes).
+const float SAND_CHANGE_STEP = 1.0e-6;
+// Texels of the fine relief per side of the domain (src/sim/sand_relief/window.rs PAGES * SIDE).
+const float SAND_RELIEF_TEXELS_PER_DOMAIN = 24576.0;
 
-	return uint(whole) + (randomValue < amount - whole ? 1u : 0u);
+float sandChangeTexel() { return G.sim.x / SAND_RELIEF_TEXELS_PER_DOMAIN; }
+
+// Integer steps for a real amount, rounded up with probability equal to the fraction.
+int sandStochasticSteps(float amount, float randomValue) {
+	float whole = floor(abs(amount));
+	int steps = int(whole) + (randomValue < abs(amount) - whole ? 1 : 0);
+	return amount < 0.0 ? -steps : steps;
 }
 
-void sandGrowDepositBox(uint firstWord, ivec2 low, ivec2 high) {
-	atomicMin(sandParticleControl.words[firstWord + 0u], uint(max(low.x, 0)));
-	atomicMin(sandParticleControl.words[firstWord + 1u], uint(max(low.y, 0)));
-	atomicMax(sandParticleControl.words[firstWord + 2u], uint(max(high.x, 0)));
-	atomicMax(sandParticleControl.words[firstWord + 3u], uint(max(high.y, 0)));
+void sandGrowDepositBox(ivec2 low, ivec2 high) {
+	atomicMin(sandParticleControl.words[SAND_WORD_COARSE_BOX + 0u], uint(max(low.x, 0)));
+	atomicMin(sandParticleControl.words[SAND_WORD_COARSE_BOX + 1u], uint(max(low.y, 0)));
+	atomicMax(sandParticleControl.words[SAND_WORD_COARSE_BOX + 2u], uint(max(high.x, 0)));
+	atomicMax(sandParticleControl.words[SAND_WORD_COARSE_BOX + 3u], uint(max(high.y, 0)));
 }
 
-// Adds `units` (1e-6 m of height) to one sim cell outside the detail window. Cells inside the
-// window would be overwritten by the RESOLVE pass, so their share is spread over the cell's
-// detail block instead (same height everywhere = same mean).
-void sandDepositCell(ivec2 cell, uint units) {
-	if (units == 0u) {
+ivec2 sandChangeCell(vec2 worldXZ) {
+	int cells = int(G.sim.y + 0.5);
+	return clamp(ivec2(floor((worldXZ / G.sim.x + 0.5) * float(cells))), ivec2(0), ivec2(cells - 1));
+}
+
+// Does the fine relief take the changes of this cell over? Where the main grid hands its changes to
+// it: in the middle of its window, with room for the spline around the cell.
+bool sandFineCell(ivec2 cell) {
+	if (!sandReliefOn()) {
+		return false;
+	}
+	vec2 centre = ((vec2(cell) + 0.5) / G.sim.y - 0.5) * G.sim.x;
+	float reach = 0.25 * sandReliefSize() - 0.3 - 3.0 * G.sim.z;
+	return all(lessThanEqual(abs(centre - G.detail.xy), vec2(reach)));
+}
+
+// Changes the sand on the relief texel `texel` (counted from the world origin) by `steps`.
+void sandChangeAt(ivec2 texel, int steps) {
+	if (steps == 0) {
 		return;
 	}
-
-	cell = clampCell(cell);
-	if (detailCellInWindow(cell)) {
-		ivec2 firstTexel = cell * DETAIL_TEXELS_PER_CELL;
-		for (int index = 0; index < DETAIL_TEXELS_PER_CELL * DETAIL_TEXELS_PER_CELL; index++) {
-			ivec2 texel = firstTexel + ivec2(index % DETAIL_TEXELS_PER_CELL, index / DETAIL_TEXELS_PER_CELL);
-			imageAtomicAdd(iSandDeposit, detailSlot(texel), units);
-		}
-		sandGrowDepositBox(SAND_WORD_DETAIL_BOX, firstTexel, firstTexel + DETAIL_TEXELS_PER_CELL - 1);
-		return;
+	vec2 worldXZ = (vec2(texel) + 0.5) * sandChangeTexel();
+	ivec2 cell = sandChangeCell(worldXZ);
+	imageAtomicAdd(iSandCellChange, cell, steps);
+	if (sandFineCell(cell)) {
+		ivec2 slot = texel & ivec2(int(G.detail.w + 0.5) - 1);
+		imageAtomicAdd(iSandFineChange, slot, steps);
 	}
-
-	imageAtomicAdd(iCoarseDeposit, cell, units);
-	sandGrowDepositBox(SAND_WORD_COARSE_BOX, cell, cell);
+	sandGrowDepositBox(cell, cell);
 }
 
 // Uniform cubic B-spline weights: a smooth bump four taps wide whose weights sum to one.
 vec4 sandSplineWeights(float t) {
 	float t2 = t * t;
 	float t3 = t2 * t;
-
 	return vec4(
 		(1.0 - 3.0 * t + 3.0 * t2 - t3) / 6.0,
 		(3.0 * t3 - 6.0 * t2 + 4.0) / 6.0,
@@ -65,77 +82,31 @@ vec4 sandSplineWeights(float t) {
 	);
 }
 
-// Splats a volume over 4 x 4 detail texels (about 5 cm) so landed sand forms a smooth surface.
-void sandDepositDetail(vec2 worldXZ, float volume, float randomValue) {
-	float texelArea = detailTexelSize() * detailTexelSize();
-	uint totalUnits = sandStochasticUnits(volume / texelArea * DETAIL_DEPOSIT_SCALE, randomValue);
-	vec2 texelPosition = worldToDetailTexel(worldXZ) - 0.5;
+// Deposits a volume of sand (m^3) at a world XZ position over 4 x 4 relief texels (about 2.6 cm),
+// so that landed sand forms a smooth surface. `randomValue` in [0, 1).
+void sandDepositVolume(vec2 worldXZ, float volume, float randomValue) {
+	if (volume <= 0.0) {
+		return;
+	}
+	float texel = sandChangeTexel();
+	int total = sandStochasticSteps(volume / (texel * texel) / SAND_CHANGE_STEP, randomValue);
+	vec2 texelPosition = worldXZ / texel - 0.5;
 	ivec2 firstTexel = ivec2(floor(texelPosition)) - 1;
 	vec2 fraction = fract(texelPosition);
 	vec4 weightsX = sandSplineWeights(fraction.x);
 	vec4 weightsY = sandSplineWeights(fraction.y);
 
-	// Integer shares; the rounding remainder goes to the central tap so the sum is exact.
-	uint distributed = 0u;
-	uint shares[16];
+	// Integer shares; the rounding remainder goes to a central tap so the sum is exact.
+	int distributed = 0;
+	int shares[16];
 	for (int index = 0; index < 16; index++) {
-		float weight = weightsX[index % 4] * weightsY[index / 4];
-		shares[index] = uint(floor(float(totalUnits) * weight));
+		shares[index] = int(floor(float(total) * weightsX[index % 4] * weightsY[index / 4]));
 		distributed += shares[index];
 	}
-	shares[5] += totalUnits - distributed;
-
+	shares[5] += total - distributed;
 	for (int index = 0; index < 16; index++) {
-		ivec2 texel = firstTexel + ivec2(index % 4, index / 4);
-		if (detailTexelInWindow(texel)) {
-			if (shares[index] > 0u) {
-				imageAtomicAdd(iSandDeposit, detailSlot(texel), shares[index]);
-			}
-		} else {
-			// Height on one texel spread over its whole cell: 1/64 of the units (unbiased).
-			float cellUnits = float(shares[index]) / float(DETAIL_TEXELS_PER_CELL * DETAIL_TEXELS_PER_CELL);
-			sandDepositCell(texel / DETAIL_TEXELS_PER_CELL, sandStochasticUnits(cellUnits, fract(randomValue * 7.13 + float(index) * 0.618)));
-		}
+		sandChangeAt(firstTexel + ivec2(index % 4, index / 4), shares[index]);
 	}
-
-	sandGrowDepositBox(SAND_WORD_DETAIL_BOX, firstTexel, firstTexel + 3);
-}
-
-// Bilinear splat over the four nearest sim cells (outside the detail window).
-void sandDepositCoarse(vec2 worldXZ, float volume, float randomValue) {
-	float cellArea = cellSize() * cellSize();
-	uint totalUnits = sandStochasticUnits(volume / cellArea * DETAIL_DEPOSIT_SCALE, randomValue);
-	vec2 cellPosition = worldToCell(worldXZ);
-	ivec2 firstCell = ivec2(floor(cellPosition));
-	vec2 fraction = fract(cellPosition);
-	vec4 weights = vec4((1.0 - fraction.x) * (1.0 - fraction.y), fraction.x * (1.0 - fraction.y), (1.0 - fraction.x) * fraction.y, fraction.x * fraction.y);
-
-	uint shares[4];
-	uint distributed = 0u;
-	for (int index = 0; index < 4; index++) {
-		shares[index] = uint(floor(float(totalUnits) * weights[index]));
-		distributed += shares[index];
-	}
-	shares[0] += totalUnits - distributed;
-
-	for (int index = 0; index < 4; index++) {
-		sandDepositCell(firstCell + ivec2(index % 2, index / 2), shares[index]);
-	}
-}
-
-// Deposits a volume of sand (m^3) at a world XZ position. `randomValue` in [0, 1).
-void sandDepositVolume(vec2 worldXZ, float volume, float randomValue) {
-	if (volume <= 0.0) {
-		return;
-	}
-
-	ivec2 centreTexel = detailTexelAt(worldXZ);
-	if (detailTexelInWindow(centreTexel)) {
-		sandDepositDetail(worldXZ, volume, randomValue);
-	} else {
-		sandDepositCoarse(worldXZ, volume, randomValue);
-	}
-
 	atomicAdd(sandParticleControl.words[SAND_WORD_DEPOSITED_VOLUME], uint(volume * 1.0e9 + 0.5));
 }
 

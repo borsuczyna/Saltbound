@@ -22,52 +22,60 @@ earlier claims about airborne sand - read it).
 
 | Layer | Where | Resolution | Storage |
 |---|---|---|---|
-| Sim heightfield T | whole 160 m domain | cell = 160 m / N (10.4 cm ultra) | `iTsrc/iTdst` (r height, g moisture, b disturbance, a bedrock) |
-| Detail window | N_c = N_d / 8 sim cells around the player | texel = cell / 8 (1.3 cm ultra, 1.95 cm high) | `iSandDetail` r32f absolute height, `iSandDetailAux` rgba8 |
+| Main sand grid | whole 160 m domain | cell = 160 m / N (7.8 cm at N = 2048) | `R32_SAND` pair, `RGBA16_SAND_STATE` pair, tiles (binding 159), see `docs/swash_port.md` |
+| Fine relief | 26.7 m window around the visitor (13.3 m when N < 1536) | texel = 160 m / 24576 = 6.5 mm | binding 160/161 r32f with 4 mips, offset over the B-spline of the main grid; tiles 162, fresh 163, bank 164 |
+| Sand in transit | a quarter of the domain around the visitor | main grid cells | binding 165, two halves (read / write) |
 | Particles | anywhere | one particle = a small sand volume | SSBO binding 97 + control block 98 |
 | Clumps | held by the player, then landing | 128 x 128 cut surface, up to 49152 grains (= particles), two 64^3 density grids | SSBO 99 + `iClumpSurface` array (100/101) + SSBO 104 (density grids) |
 
-N_d = 2048 on ultra (26.7 m window), 1024 otherwise. The window is toroidal: global detail texel
-k lives at slot k mod N_d, so scrolling moves no data. It re-centres when the player moves more
-than 1/8 of the window from its centre (`src/sim/sand/window.rs`).
+The fine relief is the port of swash `DetailField.ts` / `detail.wgsl` (`src/sim/sand_relief/`,
+`shaders/sim/sand_relief/`). It is a height *offset* over the spline surface of the main grid, so
+its volume is zero where nothing happened and every change is volume-exact: the main grid carries
+the volume, the relief only the shape below one cell. The window is toroidal (texel t lives at slot
+t mod texels) and moves by whole 32 x 32 tiles; tiles that leave go into a bank and come back as
+they were, less what the waves wiped meanwhile. Only tiles where something happens are worked on
+(a tool, a body, sand the main grid handed over, running water, a trail behind a stone).
 
-Invariant: the mean of every 8 x 8 detail block equals its sim cell height. Volume is therefore
-identical in both representations and the water / erosion solvers keep working on T unchanged.
+Bodies near the window centre cut their exact print through the fine body map
+(`RGBA16_BODIES_FINE`, `sand_body_fine.comp`); the sand they cut goes to the main grid as sand in
+transit (swash `EXCESS`, `onward`, `lands`, `offFlank`, Vesic packing). Fast bodies are drawn at
+several places along their way in both body maps (sweeps), so a thrown stone prints at every bounce.
 
-## Frame order (`src/sim/solver.rs`, `src/sim/sand/mod.rs`)
+## Frame order (`src/sim/solver.rs`)
 
-1. Coarse sim: tool (legacy coarse brush), avalanche, water, erosion on T.
-2. `sand_detail_sync.comp` MEASURE + APPLY: coarse changes since the last resolve are pushed into
-   the detail blocks (bilinear between cell centres, then corrected so the block mean is exact);
-   cells that entered the window are initialised from the bicubic sim surface.
-3. `DetailEditing` (detail agent): tool stamps, footprints, rock contact, detail relaxation.
-4. `ClumpSystem::record` (clump agent): cut (emits the grains as HELD particles), carry, release.
-5. `ParticleSystem` (particle agent): flight, sliding, residue, deposition via the deposit images.
-6. `ClumpSystem::record_fields`: density grids of held and landing clumps (merged surface), hides
-   the clump grains inside it from the particle renderer.
-7. `sand_detail_sync.comp` RESOLVE: block means written back into T in place (lowering under
-   standing water raises the water depth so the surface stays level), sync state updated.
+1. Water (swash Stelling & Duinmeijer solver, surf, rim).
+2. Transit clear (the half written in this step), then the main grid: wide body map with sweeps,
+   ground water soak, tool touch, scan / list, evolve (tools, wash, slide, transit, hand-over of
+   hidden tool shapes and slid sand to the relief), seepage.
+3. `ClumpSystem::record`: cut (through the change images), carry, release.
+4. `ParticleSystem::record`: launches (debug pour, crater sand), flight, sliding, residue, and the
+   apply pass of the change images: grains and cuts change the main grid and hand their texels to
+   the fine relief in the same frame.
+5. `SandRelief::record`: fine body map, save / restore / store of the tiles the window moved over,
+   announce (pebble trails), pick, refine and store (indirect).
+6. `ClumpSystem::record_fields`: density grids of held and landing clumps.
 
-Edits of the detail window may change heights freely; RESOLVE carries their volume into T.
-Edits must respect bedrock (T.a) and should never create or destroy volume except through the
-tools that are meant to (legacy deposit from inventory).
+The tools, the foot prints and the crater hollows are one queue (`sand_grid::tools`, swash
+`Tools.ts`, 16 operations per step) that acts on the main grid and the fine relief alike.
 
 ## Shared GLSL API
 
-- `shaders/common/sand_detail.glsl`: window addressing (`detailTexelAt`, `detailSlot`,
-  `detailTexelToWorld`, `detailTexelInWindow`, `detailCellInWindow`, `detailWeight`) and the ONE
-  surface query everyone uses: `sandSurfaceHeight(xz)`, `sandSurfaceSlope(xz)`,
-  `sandSurfaceNormal(xz)`, `sandDetailAux(xz)`.
+- `shaders/common/sand_relief.glsl` (swash `sample.wgsl`): the ONE surface query everyone uses,
+  `sandSurfaceHeight(xz)`, `sandSurfaceSlope(xz)`, `sandSurfaceNormal(xz)`, `sandSurface(xz, pixel)`
+  (B-spline of the main grid plus the faded relief), and `sandMainSurface(xz)` without the relief.
+- `shaders/common/ground_query.glsl`: the probes' ground queries (signatures unchanged).
 - `shaders/common/sand_particles.glsl`: `SandParticle` (4 vec4: position, velocity, extra, tag),
   control block, states, `sandParticleSunVisibility()` (all loose sand, held clumps included).
-- `shaders/common/sand_clump.glsl`: `SandClump`, the clump tag helpers, the density grid.
-- `shaders/terrain/sand_loose_material.glsl`: the loose sand material shared by the clump surface
-  and the particle impostors.
-- `shaders/terrain/sand_shading.glsl`: `shadeSand(SandSurface, SandLighting)` - the terrain
-  material, used for terrain, clumps and particles so everything is the same sand.
-- Deposits: `iSandDeposit` (detail grid) and `iCoarseDeposit` (sim grid), r32ui fixed point
-  1e-6 m of height (`DETAIL_DEPOSIT_SCALE`), accumulated with `imageAtomicAdd`; the owner of the
-  particle system applies and clears them every frame.
+- `shaders/common/sand_clump.glsl`: `SandClump`, the clump tag helpers, the density grid, the laws
+  of sand in hand.
+- `shaders/terrain/sand_loose_material.glsl`, `shaders/terrain/sand_shading.glsl`: the one sand
+  material for terrain, clumps and particles; `shaders/terrain/sand_relief_surface.glsl`: the
+  relief's normals, cavity occlusion and sun shadow for the terrain.
+- Changes of the ground by grains and cuts: `shaders/common/sand_deposit.glsl`,
+  `sandChangeAt(texel, steps)` in units of 1e-6 m over one relief texel, accumulated with
+  `imageAtomicAdd` into `iSandCellChange` (binding 96, main grid cells) and, for cells inside the
+  window, `iSandFineChange` (binding 95, relief texel slots). The particle system's apply pass adds
+  them to the main grid and hands the fine part to the relief, which takes it over and clears it.
 
 ## Particles (`src/sim/sand/particles.rs`)
 
@@ -84,8 +92,8 @@ tools that are meant to (legacy deposit from inventory).
   after an impact (fluidised, freshly landed sand), with rough patches that keep residue.
 - Rock collision uses the real rock field (`rock_field.glsl`: `rockDistanceListed` /
   `rockInstanceNormal` over the world grid), so particles slide on every rock, moved ones too.
-- Deposits only through `shaders/common/sand_deposit.glsl` (cubic B-spline footprint on the
-  detail grid, bilinear on the coarse grid, integer shares so volume is exact).
+- Deposits only through `shaders/common/sand_deposit.glsl` (B-spline footprint on the relief
+  texels, applied to the main grid and handed to the relief, integer shares so volume is exact).
 - Lighting: per-particle terms in binding 109 (also flags particles buried under the layer, which
   are not drawn); the sun-space opacity map (binding 107) is what `sandParticleSunVisibility()`
   reads, for terrain and for the particles themselves.
@@ -97,8 +105,9 @@ tools that are meant to (legacy deposit from inventory).
 
 ## Bindings
 
-90-101 and 104 are used (see `shaders/common/bindings.glsl`, `src/vulkan/descriptors.rs`). 102-109 are
-reserved for the sand system: 102-103 detail agent, 104-105 clump agent, 106-109 particle agent.
+95 / 96 change images, 97-101 and 104 particles and clumps, 106-109 particle buffers, 150-159 the
+simulation core, 160-165 the fine relief and the transit grid (see `shaders/common/bindings.glsl`,
+`src/vulkan/descriptors.rs`, `docs/swash_port.md`).
 
 ## Held sand (clump agent)
 
@@ -107,15 +116,19 @@ released it is still that ball, but it behaves 100% like particles. Clump and pa
 lifecycle:
 
 - Cut: always round (disc in dry sand, taller cylinder in wet sand), one frame, exact removed
-  volume, changed detail tiles marked active. The cut volume is emitted at once as N particles in
+  volume through the change images, walls that run out smoothly. It holds no more than hands do
+  (swash `law.ts`): a dry handful of 0.3 l, or damp sand (moisture from 0.08) for a ball of 12 cm. The cut volume is emitted at once as N particles in
   state HELD (volume = cut volume / N, moisture and material anchor of the spot each came from),
   tagged with the clump (`SandParticle.tag`: slot + 1, grain index, anchor flag, cut serial).
 - Held: the particle system keeps HELD particles alive (compaction, sun-space shadow map) but gives
   them no physics; `sand_clump_grains.comp` springs them into a lumpy ball at the hold point. The
   ball is the cut rolled up: its top surface becomes the skin (equal-area disc -> sphere mapping),
   deeper sand goes deeper (equal-volume shells), so the material stays coherent.
-- Release: HELD -> FLYING, keeping position and velocity. Nothing is copied or re-emitted; fall,
-  impact, spreading, rock sliding, residue and the exact deposit are the particle system's.
+- A dry handful runs out between the fingers while held, at Beverloo's 77 g/s (16 mm gap).
+- Release: HELD -> FLYING; the handful fans out as it leaves the hand (swash `SandFlight.launch`:
+  dry +-0.5 rad and 45 % speed spread, damp +-0.25 rad and 25 %, a push all around when let fall).
+  Nothing is copied or re-emitted; fall, impact, spreading, rock sliding, residue and the exact
+  deposit are the particle system's.
 - Look: grains of a clump (held, flying or sliding) are splatted every frame into a 64^3 grid of
   solid volume fraction and material anchor, fitted around them (the voxel grows as they spread,
   up to 2.5 cm). Its iso-surface is ray-marched and shaded with the loose sand material; grains
@@ -129,57 +142,34 @@ lifecycle:
   every screenshot.
 
 See `src/sim/sand/clump.rs` and `shaders/common/sand_clump.glsl`.
-Globals gained `G.detail` (origin texel xy, texel size, texels per side).
+`G.detail` holds the fine relief window: centre x, z, size (m), texels per side.
 
 ## Ownership (parallel work)
 
 | Area | Owner | Files |
 |---|---|---|
-| Detail editing, relaxation, terrain rendering of the detail | detail agent | `src/sim/sand/detail_editing.rs`, `shaders/sim/sand_detail_*.comp` (except sync), `shaders/terrain/terrain.vert`, terrain normals / material hooks, `src/renderer/terrain_clipmap.rs`, footprints |
+| Main grid, fine relief, tools, prints | sim | `src/sim/sand_grid/`, `src/sim/sand_relief/`, `shaders/sim/sand_grid/`, `shaders/sim/sand_relief/`, `src/sim/sand/footsteps.rs`, `src/sim/sand/craters.rs` |
 | Held clumps | clump agent | `src/sim/sand/clump.rs`, `shaders/common/sand_clump.glsl`, `shaders/sim/sand_clump*.comp`, `shaders/terrain/sand_clump_*`, `shaders/terrain/sand_loose_material.glsl`, `src/renderer/clump_draw.rs` |
 | Particles | particle agent | `src/sim/sand/particles.rs`, `shaders/common/sand_particles.glsl`, `shaders/sim/sand_particle*.comp`, `shaders/terrain/sand_particle.*`, `src/renderer/particle_draw.rs` |
 
 Shared files (`bindings.glsl`, `descriptors.rs`, `scene.rs`, `game.rs`, `tools.rs`, `terrain.frag`)
 may be touched by every owner, but only with small, additive edits in clearly separated blocks.
 
-## Detail editing (detail agent)
+## Tools, prints and wash
 
-Files: `src/sim/sand/detail_editing.rs` (orchestration), `detail_stamps.rs` (stamp shapes, boxes,
-tool routing), `footsteps.rs` (gait), `detail_relaxation.rs`, `detail_resources.rs`,
-`shaders/common/sand_detail_editing.glsl` (shared contract), `shaders/sim/sand_detail_stamp.comp`,
-`sand_detail_tiles.comp`, `sand_detail_relax.comp`, `sand_detail_shapes.glsl`, rendering hooks in
-`shaders/terrain/sand_detail_surface.glsl`. Scripted close-ups: `src/sand_script.rs`, presets
-`footprints_close`, `footprints_damp`, `tools_close`.
+- Tools (Shift+LMB dig, RMB deposit, MMB push) are operations of the queue: dig and pour lay
+  their exact volume out with a soft (1 - x^2)^2 brush over 1.3 tool radii, the furrow of the
+  push spreads its banks over three radii; the slide of the sand settles hollows and heaps at the
+  angle the sand stands. Inventory volumes go through `uCnt.c[0]` / `c[1]` exactly as stored.
+- Foot prints: swash `Steps.ts` gait (step length 0.72 m at a stroll, 1.5 m at a run), FOOT
+  stamps 27 cm long, depth (0.013 + 0.008 run)(0.6 + 0.4 weight) press, none in water deeper
+  than 4 cm or on a stone.
+- Craters: a heavy impact (`physics::events::Crater`) takes its volume out in six hollows around
+  the print (more in front) and throws the same volume as grains (`sim::sand::craters`).
+- Running water wipes the relief (swash `sandsim_wipe`, curvature diffusion and decay; banked
+  tiles lose what the ground's wipe counter gained while they were away) and levels the main
+  grid with its bed load; both follow the Levelling slider.
 
-- Tools: Shift+LMB dig, RMB deposit, MMB push edit the detail grid when the brush lies inside the
-  window interior (`detail_stamps::detail_handles_tool`); the coarse `sand_tool.comp` is skipped
-  then. Dig = flat cylinder, texels cut fully or not at all (clean steep walls); deposit = dome
-  1.35x the brush radius; push = cut plus a berm wrapping the front and sides. Inventory volumes
-  go through `uCnt.c[0]` / `c[1]` exactly as before. Under standing water RESOLVE refills the void.
-- Stamps that move sand run MEASURE (fixed point sums) then APPLY (normalised redistribution), so
-  footprint rims, berms and rock rims conserve volume exactly.
-- Footprints: heel, lateral band, ball and five toes, 25 cm, alternating feet with toe-out and
-  speed-dependent stride; 2.6 cm deep in dry sand, 1.2 cm damp, 0.7 cm submerged; displaced sand
-  forms the rim. `SandFrame.player_walking` gates them (not flying, swimming or airborne).
-- Aux channels: r fresh moisture (accumulates with dig depth), g compaction, b loose; any of them
-  suppresses the procedural ripples / pocks. a is still reserved.
-- Relaxation: in place on disjoint texel pairs, 4 directions x 2 parities per sweep, 2 sweeps per
-  frame, indirect dispatch over the active 16 x 16 tile list. Critical slope 33 degrees dry,
-  70 degrees damp or compacted (pair strength = stronger side), ~30 degrees under water.
-  Inside the window interior the coarse `sand_avalanche.comp` no longer exchanges sand between
-  cells (it would smear crisp walls through the sync).
-- Activity (binding 102, r32ui, 2T x T for T tiles per side): left half = relaxation countdown,
-  right half = "edited" flag the terrain shader uses to skip the fine shadow march and cavity
-  occlusion on untouched sand. **Anyone who changes detail heights (clumps, particles) should call
-  `sandDetailMarkActive(globalTexel, STAMP_ACTIVE_FRAMES)` from `sand_detail_editing.glsl`** (once
-  per workgroup with `sandDetailMarkBlockActive` is enough), otherwise the change is neither
-  relaxed nor rendered with detail shadows.
-- Work buffer (binding 103): indirect args, stamp scratch, tile list. The descriptor pool now
-  allows 16 storage buffers per set.
-- Rendering: detail normals blended into `SandField.baseSlope`, `SandField.reliefScale`, extra
-  moisture, cavity occlusion, and a 16-step sun march over the detail heights before the coarse
-  march (`terrainSunShadowFrom`). Finest clipmap spacing is one detail texel (1.3 cm on ultra);
-  vertices farther out box-filter the detail by a camera-distance rule (crack free).
 ## Rocks
 
 Granite boulders of the reference film (study and measurements: `B:/Saltbound_work/film/rocks/REPORT.md`).
@@ -240,25 +230,5 @@ obstacles in the shallow-water solver with three one-line edits, proposed in
 The water renderer (`water_common.glsl`) can keep the plain sand bed: inside a rock cell the
 water depth is zero and the rock hides the surface.
 
-Rocks in the sand detail (`src/world/rocks/{interaction,dynamics,handling,collision_shape,sand_contact}.rs`,
-`shaders/sim/sand_detail_rock_contact.glsl`, stamp kinds 5 and 6 in `sand_detail_stamp.comp`):
-- Resting contact (kind 5): every resting rock inside the window interior is stamped once per
-  window placement (4 per frame at most): a moat hugging its outline from `rockDistance`, sand
-  piled against the foot and a broad apron, as a target relative to the undisturbed surface
-  (idempotent, volume conserving), compacted, and wet where the rock is wet.
-- Rock body (kind 6): the rock's body, lowered by a sink, displaces the sand inside it into a rim
-  (biased ahead of the motion when ploughing); integer accounting, ejecta of impacts become
-  particles with exact volume. A CONTACT pass first finds how deep the body reaches into the
-  detail surface (`SLOT_CONTACT`) and lowers a hovering body onto it (at most 4 cm): the CPU rests
-  rocks on the coarse heightfield, the trace must not depend on that difference.
-- Every frame a moving or dragged rock touches the sand it emits a kind 6 imprint at its pose:
-  impact craters (sink from the impact energy and 55 kPa bearing resistance, ejecta above
-  2.5 m/s), touches (2 mm), furrows up to 5 mm with the sand ploughed ahead, the lift hole when a
-  resting rock is picked up and the settling dent when it comes to rest.
-- Lifting: E grabs the rock under the reticle within 2.6 m if it is under 30 kg (else a "too
-  heavy" hint in the window title); it is carried in front of the camera and cannot pass through
-  the sand (dragged over it, leaving its track). Releasing E throws it with 60 J plus the hand's
-  velocity. CPU rigid bodies (`dynamics.rs`): 72-point collision cloud per archetype, 4 substeps,
-  sequential impulses against the heightfield mirror and other rocks, plastic sand (no rebound
-  above 0.1 m/s), rolling / ploughing resistance by looseness, buoyancy and drag in water.
-- Presets: `rock_throw_crater`, `rock_roll_track`, `rock_contact_rest` (`src/rock_script.rs`).
+Rocks print into the sand through the body maps of the main grid and the fine relief (see
+`docs/swash_port.md`); the old stamp kinds 5 and 6 of the detail window are gone.

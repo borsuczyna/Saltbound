@@ -18,6 +18,10 @@ pub const SWELL_DRAWN: usize = MAX_WATER_STEPS;
 pub const SAND_MAX_OPS: usize = 16;
 /// Most moving bodies the sand settles around in one frame.
 pub const SAND_MAX_MOVERS: usize = 64;
+/// Most small bodies lying still near the visitor whose trails the fine relief draws.
+pub const SAND_MAX_BOULDERS: usize = 64;
+/// Most fast bodies the body maps draw at several places along their way.
+pub const SAND_MAX_SWEEPS: usize = 16;
 
 /// The water solver's parameters of one substep.
 #[repr(C)]
@@ -61,6 +65,26 @@ pub struct SandStep {
 	pub d: [f32; 4],
 	/// Bodies, movers, tool operations, unused.
 	pub e: [f32; 4],
+	/// Centre of the fine body map x, z, half its side less a margin (m), transit grid side.
+	pub f: [f32; 4],
+	/// Transit half read in this step, fine relief on, unused, unused.
+	pub g: [f32; 4],
+}
+
+/// The fine relief around the visitor (swash SandDetail), see `ReliefStep` in `sim_params.glsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Default)]
+pub struct ReliefStep {
+	/// Domain (m), texel (m), cell of the main grid (m), dt (s).
+	pub a: [f32; 4],
+	/// Pace, window centre x, z (m), side of the fine body map (m).
+	pub b: [f32; 4],
+	/// First tile of the window x, z, tiles per side, pages per side of the domain.
+	pub c: [f32; 4],
+	/// Most jobs, tiles in the bank, frame, bodies in the fine body map.
+	pub d: [f32; 4],
+	/// Boulders, settle, tiles of the main grid per side, transit grid side (cells).
+	pub e: [f32; 4],
 }
 
 #[repr(C)]
@@ -72,6 +96,10 @@ pub struct SimParams {
 	pub tools: [[f32; 4]; SAND_MAX_OPS * 3],
 	pub movers: [[f32; 4]; SAND_MAX_MOVERS],
 	pub motions: [[f32; 4]; SAND_MAX_MOVERS],
+	pub relief: ReliefStep,
+	pub boulders: [[f32; 4]; SAND_MAX_BOULDERS],
+	/// Per fast body: (instance, steps, 0, 0), then its way since the last step (x, y, z, 0).
+	pub sweeps: [[f32; 4]; SAND_MAX_SWEEPS * 2],
 }
 
 // vkCmdUpdateBuffer takes at most 65536 bytes.

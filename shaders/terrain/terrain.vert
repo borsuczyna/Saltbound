@@ -2,14 +2,14 @@
 // buffers). Instance = level; level k has spacing s0 * 2^k and covers +-(M/2) cells around the
 // camera, skipping quads owned by the finer level. Vertices morph onto the coarser grid towards
 // the outer edge of each level, and height is a pure function of world XZ, so levels meet without
-// cracks. Height = sand surface (detail window near the player, bicubic sim height elsewhere,
-// box-filtered by a camera-distance rule where vertices are sparser than detail texels)
-// + band-limited procedural sand relief, suppressed on edited detail sand (prints, holes).
+// cracks. Height = sand surface (B-spline of the main grid plus the fine relief near the player,
+// read at a coarser mip by a camera-distance rule where vertices are sparser than relief texels)
+// + band-limited procedural sand relief, suppressed on edited sand (prints, holes).
 // Push constants: p0.x = quads per side M, p0.y = level count, p0.z = finest spacing in sim cells.
 #version 450
 
 #include "sand_meso.glsl"
-#include "sand_detail_surface.glsl"
+#include "sand_relief_surface.glsl"
 
 layout(location = 0) out vec3 outWorldPos;
 
@@ -61,7 +61,7 @@ void main() {
 	vec2 morphedWorld = gridOrigin + (vec2(vertexIndex) - oddness * morph) * spacing;
 	morphedWorld = clamp(morphedWorld, vec2(-domainHalf), vec2(domainHalf));
 
-	// Vertex spacing grows ~ distance / 128 (quads per level / 2): filter the detail accordingly.
+	// Vertex spacing grows ~ distance / 128 (quads per level / 2): filter the relief accordingly.
 	float cameraDistance = max(abs(morphedWorld.x - cameraXZ.x), abs(morphedWorld.y - cameraXZ.y));
 	float detailFilter = cameraDistance / float(quadsPerSide);
 	float height = sandSurfaceHeightFiltered(morphedWorld, detailFilter) + sandDisplacement(morphedWorld, cameraXZ);

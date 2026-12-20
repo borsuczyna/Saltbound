@@ -22,7 +22,8 @@ impl Renderer {
 			self.context.device.wait_for_fences(&[self.frames[slot].in_flight], true, u64::MAX).unwrap();
 		}
 		let mut feedback = self.collect_feedback(slot);
-		self.simulation.plan(simulation_dt(input), &input.environment, &input.tool);
+		let sand = crate::sim::solver::SandPlan { footing: input.footing, mounds: &input.sand_mounds };
+		self.simulation.plan(simulation_dt(input), &input.environment, &input.tool, &sand);
 		feedback.acoustics = self.acoustics.collect(slot); // ---- Audio ----
 		feedback.probe_answers = self.probes.collect(slot); // ---- Body probes ----
 
@@ -110,7 +111,6 @@ impl Renderer {
 	}
 
 	fn upload_globals(&mut self, slot: usize, input: &FrameInput) {
-		self.simulation.sand.window.update(input.window_center);
 		let view = super::taa::swayed_view(input.view, self.frame_counter); // ---- A5 ----
 		let gi_near = self.global_illumination.begin_frame(input.camera_position, input.global_illumination);
 		let globals = Globals::new(&GlobalsInput {
@@ -139,7 +139,7 @@ impl Renderer {
 			surface_height_at_camera: input.surface_height,
 			// ---- A5 ----
 			jitter_ndc: self.taa.jitter_ndc(self.frame_counter, self.targets.width, self.targets.height),
-			sand_detail: self.simulation.sand.window.globals(),
+			sand_detail: self.simulation.relief_globals(),
 			sim_grid: self.simulation.grid_globals(),
 		});
 		self.globals_buffer.write(slot * GLOBALS_STRIDE as usize, bytemuck::bytes_of(&globals));
@@ -182,11 +182,9 @@ impl Renderer {
 		self.profiler.mark(context, command_buffer, slot, "rocks_prepare");
 		let profiler = &mut self.profiler;
 		let sand_scene = SandScene {
-			player_feet: input.player_feet,
-			player_walking: input.player_walking,
-			rocks: &input.rock_sand,
 			resources: &self.sim_resources.sand,
-			pour: input.sand_pour,
+			relief: &self.sim_resources.relief,
+			launches: &input.sand_launches,
 		};
 		let params = &self.sim_resources.params;
 		let tiles = &self.sim_resources.sand_tiles;

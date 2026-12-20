@@ -19,11 +19,20 @@ Every file that ports swash code starts with:
   (`Water.ts`), substeps per frame as needed.
 - Sand main grid (`grid.wgsl`, `src/sim/sand_grid/`, `shaders/sim/sand_grid/`): same domain, tiles of
   16 cells that sleep while nothing changes. Ultra 2048 and High 2048 (7.8 cm), Medium 1536, Low 1024.
-  The fine relief is our sand detail window (`shaders/sim/sand_detail_*`, clumps, particles), which
-  follows this grid and writes its results back into both halves of the height pair
-  (`storeSandHeight` in `shaders/sim/sim_common.glsl`, which also wakes the tile). swash's own
-  `detail.wgsl` / `DetailField.ts`, rills and pebble trails are not ported; bodies squeeze their sand
-  out through the main grid (no transit).
+  Bodies squeeze their sand out through swash's sand in transit (toroidal `EXCESS` grid, `onward`,
+  `lands`, `offFlank`, Vesic packing, binding 165).
+- Fine relief (`detail.wgsl`, `DetailField.ts`, `sample.wgsl`; `src/sim/sand_relief/`,
+  `shaders/sim/sand_relief/`, `shaders/common/sand_relief.glsl`): 6.5 mm texels (160 m / 24576)
+  over the B-spline of the main grid, a window of 4096 texels (26.7 m, 2048 below a main grid of
+  1536) of 32 x 32 tiles with a bank for the tiles that left. Bodies within the fine body map cut
+  their exact prints; pebbles lying still near the visitor scour trails in the wash. It replaces
+  our old sand detail window, its sync, editing, stamps and rock contact. Grains and cuts change the
+  ground through the change images (bindings 95 / 96, `sand_deposit.glsl`), applied to the main grid
+  and handed to the relief in the same frame.
+- Tools (`Tools.ts`): one queue of 16 operations per step for the player's tools (soft brushes,
+  see `docs/sand_architecture.md`), the FOOT stamps of the `Steps.ts` gait and the crater hollows
+  of `Physics.ts` `throwOut`; every operation acts on the main grid and the relief alike.
+- Rills (`Rills.ts`, `Bucket.ts`) are not ported: Saltbound has no pail to pour water.
 - Swell: the two systems of `longwaves.ts` (groundswell + JONSWAP young swell, cnoidal crests) drive
   the rim; the open ocean outside the domain is displaced to match. Our big-wave button and the
   Waves tab remain and feed this model.
@@ -83,12 +92,16 @@ are answered as 0 (not part of the contract).
 
 ### Sand moved by bodies
 
-Bodies never edit sand directly. Prints, furrows and packing come from the body maps (sim).
-`RockInteraction::take_frame` hands over an always empty `RockSandFrame`: the CPU no longer issues
-rock stamps (kinds 5 and 6 of the sand detail editing); sim removes their consumers and then
-`src/world/rocks/sand_contact.rs`.
-Volumes that bodies or hands put down or take (swash `Sand.mound`, lumps, the handful) go through
-the existing tool path (`ToolCommand` / sand detail editing), extended by sim if needed.
+Bodies never edit sand directly. Prints, furrows and packing come from the body maps (sim): the
+wide map over the domain and the fine map around the visitor (`RGBA16_BODIES_FINE`, half the relief
+texels), both with fast bodies drawn along their way (`uSimParams.sweeps`, swash: up to six poses
+per step, 0.3 reach apart). `sand_grid::movers` builds movers, sweeps and boulders from the
+instances (BodyMaps.ts `update`).
+
+A heavy impact on sand throws sand out of its crater (`physics::events::Crater`, swash Events.ts
+`hitSand`): `RockInteraction::take_frame` hands the craters to the game, which turns them into six
+hollows around the print (more in front, `sim::sand::craters::throw_out`) and a launch of the same
+volume as grains. `RockSandFrame` and `src/world/rocks/sand_contact.rs` are gone.
 
 ### Simulation core bindings (sim, 150-159)
 
@@ -112,9 +125,24 @@ the existing tool path (`ToolCommand` / sand detail editing), extended by sim if
   tops of fixed boulders over the whole domain, at most 2048 texels, rebuilt every frame by
   `sand_body_map.comp` from the rock instances.
 - 159 `SandTiles` (std430 SSBO, `shaders/sim/sand_grid/sand_tiles.glsl`): indirect arguments of the
-  sand step, what each tool meets, and the flags / needs / list of the tiles. Anything that edits the
-  main sand grid from outside must write both halves of the height pair and wake the tile
-  (`storeSandHeight`).
+  sand step, what each tool meets, and the flags / needs / list / hand-over (`hidden`) of the tiles.
+  Anything that edits the main sand grid from outside must write both halves of the height pair and
+  wake the tile (`storeSandHeight`); inside the window it also hands the change to the relief
+  (`sandHandOverTile`, `RG32_HIDDEN`).
+- `RG32_HIDDEN` (rg32f, sampled slot 4, storage slot 9): what the tools (r) and the slide (g) did to
+  each awake cell in this step, which the relief replaces by the exact shape.
+- `RGBA16_BODIES_FINE` (slot 14): r undersides of all bodies, g the tops of fixed ones below the
+  beach, over the fine body map.
+
+### Fine relief bindings (sim, 160-165, `shaders/common/sand_relief.glsl`)
+
+- 160 `uSandFine` (sampler, repeat, 4 mips): metres over the spline surface, toroidal.
+- 161 `iSandRelief[4]` (r32f storage, one per mip).
+- 162 `SandReliefTiles`: window moves (CPU), indirect arguments, tile state and marks, jobs.
+- 163 fresh values of the jobs of a step; 164 the bank (owners, pages, tiles).
+- 165 `SandTransit`: two halves of `EXCESS` steps per cell, read / written by alternate steps.
+- 95 `iSandFineChange` (r32i, relief texel slots), 96 `iSandCellChange` (r32i, main grid cells).
+- `G.detail` = (window centre x, z, size m, texels per side).
 - The old sand terrain (bindings 20-22, `uT` / `iTsrc` / `iTdst`) and its two descriptor set
   variants are gone: `SET_VARIANTS = 1`, `GlobalDescriptors::variant()` takes no argument. Old
   `T` readers use `loadT` (sim passes) or `simSandHeight` / `simSandState` / `simSandFloor`
@@ -122,4 +150,14 @@ the existing tool path (`ToolCommand` / sand detail editing), extended by sim if
   w packing).
 - Feedback counters (binding 32): `c[4]` / `c[5]` = deepest water / fastest deep flow of the frame
   (float bits), read back for the next time step. `c[0]` / `c[1]` = sand removed / added by the tools
-  (1e-6 m3), from the detail window and the main grid alike.
+  (1e-6 m3), from the main grid (the relief only refines the shape of what it took or laid).
+
+## Known gaps
+
+- Rills (swash `Rills.ts`) need the pail's pour of water (`Bucket.ts`), which Saltbound lacks.
+- Sand in hand keeps our GPU clump of particle grains: the hand laws (dry handful, Beverloo
+  trickle, damp ball limit, fan-out on release) are ported, but a damp ball does not grow while
+  pressed (swash: 2.5 to 12 cm at 2.4 cm/s in 12 classes, it takes its size at once), is not set
+  down as a packed lump (`Tools.ts` `lump`), and the grab is not a Rapier body.
+- The soft dig and pour brushes are normalised by the closed integral of the brush, exact to the
+  quadrature of `sandOpCell` (well below a per mille).

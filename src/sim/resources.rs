@@ -6,6 +6,7 @@ use super::images::{slot, GridSizes, SimImages, ORIGIN_CELLS};
 use super::params::create_params_buffer;
 use super::sand::SandResources;
 use super::sand_grid::{origin::origin_texels, TILE_BUFFER_BYTES};
+use super::sand_relief::{self, resources::ReliefResources};
 use super::water::SEA_LEVEL;
 use crate::vulkan::commands::submit_once;
 use crate::vulkan::image::ImageDesc;
@@ -23,6 +24,8 @@ pub struct SimResources {
 	pub caustics: Image,
 	pub counters: Buffer,
 	pub sand: SandResources,
+	/// The fine relief around the visitor and the transit grid of the main grid (95, 96, 160-165).
+	pub relief: ReliefResources,
 	/// Images of the simulation core (bindings 151-158).
 	pub images: SimImages,
 	/// Parameters of the simulation core (binding 150), rewritten every frame.
@@ -57,7 +60,8 @@ impl SimResources {
 			beach: super::beach::Beach::new(context, pool, resolution),
 			sand: SandResources::new(context, pool, resolution),
 			caustics: make(sizes.water, vk::Format::R16_SFLOAT),
-			images: SimImages::new(context, pool, sizes),
+			relief: ReliefResources::new(context, pool, sand_relief::texels_for(resolution), resolution),
+			images: SimImages::new(context, pool, sizes, sand_relief::texels_for(resolution) / 2),
 			params: create_params_buffer(context),
 			sand_tiles: Buffer::device_local(
 				context,
@@ -82,6 +86,7 @@ impl SimResources {
 	pub fn reset(&self, context: &VulkanContext, pool: vk::CommandPool, terrain: &[[f32; 4]]) {
 		self.initialise(context, pool, terrain);
 		self.sand.initialise(context, pool);
+		self.relief.initialise(context, pool);
 	}
 
 	fn initialise(&self, context: &VulkanContext, pool: vk::CommandPool, terrain: &[[f32; 4]]) {
@@ -134,6 +139,7 @@ impl SimResources {
 		self.sand_tiles.destroy(context);
 		self.counters.destroy(context);
 		self.sand.destroy(context);
+		self.relief.destroy(context);
 		self.beach.destroy(context);
 	}
 }

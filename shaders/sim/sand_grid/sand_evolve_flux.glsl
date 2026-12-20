@@ -128,9 +128,14 @@ float sandSlide(uint b, uint i, uint j, uint t) {
 		uint receiver = pi > pj ? j : i;
 		float pressure = abs(pi - pj);
 		if (wRoof[receiver] > 900.0) {
-			// The squeeze has to find an outlet. A blind gap between lobes has nowhere to slide to.
-			// Elsewhere, sand heaped above the angle of repose presses back until it has slid away. The
-			// remaining pressure spreads towards other exits.
+			// Where transit runs, what is pushed out onto open sand goes as transit (end of evolve).
+			ivec2 at = pCorner + ivec2(int(giver) % SAND_R, int(giver) / SAND_R);
+			if (sandOnMap(sandCellWorld(at))) {
+				return 0.0;
+			}
+			// Outside the transit map the squeeze itself has to find an outlet. A blind gap between
+			// lobes has nowhere to slide to. Elsewhere, sand heaped above the angle of repose presses
+			// back until it has slid away. The remaining pressure spreads towards other exits.
 			ivec2 to = pCorner + ivec2(int(receiver) % SAND_R, int(receiver) / SAND_R);
 			SandAround a = sandAround(to);
 			if (a.low > 1.0e8) {
@@ -160,6 +165,69 @@ float sandSlide(uint b, uint i, uint j, uint t) {
 		return 0.0;
 	}
 	return dn * (1.0 - crit / g) * rate * pPace();
+}
+
+// The way out of the print of a body that does not move over the ground, for the sand it displaces
+// below cell k: towards the neighbour below which the underside of the body lies highest, zero where
+// none lies higher. The underside of a rounded body rises towards its outline from wherever it is
+// pressed in, so this leads the shortest way out, as Sumner et al. ("Animating sand, mud, and snow",
+// 1999) move what a body displaces straight to the edge of its print. Without it the sand a body
+// pressed in left only by the squeeze between the cells below it, which spreads it like heat: below a
+// boulder two metres wide that took 5 to 15 s, and the heap beside it grew all that time.
+vec2 sandOutward(uint k) {
+	float best = wRoof[k];
+	vec2 way = vec2(0.0);
+	float x0 = wRoof[k - 1u];
+	float x1 = wRoof[k + 1u];
+	float z0 = wRoof[k - 24u];
+	float z1 = wRoof[k + 24u];
+	if (x0 > best && x0 < SAND_FROZEN) {
+		best = x0;
+		way = vec2(-1.0, 0.0);
+	}
+	if (x1 > best && x1 < SAND_FROZEN) {
+		best = x1;
+		way = vec2(1.0, 0.0);
+	}
+	if (z0 > best && z0 < SAND_FROZEN) {
+		best = z0;
+		way = vec2(0.0, -1.0);
+	}
+	if (z1 > best && z1 < SAND_FROZEN) {
+		way = vec2(0.0, 1.0);
+	}
+	return way;
+}
+
+// Does the transit `given` at p go on instead of landing here? Behind a moving body, where it would
+// fill the furrow, and below a moving one, where it is owed (negative): there it would dig the sand
+// out from under the body, the fine relief would keep to the body again and owe more.
+bool sandTravels(vec2 p, float roof, int given) {
+	if (given == 0 || roof >= SAND_FROZEN) {
+		return false;
+	}
+	if (roof > 900.0) {
+		return any(notEqual(sandOnward(p), vec2(0.0)));
+	}
+	return given < 0 && length(sandMotionAt(p)) > 0.03;
+}
+
+// What of the open cell k of height h slides off towards the body beside it in this step, by the same
+// law as sand slides on sand (sandSlide): the surface of the body counts as the neighbour's height,
+// and sand stands on it no steeper than its strength allows, so damp sand stands as a wall and dry
+// sand at its angle of repose. The sand cannot stay on the body and runs on to the lowest open
+// neighbour, as far as that lies lower.
+float sandOffFlank(uint k, SandAround a, float h) {
+	if (a.top > 1.0e8 || a.low > 1.0e8) {
+		return 0.0;
+	}
+	SandStrength force = sandUnpackStrength(wForce[k]);
+	float crit = sandFirm(force.crit) * pDx();
+	float dn = h - a.top;
+	if (dn <= crit + 2.0e-5) {
+		return 0.0;
+	}
+	return min((dn - crit) * force.rate * pPace(), max(0.5 * (h - a.low), 0.0));
 }
 
 // Sand carried by water through the face between i and its neighbour j, in metres.
@@ -193,11 +261,14 @@ float sandWash(uint i, uint j, uint axis) {
 // outline. It stays above the underside of the body and below its top, unless the sand beside it has
 // risen over the top: then it covers the stone there again and is open. Hidden, it is not booked.
 // k: place in the region, b: layer with the heights after this step, c: cell, body: see sandBodyAt,
-// h, s: height and state now.
-void sandPaint(uint k, uint b, ivec2 c, vec2 body, inout float h, inout vec4 s) {
+// h, s: height and state now. Returns the offset of the open cell nearest to it, (9, 9) where there
+// is none.
+ivec2 sandPaint(uint k, uint b, ivec2 c, vec2 body, inout float h, inout vec4 s) {
 	float sum = 0.0;
 	vec4 look = vec4(0.0);
 	float weight = 0.0;
+	float best = 0.0;
+	ivec2 nearest = ivec2(9);
 	for (int j = -2; j <= 2; j++) {
 		for (int i = -2; i <= 2; i++) {
 			uint n = uint(int(k) + j * SAND_R + i);
@@ -207,12 +278,16 @@ void sandPaint(uint k, uint b, ivec2 c, vec2 body, inout float h, inout vec4 s) 
 				sum += w * wHeight[b][n];
 				look += w * loadState(c + ivec2(i, j));
 				weight += w;
+				if (w > best) {
+					best = w;
+					nearest = ivec2(i, j);
+				}
 			}
 		}
 	}
 	if (weight <= 0.0) {
 		h = clamp(h, body.x + 0.001, body.y - SAND_HELD - 0.001);
-		return;
+		return nearest;
 	}
 	float y = sum / weight;
 	// Rounded as stored, without noise: a tile around a stone falls asleep as soon as its open sand does.
@@ -220,6 +295,7 @@ void sandPaint(uint k, uint b, ivec2 c, vec2 body, inout float h, inout vec4 s) 
 	s = vec4(sandDither(m.x, 0.5), sandDither(m.y, 0.5), sandDither(m.z, 0.5), sandDither(m.w, 0.5));
 	// 2 mm between burying and laying bare, so that a cell on the edge does not flicker.
 	h = y > body.y - SAND_HELD + 0.002 ? y : clamp(y, body.x + 0.001, body.y - SAND_HELD - 0.001);
+	return nearest;
 }
 
 #endif

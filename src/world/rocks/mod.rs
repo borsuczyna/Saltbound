@@ -6,9 +6,7 @@
 //! - `collision_shape`, `shape_noise`: the exact surfaces of the archetypes on the CPU, from which
 //!   the bodies take their colliders (`src/physics/rock_bodies.rs`),
 //! - `handling`, `interaction`: lifting, carrying and throwing with E, and the per-frame glue
-//!   between the player, the bodies and the GPU,
-//! - `sand_contact`: the old sand detail requests of the rocks, now always empty (the sim prints
-//!   rocks from their motion).
+//!   between the player, the bodies and the GPU.
 //!
 //! The GPU side lives in `src/renderer/rocks/` and `shaders/common/rock_field.glsl`.
 
@@ -18,7 +16,6 @@ pub mod handling;
 pub mod interaction;
 pub mod placement;
 pub mod sand_bed;
-pub mod sand_contact;
 pub mod shape_noise;
 
 use glam::{Quat, Vec2, Vec3};

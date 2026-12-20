@@ -9,7 +9,10 @@ use crate::cli::Args;
 use crate::input::Input;
 use crate::player::Player;
 use crate::renderer::{Feedback, FrameInput};
+use crate::sim::sand::craters::SandCrater;
+use crate::sim::sand::footsteps::Footing;
 use crate::sim::sand::pour::{self, SandPour};
+use crate::sim::sand_grid::tools::SandMound;
 use crate::sim::tools::{deposit_profile_integral, Inventory, ToolCommand, ToolMode};
 use crate::world::heightfield::HeightField;
 use crate::world::island::Island;
@@ -289,11 +292,11 @@ impl Game {
 	}
 
 	fn build_tool(&mut self, input: &Input, dt: f32, mouse_captured: bool) -> ToolCommand {
-		// ---- Sand detail: scripted close-up tool demo ----
+		// ---- Sand: scripted close-up tool demo ----
 		if let Some(command) = crate::sand_script::scripted_tool_demo(self, dt) {
 			return command;
 		}
-		// ---- /Sand detail ----
+		// ---- /Sand ----
 		// ---- Audio scenarios ----
 		if let Some(script) = self.excavation.as_mut() {
 			return script.next(&self.field, self.frame, dt);
@@ -407,8 +410,10 @@ impl Game {
 		let eye_point = Vec2::new(eye.x, eye.z);
 		let surface = self.field.water_surface_at(eye_point);
 		let underwater = surface.map_or(false, |height| eye.y < height);
-		let (player_feet, player_walking) = self.footprint_source();
-		let (rock_sand, rock_upload) = self.rock_interaction.take_frame(&self.rocks);
+		let footing = self.footing();
+		let (craters, rock_upload) = self.rock_interaction.take_frame(&self.rocks);
+		let (sand_mounds, mut sand_launches) = self.throw_out(&craters);
+		sand_launches.extend(self.take_due_pour());
 		self.rock_upload = rock_upload;
 		let probe_questions = self.rock_interaction.ask();
 		FrameInput {
@@ -430,28 +435,44 @@ impl Game {
 			hud_dim: !mouse_captured,
 			show_hud: self.environment.hud,
 			window_center: Vec2::new(self.player.feet.x, self.player.feet.z),
-			player_feet,
-			player_walking,
+			footing,
 			surface_height: surface.unwrap_or(0.0),
-			sand_pour: self.take_due_pour(),
-			rock_sand,
+			sand_launches,
+			sand_mounds,
 			probe_questions,
 		}
 	}
 
-	// ---- Sand detail: footprints ----
-	/// Feet that leave footprints and whether they walk on the ground this frame. The "walk"
-	/// script replaces the player with a virtual walker in front of the preset camera.
-	fn footprint_source(&self) -> (Vec3, bool) {
-		if self.script_tool.as_deref() == Some(crate::sand_script::WALK_SCRIPT) {
-			return crate::sand_script::scripted_walker(self);
-		}
-		let feet = self.player.feet;
-		let ground = self.field.height_at(Vec2::new(feet.x, feet.z));
-		let grounded = feet.y - ground < 0.05;
-		(feet, grounded && !self.player.fly_mode && !self.player.swimming)
+	// ---- Sand: footprints and craters ----
+	/// The feet that leave prints in the sand this frame. Standing on a stone the feet are above the
+	/// sand and print nothing. The "walk" script replaces the player with a virtual walker in front
+	/// of the preset camera.
+	fn footing(&self) -> Footing {
+		let (feet, walking) = if self.script_tool.as_deref() == Some(crate::sand_script::WALK_SCRIPT) {
+			crate::sand_script::scripted_walker(self)
+		} else {
+			let feet = self.player.feet;
+			let ground = self.field.height_at(Vec2::new(feet.x, feet.z));
+			let grounded = feet.y - ground < 0.05;
+			(feet, grounded && !self.player.fly_mode && !self.player.swimming)
+		};
+		let at = Vec2::new(feet.x, feet.z);
+		Footing { feet, walking, on_stone: false, water_depth: self.field.water_depth_at(at) }
 	}
-	// ---- /Sand detail ----
+
+	/// The sand heavy impacts throw out of their craters: hollows taken out and sand set flying.
+	fn throw_out(&self, craters: &[SandCrater]) -> (Vec<SandMound>, Vec<SandPour>) {
+		let mut mounds = Vec::new();
+		let mut launches = Vec::new();
+		for crater in craters {
+			let ahead = crater.at + Vec2::new(crater.velocity.x, crater.velocity.z).normalize_or_zero() * (1.15 * crater.radius);
+			let (hollows, launch) = crate::sim::sand::craters::throw_out(crater, self.field.height_at(ahead));
+			mounds.extend(hollows);
+			launches.push(launch);
+		}
+		(mounds, launches)
+	}
+	// ---- /Sand ----
 	/// The debug pour whose release frame has come, if any.
 	fn take_due_pour(&mut self) -> Option<SandPour> {
 		let (frame, _) = self.pending_pour?;

@@ -1,0 +1,47 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/sand/BodyMaps.ts (the `fine` and `fixedFine` maps)
+//
+// Where solid bodies touch the sand around the visitor, texel for texel like the fine relief over
+// the middle half of its window (uSimParams.relief: centre, side): r = underside of all bodies,
+// g = the undisturbed beach minus the top of the fixed ones, metres above the undisturbed beach,
+// 1000 where there is none. Fast bodies are drawn along their way (sand_body_trace.glsl). The fine
+// relief cuts its exact prints against this map (shaders/sim/sand_relief/relief_refine.comp).
+//
+// Dispatch: ceil(M / 8) squared, M = texels per side of RGBA16_BODIES_FINE.
+
+#include "sand_body_trace.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main() {
+	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 size = imageSize(iSimRgba16[RGBA16_BODIES_FINE]);
+	if (any(greaterThanEqual(texel, size))) {
+		return;
+	}
+	vec2 centre = uSimParams.relief.b.yz;
+	float side = uSimParams.relief.b.w;
+	vec2 worldXZ = centre + ((vec2(texel) + 0.5) / vec2(size) - 0.5) * side;
+	vec2 bodies = vec2(BODY_NONE);
+	if (!rockEnabled()) {
+		imageStore(iSimRgba16[RGBA16_BODIES_FINE], texel, vec4(bodies, 0.0, 0.0));
+		return;
+	}
+
+	float beach = textureLod(uSimRg32[RG32_ORIGIN], worldXZ / G.sim.x + 0.5, 0.0).x;
+	uvec2 mask = rockWorldMask(worldXZ);
+	while (any(notEqual(mask, uvec2(0u)))) {
+		int index = rockPopMask(mask);
+		float bottom = bodyUnderside(index, worldXZ, vec3(0.0));
+		if (bottom >= BODY_NONE) {
+			continue;
+		}
+		bodies.x = min(bodies.x, bottom - beach);
+		if (bodyFixed(index) && !bodyMoving(index)) {
+			bodies.y = min(bodies.y, beach - bodyTop(index, worldXZ));
+		}
+	}
+	bodies.x = min(bodies.x, bodySweptUnderside(worldXZ) - beach);
+	imageStore(iSimRgba16[RGBA16_BODIES_FINE], texel, vec4(bodies, 0.0, 0.0));
+}

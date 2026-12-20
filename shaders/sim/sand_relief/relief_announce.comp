@@ -1,0 +1,39 @@
+#version 450
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/sand/detail.wgsl (announce)
+//
+// Marks the tiles that the trail of a stone reaches. All of them are worked on in the same step, as
+// long as the water draws the trail: a tile that drew it while its neighbour did not, or did at
+// another time, would leave a step along the edge between them.
+//
+// Dispatch: one invocation per stone (uSimParams.boulders), 64 per group.
+
+#include "relief_trails.glsl"
+
+layout(local_size_x = 64) in;
+
+void main() {
+	uint id = gl_GlobalInvocationID.x;
+	if (id >= rBoulderCount()) {
+		return;
+	}
+	vec4 stone = uSimParams.boulders[id];
+	if (stone.w <= 0.0) {
+		return;
+	}
+	float side = float(SAND_RELIEF_SIDE) * rTexel();
+	ReliefTrail t = reliefTrailOf(stone);
+	if (t.rate < 0.01) {
+		return;
+	}
+	vec4 box = reliefTrailBox(t);
+	ivec2 a = ivec2(floor(box.xy / side));
+	ivec2 b = ivec2(floor(box.zw / side));
+	for (int j = a.y; j <= b.y; j++) {
+		for (int i = a.x; i <= b.x; i++) {
+			if (reliefInWindow(ivec2(i, j))) {
+				atomicOr(uRelief.marks[reliefSlotOf(ivec2(i, j))], 1u);
+			}
+		}
+	}
+}

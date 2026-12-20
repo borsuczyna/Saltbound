@@ -23,7 +23,7 @@ float shadowJitter(vec3 worldPos) {
 
 // Soft shadow factor: 1 lit, 0 occluded. Penumbra width = distance * SHADOW_PENUMBRA_ANGLE.
 // The march starts `startTravel` metres along the sun ray (a finer march may cover the start,
-// see sand_detail_surface.glsl); step lengths continue the geometric series from there.
+// see sand_relief_surface.glsl); step lengths continue the geometric series from there.
 float terrainSunShadowFrom(vec3 worldPos, vec3 normal, float startTravel) {
 	vec3 sunDirection = normalize(G.sunDir.xyz);
 	float cosToNormal = clamp(dot(sunDirection, normal), 0.05, 1.0);

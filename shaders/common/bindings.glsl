@@ -19,7 +19,7 @@ layout(set=0, binding=0, std140) uniform Globals {
     vec4 tracing;    // x = heightfield global illumination, y = optional glossy paths, z = screen-space AO, w = AO radius (m)
     vec4 rock;       // xyz = optional reference boulder centre, w = enabled
     vec4 environment; // moon power, sky intensity, swell rotation (rad), cross sea
-    vec4 detail;     // sand detail window: xy = origin in global detail texels, z = texel size (m), w = texels per side (0 = off)
+    vec4 detail;     // fine sand relief window: xy = centre (m), z = size (m), w = texels per side (0 = off)
     vec4 giNear;     // xy = world XZ corner of the near GI level, z = its extent (m), w = current history parity
     vec4 beach;      // mineral contrast, wind ripples, debris density, residual film
     vec4 simGrid;    // x = water cells per side, y = water cell size (m), z = foam drift blend, w = parity mask of the simulation images (bits)
@@ -84,24 +84,19 @@ layout(set=0, binding=82) uniform sampler2D uTaaDepth;      // copy of depth AFT
 layout(set=0, binding=83, rgba16f) uniform image2D iTaaOutput;  // sharpened resolve, copied back to scene colour
 // ---- /A5 ----
 
-// ---- Sand (90-109): high-resolution detail window, granular particles, held clumps ----
-// The detail window is a toroidal N_d x N_d grid of ABSOLUTE sand heights covering N_d/8 sim
-// cells around the player (texel = cell / 8). See shaders/common/sand_detail.glsl and
-// docs/sand_architecture.md. Every binding below is declared in one place only.
-layout(set=0, binding=90, r32f) uniform image2D iSandDetail;            // absolute sand height (m), toroidal
-layout(set=0, binding=91) uniform sampler2D uSandDetail;                // same image, linear + repeat sampler
-layout(set=0, binding=92, rgba8) uniform image2D iSandDetailAux;        // r = fresh moisture, g = compaction, b = loose, a = reserved (see sand_detail_editing.glsl)
-layout(set=0, binding=93) uniform sampler2D uSandDetailAux;             // same image, linear + repeat sampler
-layout(set=0, binding=94, rgba32f) uniform image2D iSandDetailSync;     // per window sim cell (toroidal): r = synced height, g = change, b = entered flag
-layout(set=0, binding=95, r32ui) uniform uimage2D iSandDeposit;         // detail grid, fixed point 1e-6 m of height (atomics)
-layout(set=0, binding=96, r32ui) uniform uimage2D iCoarseDeposit;       // sim grid, fixed point 1e-6 m of height (atomics), outside the window
+// ---- Sand (95-109): height changes for the fine relief, granular particles, held clumps ----
+// The fine relief around the visitor is read through shaders/common/sand_relief.glsl (bindings 160
+// and 162) and worked on by shaders/sim/sand_relief (161-165). Every binding below is declared in
+// one place only.
+// Height changes of grains and held sand, in steps of 1e-6 m over one relief texel (atomics, see
+// sand_deposit.glsl): per texel slot of the fine relief, for the exact shape it shows, and per cell
+// of the main grid, which takes them over first.
+layout(set=0, binding=95, r32i) uniform iimage2D iSandFineChange;
+layout(set=0, binding=96, r32i) uniform iimage2D iSandCellChange;
 layout(set=0, binding=100, rgba32f) uniform image2DArray iClumpSurface; // held clump surfaces (see sand_clump.glsl)
 layout(set=0, binding=101) uniform sampler2DArray uClumpSurface;
 // Storage buffers 97 (particles), 98 (particle control), 99 (clumps) and 104 (clump density grids)
 // are declared in sand_particles.glsl and sand_clump.glsl.
-// ---- Sand detail editing (102-103), see shaders/common/sand_detail_editing.glsl ----
-layout(set=0, binding=102, r32ui) uniform uimage2D iSandDetailActivity; // per 16 x 16 texel tile: frames of relaxation left (toroidal)
-// Storage buffer 103 (detail work: active tile list, stamp scratch) is declared in sand_detail_editing.glsl.
 // Particle system buffers: 106 (compaction scratch), 107 (sun-space opacity map) and 109
 // (per-particle lighting) are declared in sand_particles.glsl, 108 (surface layer grid) in
 // shaders/sim/sand_particle_layer.glsl.
