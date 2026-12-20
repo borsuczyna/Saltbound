@@ -1,6 +1,8 @@
 //! The procedural meshes of the litter, grown once from fixed seeds (so every run draws the same
 //! leaflets and sticks): one mesh per kind and variant, in the order of `litter_kinds`. They are
-//! uploaded to the GPU (`shaders/litter`, binding 198) and give the litter bodies their hulls.
+//! uploaded to the GPU (`shaders/litter`, binding 198) and give the litter bodies their shapes:
+//! sticks and branches keep the segments of their wood (capsules), everything else a convex hull.
+//! The pieces of plants that fall apart (sprigs, tufts) come from `plant_pieces`.
 
 use std::f32::consts::{PI, TAU};
 
@@ -8,35 +10,78 @@ use glam::{DVec3, Vec2, Vec3};
 
 use super::litter_kinds::{LitterKind, MESH_COUNT};
 use super::mesh_builder::{LitterVertex, MeshBuilder, Ribbon, Seeded};
+use super::plant_pieces::{sprigs, tuft, PlantPiece, PlantPieceTable};
+use crate::physics::capsule_shape::Segment;
 
 /// Seed of the litter meshes.
 const MESH_SEED: u64 = 0x5a17_b0d5;
+/// Dry wood of the fallen sticks and branches, kg/m^3.
+const DRY_WOOD: f64 = 600.0;
 
 pub struct LitterMesh {
 	pub kind: LitterKind,
 	pub variant: u32,
 	pub vertices: Vec<LitterVertex>,
-	/// x half the length, y the height, z half the width, m at scale 1.
+	/// x half the length, y the height, z half the width, m at scale 1 (from the origin: the pieces
+	/// of plants keep the foot of their plant there).
 	pub bounds: Vec3,
+	/// The wood of a stick or branch as segments in mesh coordinates, m at scale 1; empty for
+	/// everything else.
+	pub skeleton: Vec<Segment>,
+	/// kg at scale 1 when the mesh knows it (wood, pieces of plants); otherwise the kind's table.
+	pub mass: Option<f32>,
+}
+
+/// A mesh as grown, before it is placed in its frame.
+struct Grown {
+	mesh: MeshBuilder,
+	skeleton: Vec<Segment>,
+	mass: Option<f32>,
+	/// The pieces of plants stay in the frame of their plant (foot at the origin).
+	model_space: bool,
+}
+
+impl Grown {
+	fn litter(mesh: MeshBuilder) -> Self {
+		Self { mesh, skeleton: Vec::new(), mass: None, model_space: false }
+	}
+
+	fn plant(piece: PlantPiece) -> Self {
+		Self { mesh: piece.mesh, skeleton: Vec::new(), mass: Some(piece.mass), model_space: true }
+	}
 }
 
 pub struct LitterMeshes {
 	pub meshes: Vec<LitterMesh>,
+	/// Which sprigs belong to which shrub of the flora catalogue.
+	pub plants: PlantPieceTable,
 }
 
 impl LitterMeshes {
 	pub fn build() -> Self {
+		let (sprig_list, plants) = sprigs();
+		let mut sprig_pieces = sprig_list.into_iter();
 		let mut meshes = Vec::with_capacity(MESH_COUNT);
 		for kind in LitterKind::ALL {
 			for variant in 0..kind.info().variants {
 				let mut random = Seeded::new(MESH_SEED ^ ((kind as u64) << 8) ^ variant as u64);
-				let mut mesh = grow(kind, variant, &mut random);
-				mesh.centre_xz();
-				let bounds = mesh.bounds();
-				meshes.push(LitterMesh { kind, variant, vertices: mesh.vertices, bounds });
+				let mut grown = match kind {
+					LitterKind::Sprig => Grown::plant(sprig_pieces.next().expect("a sprig per variant")),
+					LitterKind::Tuft => Grown::plant(tuft(variant)),
+					_ => grow(kind, variant, &mut random),
+				};
+				if !grown.model_space {
+					let shift = grown.mesh.centre_xz().as_dvec3();
+					for segment in &mut grown.skeleton {
+						segment.from += shift;
+						segment.to += shift;
+					}
+				}
+				let bounds = grown.mesh.bounds();
+				meshes.push(LitterMesh { kind, variant, vertices: grown.mesh.vertices, bounds, skeleton: grown.skeleton, mass: grown.mass });
 			}
 		}
-		Self { meshes }
+		Self { meshes, plants }
 	}
 
 	/// The mesh of a kind and variant.
@@ -89,16 +134,17 @@ impl LitterMeshes {
 	}
 }
 
-fn grow(kind: LitterKind, variant: u32, random: &mut Seeded) -> MeshBuilder {
+fn grow(kind: LitterKind, variant: u32, random: &mut Seeded) -> Grown {
 	match kind {
-		LitterKind::Leaflet => leaflet(variant, random),
-		LitterKind::Leaf => leaf(random),
-		LitterKind::Chip => chip(random),
+		LitterKind::Leaflet => Grown::litter(leaflet(variant, random)),
+		LitterKind::Leaf => Grown::litter(leaf(random)),
+		LitterKind::Chip => Grown::litter(chip(random)),
 		LitterKind::Twig => stick(random, 0.22 + 0.06 * variant as f32, 0.0055, 5, 0.45),
-		LitterKind::Husk => husk(variant, random),
+		LitterKind::Husk => Grown::litter(husk(variant, random)),
 		LitterKind::Branch => stick(random, 0.75 + 0.2 * variant as f32, 0.022, 7, 0.8),
-		LitterKind::Frond => frond(variant, random),
-		LitterKind::Coconut => coconut(variant, random),
+		LitterKind::Frond => Grown::litter(frond(variant, random)),
+		LitterKind::Coconut => Grown::litter(coconut(variant, random)),
+		LitterKind::Sprig | LitterKind::Tuft => unreachable!("pieces of plants are grown by plant_pieces"),
 	}
 }
 
@@ -153,8 +199,42 @@ fn chip(random: &mut Seeded) -> MeshBuilder {
 	mesh
 }
 
-/// A stick: a tapering, crooked tube with cut ends, sometimes with a side shoot.
-fn stick(random: &mut Seeded, length: f32, radius: f32, sides: usize, fork_chance: f32) -> MeshBuilder {
+/// Segments of the wood along `centre(t)` for t in [from, to], `pieces` of them, with the mean
+/// radius of each; the cut ends are drawn in by their radius, so the round ends of the capsules end
+/// where the wood does.
+fn wood_segments(centre: impl Fn(f32) -> Vec3, radius: impl Fn(f32) -> f32, from: f32, to: f32, pieces: usize, cut_start: bool) -> Vec<Segment> {
+	let mut segments: Vec<Segment> = (0..pieces)
+		.map(|piece| {
+			let a = from + (to - from) * piece as f32 / pieces as f32;
+			let b = from + (to - from) * (piece + 1) as f32 / pieces as f32;
+			let mean = radius(0.5 * (a + b));
+			Segment { from: centre(a).as_dvec3(), to: centre(b).as_dvec3(), radius: mean as f64 }
+		})
+		.collect();
+	let draw_in = |point: DVec3, towards: DVec3, radius: f64| {
+		let along = towards - point;
+		let length = along.length();
+		point + along * (radius.min(0.4 * length) / length.max(1.0e-6))
+	};
+	if let Some(last) = segments.last_mut() {
+		last.to = draw_in(last.to, last.from, last.radius);
+	}
+	if cut_start {
+		if let Some(first) = segments.first_mut() {
+			first.from = draw_in(first.from, first.to, first.radius);
+		}
+	}
+	segments
+}
+
+/// Mass of dry wood along the segments, kg at scale 1.
+fn wood_mass(segments: &[Segment]) -> f32 {
+	(segments.iter().map(Segment::volume).sum::<f64>() * DRY_WOOD) as f32
+}
+
+/// A stick: a tapering, crooked tube with cut ends, sometimes with a side shoot. Its wood is three
+/// segments along the tube and one along the shoot.
+fn stick(random: &mut Seeded, length: f32, radius: f32, sides: usize, fork_chance: f32) -> Grown {
 	let crook = Vec2::new(random.signed(), random.signed()) * 0.05 * length;
 	let wiggle = random.range(0.0, TAU);
 	let centre = move |t: f32| {
@@ -163,6 +243,7 @@ fn stick(random: &mut Seeded, length: f32, radius: f32, sides: usize, fork_chanc
 	};
 	let taper = |t: f32| radius * (1.0 - 0.45 * t);
 	let mut mesh = tube(centre, taper, 12, sides);
+	let mut skeleton = wood_segments(centre, taper, 0.0, 1.0, 3, true);
 	if random.unit() < fork_chance {
 		let at = random.range(0.3, 0.65);
 		let start = centre(at);
@@ -173,9 +254,15 @@ fn stick(random: &mut Seeded, length: f32, radius: f32, sides: usize, fork_chanc
 		let shoot = move |t: f32| start + direction * (t * reach) + Vec3::Y * (0.02 * reach * t * (1.0 - t));
 		let thin = |t: f32| taper(at) * 0.55 * (1.0 - 0.5 * t);
 		mesh.append(tube(shoot, thin, 6, sides.max(4) - 1));
+		skeleton.extend(wood_segments(shoot, thin, 0.0, 1.0, 1, false));
 	}
-	mesh.rest_on(0.0);
-	mesh
+	let lift = mesh.rest_on(0.0).as_dvec3();
+	for segment in &mut skeleton {
+		segment.from += lift;
+		segment.to += lift;
+	}
+	let mass = Some(wood_mass(&skeleton));
+	Grown { mesh, skeleton, mass, model_space: false }
 }
 
 /// A tube around `centre(t)` with radius `radius(t)`, closed by flat caps.
@@ -297,10 +384,18 @@ mod tests {
 		for mesh in &meshes.meshes {
 			assert!(mesh.vertices.len() % 3 == 0 && !mesh.vertices.is_empty());
 			let lowest = mesh.vertices.iter().map(|v| v.position.y).fold(f32::INFINITY, f32::min);
-			assert!(lowest.abs() < 1.0e-5, "{:?} {} lies at {lowest}", mesh.kind, mesh.variant);
+
+			// Sprigs keep the shrub's model space: a stem may start a little below its foot.
+			if mesh.kind == LitterKind::Sprig {
+				assert!(lowest > -0.05, "sprig {} starts at {lowest}", mesh.variant);
+			} else {
+				assert!(lowest.abs() < 1.0e-5, "{:?} {} lies at {lowest}", mesh.kind, mesh.variant);
+			}
 			assert!(mesh.vertices.iter().all(|v| v.position.is_finite() && v.normal.is_finite()));
 		}
-		assert!(meshes.vertex_count() < 60_000, "{} vertices", meshes.vertex_count());
+		let scattered: usize = meshes.meshes.iter().filter(|mesh| !matches!(mesh.kind, LitterKind::Sprig | LitterKind::Tuft)).map(|mesh| mesh.vertices.len()).sum();
+		assert!(scattered < 60_000, "{scattered} vertices of scattered litter");
+		assert!(meshes.vertex_count() < 100_000, "{} vertices", meshes.vertex_count());
 	}
 
 	#[test]
@@ -320,5 +415,24 @@ mod tests {
 				assert!(shape.volume > 0.0);
 			}
 		}
+	}
+
+	#[test]
+	fn sticks_and_branches_keep_their_wood() {
+		let meshes = LitterMeshes::build();
+		for kind in [LitterKind::Twig, LitterKind::Branch] {
+			for variant in 0..kind.info().variants {
+				let mesh = meshes.mesh(kind, variant);
+				assert!(mesh.skeleton.len() >= 3, "{kind:?} {variant}");
+				// The wood lies inside the mesh: its axis no lower than its radius over the ground.
+				for segment in &mesh.skeleton {
+					assert!(segment.from.y >= segment.radius * 0.5 && segment.to.y >= segment.radius * 0.5);
+					assert!(segment.from.x.abs() <= mesh.bounds.x as f64 + 1.0e-4);
+				}
+			}
+		}
+		let branch = meshes.mesh(LitterKind::Branch, 1);
+		let mass = branch.mass.expect("wood knows its mass");
+		assert!(mass > 0.3 && mass < 1.2, "a branch of {mass} kg");
 	}
 }

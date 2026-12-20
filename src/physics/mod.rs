@@ -4,7 +4,8 @@
 //! and water known only through point and ray probes answered by the GPU (`probe_gpu`).
 //!
 //! - `engine`: the rigid body world (swash `Engine.ts`),
-//! - `rigid`, `hull`, `math`, `groups`, `rapier_glue`: bodies, their shapes and the solver glue,
+//! - `rigid`, `hull`, `capsule_shape`, `math`, `groups`, `rapier_glue`: bodies, their shapes (convex
+//!   hulls, or capsules along sticks and branches) and the solver glue,
 //! - `sand_contact`, `water_forces`, `splash`, `events`: what sand and water do to bodies,
 //! - `ground`, `lookup`, `probe_port`, `probe_gpu`: what the CPU knows about sand and water,
 //! - `carry`, `visitor`: the hands and the player's capsule,
@@ -12,6 +13,7 @@
 //! - `rock_bodies`: the rock field of the island as bodies (swash `Physics.ts`),
 //! - `obstacles`: fixed obstacles that are not rocks (palm trunks).
 
+pub mod capsule_shape;
 pub mod carry;
 pub mod engine;
 pub mod events;

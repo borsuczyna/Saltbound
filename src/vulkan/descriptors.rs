@@ -133,6 +133,9 @@ pub mod binding {
 	pub const SUN_SHADOW: u32 = 186;
 	pub const FLORA_CANOPY: u32 = 187;
 	pub const FLORA_GROUND: u32 = 188;
+	/// Shrubs and tussocks that fell apart this frame (206; 202-205 are kept for the bark textures).
+	pub const FLORA_BROKEN: u32 = 206;
+
 	// ---- Soil carried by dug sand (210-214), see docs/swash_port.md ----
 	pub const SAND_CELL_SOIL_STORE: u32 = 210;
 }
@@ -315,7 +318,7 @@ impl GlobalDescriptors {
 			add(index, Kind::STORAGE_BUFFER);
 		}
 		// ---- Vegetation ----
-		for index in [FLORA_VERTICES, FLORA_INSTANCES, FLORA_MODELS, FLORA_VISIBLE, FLORA_FRAME, FLORA_BEND, FLORA_GROUND] {
+		for index in [FLORA_VERTICES, FLORA_INSTANCES, FLORA_MODELS, FLORA_VISIBLE, FLORA_FRAME, FLORA_BEND, FLORA_GROUND, FLORA_BROKEN] {
 			add(index, Kind::STORAGE_BUFFER);
 		}
 		for index in [SUN_SHADOW, FLORA_CANOPY, BARK_ALBEDO, BARK_NORMAL, BARK_SURFACE] {
@@ -350,9 +353,15 @@ impl GlobalDescriptors {
 			let count = SET_VARIANTS as u32;
 			let pool_sizes = [
 				vk::DescriptorPoolSize::default().ty(Kind::UNIFORM_BUFFER_DYNAMIC).descriptor_count(count),
-				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 96),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 104),
-				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 52),
+				vk::DescriptorPoolSize::default()
+					.ty(Kind::COMBINED_IMAGE_SAMPLER)
+					.descriptor_count(count * descriptors_of(&layout_bindings, Kind::COMBINED_IMAGE_SAMPLER)),
+				vk::DescriptorPoolSize::default()
+					.ty(Kind::STORAGE_IMAGE)
+					.descriptor_count(count * descriptors_of(&layout_bindings, Kind::STORAGE_IMAGE)),
+				vk::DescriptorPoolSize::default()
+					.ty(Kind::STORAGE_BUFFER)
+					.descriptor_count(count * descriptors_of(&layout_bindings, Kind::STORAGE_BUFFER)),
 			];
 			let pool_info = vk::DescriptorPoolCreateInfo::default()
 				.max_sets(count)
@@ -633,6 +642,7 @@ impl GlobalDescriptors {
 			(FLORA_FRAME, &flora.frame),
 			(FLORA_BEND, &flora.bend),
 			(FLORA_GROUND, &flora.ground),
+			(FLORA_BROKEN, &flora.broken),
 		] {
 			list.push(buffer(binding, Kind::STORAGE_BUFFER, source, vk::WHOLE_SIZE));
 		}
@@ -657,4 +667,14 @@ impl GlobalDescriptors {
 			context.device.destroy_sampler(self.samplers.ocean, None);
 		}
 	}
+}
+
+/// How many descriptors of one kind the set layout holds, so the pool is sized from the layout
+/// itself and never falls behind a newly added binding.
+fn descriptors_of(bindings: &[vk::DescriptorSetLayoutBinding], kind: vk::DescriptorType) -> u32 {
+	bindings
+		.iter()
+		.filter(|binding| binding.descriptor_type == kind)
+		.map(|binding| binding.descriptor_count)
+		.sum()
 }

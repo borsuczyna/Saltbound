@@ -16,12 +16,13 @@ carry the port header; see "Flora port" in `docs/swash_port.md`.
 | `crown_base.rs` | Under the crown: a fibrous leaf sheath clasping the crown shaft below every frond (narrowing into the petiole, older ones outside, ragged lower edge) and 5 broken old frond stubs (boots) on mature palms |
 | `frond.rs` | Pinnate frond: curved rachis (elevation, droop, curl) on a stout petiole; leaflets per side scaled by the frond length, raised in a V on young fronds and let down in an inverted V on old ones, gravity hang, each folded along its midrib (two strips, own normals) at the nearest level and flat with bent normals beyond; ragged gaps, dry hanging variant |
 | `palm.rs` | Crown by golden-angle phyllotaxis (spear leaf, age-based droop and inner shade), dry fronds hanging under the crown (spread over the sand on young palms), coconut bunches, sheaths, boots and roots |
-| `shrub.rs` | Naupaka (rosettes of spoon leaves at stem tips) and sea hibiscus (side branches, heart-shaped leaves); cupped three-row leaf blades |
+| `shrub.rs` | Naupaka (rosettes of spoon leaves at stem tips) and sea hibiscus (side branches, heart-shaped leaves); cupped three-row leaf blades; `build_shrub_parts` builds the same shrub as one mesh per stem with its leaves (the pieces it falls apart into) |
 | `species.rs` | The catalogue: 4 mature palms built with different leans (0.06, 0.24, 0.42, 0.62 rad) and S bends, 2 small young palms (stem all leaf bases), 3 naupaka, 2 hibiscus, grass; detail of the 3 mesh levels |
 | `library.rs` | All models x 3 levels in one vertex and one index list (indices local to the model), plus the index pattern of the procedural tussocks |
 | `placement.rs` | Port of swash `lagoonFlora.ts`: dart throwing kind by kind (palms, young palms, hibiscus, naupaka), each with a gap within its layer, a liking of the ground and a scale spread |
 | `grass.rs` | Tussocks on a jittered grid where grass likes it: under the grove, on the dunes behind the beach, in clumps |
 | `colliders.rs` | Trunk capsules (3 per mature palm along the curved axis) |
+| `broken.rs` | Shrubs and tussocks that fell apart, as read back from the GPU (binding 206) |
 
 Mature palm LOD0 is about 58-63k triangles (25-27 green and 4-6 dry fronds of ~53 folded leaflets a
 side, 1.05 m long and 5.8 cm wide at the longest; trunk, roots and sheaths ~6k), LOD1 ~7.5k (26
@@ -63,9 +64,10 @@ Bindings (see `shaders/common/bindings.glsl`):
 | 185 | bend field, 128 x 128 cells of 25 cm around the camera, toroidal; two springs per cell (wind, feet and rocks; the swash) |
 | 186 | `uSunShadow`, the sun shadow map (D16, layer 0 plants, layer 1 rocks) |
 | 187 | `uFloraCanopy`, canopy cover and heights over the domain (RGBA8 256^2) |
-| 188 | how each plant stands on the ground (`flora_ground.glsl`): foot now, rooted or uprooted, toppling direction, angle and rate, fall velocity |
+| 188 | how each plant stands on the ground (`flora_ground.glsl`): foot now, rooted, uprooted or fallen apart, toppling direction, angle and rate, fall velocity |
 | 189 | free (impostors) |
 | 202-204 | the palm bark scan (`flora_bark_textures.glsl`, `src/renderer/flora/bark_textures.rs`): BC3 sRGB colour + height, BC5 normal, BC5 roughness + occlusion, one-layer arrays with mips; 205 reserved |
+| 206 | shrubs and tussocks that fell apart this frame (`flora_broken.glsl`), read back by the CPU |
 
 Per frame, before the simulation (`FloraRenderer::record_prepare`):
 
@@ -74,8 +76,9 @@ Per frame, before the simulation (`FloraRenderer::record_prepare`):
    driven by the wind with gust patches running downwind, pushed aside by the player's feet and by
    rocks lying in or rolling through the grass; and a second spring for the drag of the swash and
    the waves (see Interaction);
-3. `flora_ground.comp`, one thread per instance: low plants settle with the sand or are uprooted
-   and topple (see Interaction);
+3. `flora_ground.comp`, one thread per instance: low plants settle with the sand, are uprooted
+   and topple, or fall apart and are reported (see Interaction); the list of binding 206 is cleared
+   before it and copied to the frame slot's host buffer after it;
 4. `flora_cull.comp`, one thread per instance (at its current foot and tilt): frustum, draw distance with a dithered fade,
    level by distance / level height (switches at 2.4 and 6.5, swash `Flora.ts`, scaled by the detail
    setting; palms count half their height, so their folded leaflets end at ~20 m on Ultra and the
@@ -167,8 +170,9 @@ comparisons (about 3 texels of penumbra); beyond the map the canopy map stands i
 ## Interaction
 
 - Grass and shrubs lean away from the player's feet and from rocks (bend field), and spring back.
-- Roots hold the sand: no tool digs under a palm, a young palm or a shrub, and the sand there does
-  not slide or wash away (root plates, see "Tools, prints and wash" in `docs/sand_architecture.md`).
+- Roots hold the sand: no tool digs under a palm or a young palm (they are trees), and the sand
+  there does not slide or wash away (root plates, see "Tools, prints and wash" in
+  `docs/sand_architecture.md`). Shrubs and grass have no root plate: the hands dig under them.
 - **Water**: the second spring of every bend cell follows the drag of the swash and the waves,
   `2.4 * D / (D + 0.06)` along the flow with `D = min(depth, 0.45 m) * speed^2` (water state of the
   simulation: `simWaterDepth`, `simFlow`): about 1 rad of lean in 5 cm of water at 1 m/s, grass laid
@@ -189,8 +193,26 @@ comparisons (about 3 texels of penumbra); beyond the map the canopy map stands i
   against the wall of the hole, at most 1.35-1.5 rad. It stays there; sand poured over it buries it.
   A lying plant no longer sways or bends, its leaves stir at 12 % of the wind. The state lives on the
   GPU only (no bodies); a new planting resets it. Mature palms never move.
-- Uprooted plants do not collide with the player, rocks or litter, and the canopy map keeps them
-  standing (it only darkens the ground far away).
+- **Falling apart**: a shrub or grass tussock within 40 m of the camera does not topple whole when it
+  is dug out. `flora_ground.comp` marks it fallen apart (state 3: the cull skips it, so it leaves the
+  view and the shadow map) and appends it to the list of binding 206 (16 a frame; one that finds no
+  slot stays rooted and asks again next frame), which the CPU reads back two frames later
+  (`src/renderer/flora/broken.rs`, `world::flora::broken`). The ground cover makes its pieces bodies
+  (`src/world/ground_cover/plant_debris.rs`): every stem of a shrub with its leaves is a sprig built
+  by the flora generator itself (`build_shrub_parts` at a level between the near and middle mesh:
+  59 sprigs for the 5 shrub models, a hibiscus side branch is a sprig of its own, in model space, so
+  each starts exactly where its stem stood), a tussock falls into three tufts of 8-11 marram blades.
+  Each piece weighs its green wood (800 kg/m^3) and its leaves (0.25 kg/m^2), a tuft 15 g; they are
+  nudged apart (0.35 m/s outwards, 0.2 m/s towards the hole, tipping outwards at 1.6 rad/s), fall
+  into the hole, tumble and come to rest on the sand, float and drift in the swash, are kicked aside
+  by the player and can be picked up and thrown. Pieces pass through each other (their own collision
+  group), so the entangled stems of one shrub never push each other apart. At most 96 move at a time;
+  the one that rested longest is then frozen where it lies (320 frozen pieces at most, the oldest go
+  first). Drawn by the litter renderer (kinds 8 and 9, green leaves and stems, green and straw
+  blades). Farther than 40 m (where only the water could dig) plants still topple whole on the GPU.
+- Uprooted (toppled) plants do not collide with the player, rocks or litter, and the canopy map keeps
+  them standing (it only darkens the ground far away); the canopy map also keeps plants that fell
+  apart.
 - Palm trunks are fixed capsules in the physics world (`src/physics/obstacles.rs`,
   `RockBodies::set_obstacles`, group `FIXED_BODY`): the player walks round them, thrown rocks
   bounce off.
@@ -228,5 +250,7 @@ detail setting (or `level_height` in `gpu_layout.rs`) is the lever if the grove 
   ghost slightly.
 - The bend field only covers 32 m around the camera (so does the drag of the swash); palms
   themselves do not bend away from rocks, and rocks do not uproot plants.
-- Uprooted plants topple about their foot, which stays where it grew (it only drops): they do not
-  slide down the wall of a hole, roll, float off in the swash or collide with bodies.
+- Toppled plants (young palms, and shrubs or tussocks beyond 40 m) turn about their foot, which
+  stays where it grew (it only drops): they do not slide down the wall of a hole, roll, float off in
+  the swash or collide with bodies. Pieces of plants that fell apart do not cast sun shadows and do not
+  collide with each other or with lying branches.

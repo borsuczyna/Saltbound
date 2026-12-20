@@ -1,0 +1,38 @@
+#version 450
+// Branches lying near the player become bodies: every branch of the large scatter grid within
+// LITTER_WAKE_REACH of the eye that was not taken yet is reported with its pose on the ground, as
+// litter_cull draws it. The CPU (src/world/ground_cover/branch_field.rs) lays a resting body there,
+// takes the item from the scatter and draws it as a loose piece from then on; farther away it hands
+// unmoved branches back to the scatter. At most LITTER_WAKE_SLOTS a frame: the rest are reported
+// again next frame.
+//
+// p0.x = cells per side. Dispatch: ceil(side^2 / 64).
+
+#include "litter_place.glsl"
+
+layout(local_size_x = 64) in;
+
+void main() {
+	int side = int(pc.p0.x + 0.5);
+	uint index = gl_GlobalInvocationID.x;
+	if (index >= uint(side * side) || groundLitterDensity() <= 0.0) {
+		return;
+	}
+	vec2 eye = uGround.pickEye.xz;
+	ivec2 cell = ivec2(floor(eye / LITTER_CELL_2)) + ivec2(int(index) % side, int(index) / side) - side / 2;
+	LitterItem item;
+	if (!litterItem(2, cell, item) || item.kind != LITTER_BRANCH || distance(item.xz, eye) > LITTER_WAKE_REACH) {
+		return;
+	}
+	LitterPose pose;
+	if (litterTaken(item.key) || !litterPlace(item, pose)) {
+		return;
+	}
+	uint slot = atomicAdd(uLitterDraw.woken[0], 1u);
+	if (slot >= LITTER_WAKE_SLOTS) {
+		return;
+	}
+	uLitterDraw.wokenPieces[slot * 3u] = pose.a;
+	uLitterDraw.wokenPieces[slot * 3u + 1u] = pose.q;
+	uLitterDraw.wokenPieces[slot * 3u + 2u] = vec4(float(item.kind), float(item.variant), uintBitsToFloat(item.key), 1.0);
+}

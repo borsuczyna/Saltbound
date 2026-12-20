@@ -22,14 +22,21 @@ layout(set=0, binding=195, rg16f) uniform image2D iLitterWash;
 #define LITTER_INSTANCE_VEC4 4u
 // Pieces whose ground was dug away, reported per frame at most (litter_support.glsl).
 #define LITTER_FALL_SLOTS 8u
+// Branches near the player that are not bodies yet, reported per frame at most (litter_wake.comp),
+// and how near (m); mirrors src/world/ground_cover/branch_field.rs.
+#define LITTER_WAKE_SLOTS 24u
+#define LITTER_WAKE_REACH 25.0
 
-// Written by the litter passes, read by the indirect draws and the CPU (pick answer, fallen pieces).
+// Written by the litter passes, read by the indirect draws and the CPU (pick answer, fallen pieces,
+// branches to wake).
 layout(std430, set=0, binding=197) buffer LitterDraw {
 	uvec4 args[LITTER_MESH_COUNT]; // VkDrawIndirectCommand per mesh
 	uint drift[4];                 // x litter washed off (1e-4 items), y taken up by the wrack this frame
 	vec4 pick[4];                  // litter_pick: (position, scale), rotation, (kind, variant, key bits, found), (distance)
 	uint fallen[4];                // x pieces that lost their ground this frame (zeroed before the cull)
 	vec4 fallenPieces[LITTER_FALL_SLOTS * 3u]; // per piece: (mesh origin, scale), rotation, (kind, variant, key bits, 1)
+	uint woken[4];                 // x branches near the player found this frame (zeroed before the wake)
+	vec4 wokenPieces[LITTER_WAKE_SLOTS * 3u]; // per branch: as fallenPieces
 	vec4 instances[];              // LITTER_INSTANCE_VEC4 per drawn item, LITTER_MAX_PER_MESH per mesh
 } uLitterDraw;
 

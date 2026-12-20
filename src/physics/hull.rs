@@ -25,7 +25,18 @@ impl ContactPoints {
 	}
 }
 
-/// A convex body: vertices relative to its centre of mass, metres.
+/// A capsule of a body made of capsules (`capsule_shape`): its axis relative to the centre of mass,
+/// metres.
+#[derive(Clone, Copy, Debug)]
+pub struct CapsulePart {
+	pub from: DVec3,
+	pub to: DVec3,
+	pub radius: f64,
+}
+
+/// A convex body: vertices relative to its centre of mass, metres. A body made of capsules keeps a
+/// closed (not convex) mesh of prisms around them here, for the sand, the water and its mass, and
+/// collides as the capsules.
 #[derive(Clone)]
 pub struct BodyShape {
 	pub vertices: Vec<DVec3>,
@@ -42,6 +53,9 @@ pub struct BodyShape {
 	/// Radius of the sphere with the same volume.
 	pub mean_radius: f64,
 	pub contact: ContactPoints,
+	/// The capsules the solver collides instead of the convex hull of `vertices`; empty for a
+	/// convex body.
+	pub capsules: Vec<CapsulePart>,
 }
 
 /// Evenly spread directions (Fibonacci spiral).
@@ -123,8 +137,9 @@ pub fn mass_of(vertices: &[DVec3], indices: &[[u32; 3]]) -> MassOf {
 	MassOf { volume, com: c + origin, inertia }
 }
 
-/// Builds the shape from hull vertices and outward triangles. `grow` scales it about its
-/// centre, which gives back the volume lost by thinning out vertices.
+/// Builds the shape from hull vertices and outward triangles (any closed mesh: every triangle
+/// outward). `grow` scales it about its centre, which gives back the volume lost by thinning out
+/// vertices.
 pub fn hull_shape(vertices: &[DVec3], triangles: &[[u32; 3]], grow: f64) -> BodyShape {
 	let mut indices = triangles.to_vec();
 	let mut mass = mass_of(vertices, &indices);
@@ -190,6 +205,7 @@ pub fn hull_shape(vertices: &[DVec3], triangles: &[[u32; 3]], grow: f64) -> Body
 		radius,
 		mean_radius,
 		contact,
+		capsules: Vec::new(),
 	}
 }
 

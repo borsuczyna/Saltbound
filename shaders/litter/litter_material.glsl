@@ -1,5 +1,6 @@
 // Colours and roughness of the litter: dry palm leaflets and fronds bleached to straw and grey, dead
-// broad leaves, weathered wood and bark, coconut husk fibre and the nut. Wet litter is darker and
+// broad leaves, weathered wood and bark, coconut husk fibre and the nut, and the green pieces of
+// shrubs and grass tussocks that fell apart. Wet litter is darker and
 // glossier. Procedural from the mesh uv (u along the piece, v across or around it); the leaves take
 // their colour and mottling from the leaf litter scan of the forest floor (floor_textures.glsl), so the
 // pieces lying on the ground match the litter photographed into it. Fragment stage only.
@@ -54,6 +55,30 @@ LitterMaterial litterMaterial(uint kind, vec2 uv, vec3 world, float wet, float s
 		float fibre = 0.5 + 0.5 * sin(uv.x * 140.0 + 4.0 * fine);
 		m.albedo = mix(vec3(0.33, 0.21, 0.11), vec3(0.47, 0.34, 0.20), 0.5 * fibre) * exp(0.12 * n);
 		m.roughness = 0.9;
+	} else if (kind == LITTER_SPRIG) {
+		// A green stem of a shrub that fell apart, with its waxy leaves (as flora_leaf.glsl draws
+		// them on the living shrub): v beyond 2 is across a leaf, below it round the stem.
+		if (uv.y > 1.5) {
+			float d = clamp(abs(uv.y - 2.5) * 2.0, 0.0, 1.0);
+			float midrib = 1.0 - smoothstep(0.0, 0.07, d);
+			vec3 top = mix(vec3(0.055, 0.15, 0.026), vec3(0.09, 0.19, 0.035), 0.4 * uv.x + 0.3 * seed);
+			m.albedo = mix(top, vec3(0.2, 0.26, 0.09), 0.5 * midrib) * exp(0.08 * n);
+			m.roughness = 0.35;
+			m.translucency = 0.35;
+		} else {
+			m.albedo = mix(vec3(0.24, 0.19, 0.13), vec3(0.30, 0.27, 0.16), uv.x) * exp(0.1 * n);
+			m.roughness = 0.75;
+		}
+	} else if (kind == LITTER_TUFT) {
+		// Marram blades of a tussock that fell apart: green with straw tips, dead ones straw
+		// throughout, sandy at the foot (flora_grass_blade.glsl). v is the seed of the blade.
+		vec3 green = mix(vec3(0.075, 0.15, 0.035), vec3(0.13, 0.2, 0.05), fract(uv.y * 7.31));
+		vec3 straw = mix(vec3(0.36, 0.31, 0.19), vec3(0.45, 0.39, 0.25), fract(uv.y * 3.17));
+		float dryTip = smoothstep(0.7, 1.0, uv.x) * (0.25 + 0.6 * fract(uv.y * 5.71));
+		m.albedo = mix(green, straw, uv.y < 0.2 ? 1.0 : dryTip);
+		m.albedo = mix(m.albedo, vec3(0.38, 0.32, 0.22), 1.0 - smoothstep(0.0, 0.12, uv.x));
+		m.roughness = 0.5;
+		m.translucency = 0.3;
 	} else if (kind == LITTER_COCONUT) {
 		// Dry nut in its husk: brown with grey weathered patches and fibre streaks.
 		float streak = 0.5 + 0.5 * sin(uv.y * 90.0 + 3.0 * fine);

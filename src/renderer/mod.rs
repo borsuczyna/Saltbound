@@ -114,6 +114,8 @@ pub struct Feedback {
 	pub probe_answers: Option<crate::physics::probe_port::ProbeAnswers>,
 	/// Ground cover: the litter under the reticle, from a finished frame.
 	pub litter_pick: Option<crate::world::ground_cover::pick::PickAnswer>,
+	/// Vegetation: shrubs and tussocks dug out near the camera that fell apart, from a finished frame.
+	pub broken_plants: Vec<crate::world::flora::broken::BrokenPlant>,
 }
 
 pub struct Renderer {

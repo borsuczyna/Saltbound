@@ -131,7 +131,9 @@ volume as grains. `RockSandFrame` and `src/world/rocks/sand_contact.rs` are gone
   (`sandHandOverTile`, `RG32_HIDDEN`).
 - `R32_ROOTS` (r32f slot 7, 1024^2, 16 cm): hold of the roots of the trees on the sand, 0..1, drawn on
   the CPU at every planting (`sand_grid::roots`, `shaders/common/sand_roots.glsl`): no tool digs
-  there and the sand stands (see "Tools, prints and wash" in `docs/sand_architecture.md`).
+  there and the sand stands (see "Tools, prints and wash" in `docs/sand_architecture.md`). Only
+  palms and young palms have root plates; shrubs and grass hold nothing, so the hands dig under
+  them and they fall apart (see "Plants that fall apart" below).
 - `RG32_HIDDEN` (rg32f, sampled slot 4, storage slot 9): what the tools (r) and the slide (g) did to
   each awake cell in this step, which the relief replaces by the exact shape.
 - `RGBA16_BODIES_FINE` (slot 14): r undersides of all bodies, g the tops of fixed ones below the
@@ -259,7 +261,7 @@ plants and bodies.
 | 194 | `uLitterWash` | RG16F 512^2, sampled: washed share, wrack | litter_wash | litter scatter, terrain patches |
 | 195 | `iLitterWash` | storage view of 194 | litter_wash | |
 | 196 | `GroundParams` | SSBO, `vkCmdUpdateBuffer` at the start of every frame: settings, clock, pick ray, loose pieces, taken items | CPU | all of the above |
-| 197 | `LitterDraw` | SSBO + indirect: 26 draw commands, drift counters, pick answer, pieces whose ground was dug away (8 a frame), instances (4 vec4 each) | litter_cull, litter_settle, litter_pick, litter_wash | litter.vert, CPU (pick and fallen pieces readback) |
+| 197 | `LitterDraw` | SSBO + indirect: 89 draw commands, drift counters, pick answer, pieces whose ground was dug away (8 a frame), branches near the player that are not bodies yet (24 a frame), instances (4 vec4 each) | litter_cull, litter_settle, litter_pick, litter_wash, litter_wake | litter.vert, CPU (pick, fallen pieces and branches readback) |
 | 198 | `LitterMeshes` | SSBO, static: mesh table, bounds, vertices | CPU (once) | litter passes |
 | 199 | `uFloorAlbedo` | BC3 sRGB 2D array 2048^2 x 3 with mips: colour, height of the forest floor scans | CPU (once, `FloorTextures::new`) | soil material, litter.frag |
 | 200 | `uFloorNormal` | BC5 2D array, same size: tangent normal x, y | CPU (once) | soil material |
@@ -332,3 +334,29 @@ proportions follow swash's `manifest.json`.
 Shaders that already trace the rocks (terrain, rocks, water glitter, clumps, sand particles, GI
 radiance, path tracing) call `sunShadowPlants`; everything else calls `sunShadowVisibility`, which
 adds the rock layer of the shadow map.
+
+### Plants that fall apart, branches as bodies
+
+- **Binding 206 `FloraBroken`** (flora, `shaders/flora/flora_broken.glsl`, `src/renderer/flora/broken.rs`):
+  SSBO of a count and 16 entries of four vec4 (foot now + scale, rotation, model + seed + instance,
+  direction towards the hole). `flora_ground.comp` appends every shrub or grass tussock within 40 m
+  of the camera whose ground was dug away (state 3 in binding 188: no longer drawn); the count is
+  cleared before the ground pass and the list copied to a host buffer per frame slot, read after the
+  slot's fence (`Feedback::broken_plants`). 202-205 stay free for the bark textures; 207+ are free.
+- The ground cover turns each entry into bodies (`src/world/ground_cover/plant_debris.rs`): a sprig
+  per stem of a shrub with its leaves (the flora generator's own geometry, `shrub::build_shrub_parts`,
+  litter kind 8, 59 variants in model space) or three tufts of blades per tussock (kind 9). They are
+  light bodies in the rock solver in their own collision group (`groups::DEBRIS_BODY`: they meet
+  rocks, palm trunks, the player and held bodies, not each other or other light litter), at most 96
+  moving; the one that rested longest is frozen into a loose piece (320 at most).
+- **Branches** of the scatter within 25 m of the eye are reported by `litter_wake.comp` (binding 197,
+  `woken`) and become resting bodies where they are drawn (`src/world/ground_cover/branch_field.rs`):
+  a compound of capsules along the wood (`physics::capsule_shape`; a closed mesh of prisms of the same
+  cross-section serves the sand contact, the water forces and the inertia), the mass of dry wood
+  (600 kg/m^3), group `LIGHT_BODY` (kicked aside by the player, struck by rocks, colliding with each
+  other). They sleep until touched, undermined (`check_sleeper` counts every supporting point of a body
+  laid down asleep) or pulled by the water; beyond 32 m a resting branch leaves the solver and goes
+  back to the scatter when it never moved (`TakenItems::remove`), else stays a loose piece and gets its
+  body back near the player. At most 160 branch bodies.
+- `GroundParams.dynamicItems` holds 768 pieces (the nearest to the eye): bodies and frozen pieces of
+  all three pools.

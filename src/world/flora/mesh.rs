@@ -94,6 +94,22 @@ impl FloraVertex {
 	pub fn position(&self) -> Vec3 {
 		Vec3::from_array(self.position)
 	}
+
+	/// The unit normal as packed (snorm8).
+	pub fn normal(&self) -> Vec3 {
+		let component = |shift: u32| ((self.normal_material >> shift) & 0xff) as u8 as i8 as f32 / 127.0;
+		Vec3::new(component(0), component(8), component(16)).normalize_or(Vec3::Y)
+	}
+
+	/// The material id (`Material as u8`).
+	pub fn material_id(&self) -> u8 {
+		(self.normal_material >> 24) as u8
+	}
+
+	/// The coordinate across the part, 0..1.
+	pub fn across(&self) -> f32 {
+		(self.across_occlusion & 0xffff) as f32 / 65535.0
+	}
 }
 
 /// Vertices and triangles of one level of detail of one plant, indices local to it.

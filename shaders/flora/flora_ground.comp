@@ -5,12 +5,15 @@
 // reach, it is uprooted: it drops onto the sand left under it and topples about its foot, towards
 // the hole, until its bulk rests on the ground or against the wall of the hole, and stays there.
 // The toppling is a rod falling about its foot (angular acceleration 1.5 g sin(angle) / length)
-// with the drag of the foliage.
+// with the drag of the foliage. Shrubs and grass tussocks near the camera fall apart instead: they
+// are reported to the CPU (flora_broken.glsl), which turns their stems and clumps of blades into
+// bodies, and are no longer drawn.
 //
 // Dispatch: ceil(instances / 64).
 
 #define FLORA_GROUND_WRITER
 #include "flora_ground.glsl"
+#include "flora_broken.glsl"
 #include "sim_images.glsl"
 
 layout(local_size_x = 64) in;
@@ -21,6 +24,9 @@ const int RING_SAMPLES = 8;
 const float SETTLING = 0.5;
 // The foot sits this far in the sand it rests on (m at scale 1).
 const float FOOT_SINK = 0.02;
+// Dug out within this distance of the camera (m), shrubs and tussocks fall apart into bodies;
+// farther away they topple whole, which costs nothing on the CPU.
+const float BREAK_REACH = 40.0;
 
 // How a kind of plant holds on to the ground and how it lies once uprooted (m at scale 1).
 struct PlantHold {
@@ -77,7 +83,28 @@ bool restsOnGround(vec3 pivot, vec2 direction, float angle, PlantHold hold) {
 	return bulk.y < groundHeight(bulk.xz) + hold.clearance;
 }
 
-void updateRooted(inout FloraGround ground, FloraInstance instance, PlantHold hold, float scale, float dt) {
+// Does a plant of this kind fall apart into pieces when it is dug out here?
+bool fallsApart(uint kind, FloraInstance instance) {
+	bool low = kind == FLORA_KIND_SHRUB || kind == FLORA_KIND_GRASS;
+	return low && distance(instance.positionScale.xyz, floraFrame.view.xyz) < BREAK_REACH;
+}
+
+// Hands the plant to the CPU, which lets it fall apart. False when this frame's slots are taken: it
+// stays rooted and asks again next frame.
+bool reportBroken(uint index, FloraInstance instance, FloraGround ground, vec2 towards) {
+	uint slot = atomicAdd(floraBrokenCount.x, 1u);
+	if (slot >= FLORA_BROKEN_SLOTS) {
+		return false;
+	}
+	uint base = slot * FLORA_BROKEN_VEC4;
+	floraBroken[base] = vec4(ground.pivot.xyz, instance.positionScale.w);
+	floraBroken[base + 1u] = instance.rotation;
+	floraBroken[base + 2u] = vec4(float(instance.info.x), uintBitsToFloat(instance.info.y), float(index), 1.0);
+	floraBroken[base + 3u] = vec4(towards, 0.0, 0.0);
+	return true;
+}
+
+void updateRooted(inout FloraGround ground, uint index, uint kind, FloraInstance instance, PlantHold hold, float scale, float dt) {
 	vec2 foot = instance.positionScale.xz;
 	float sand;
 	float lowered = sandLowered(foot, sand) - ground.motion.z;
@@ -104,6 +131,12 @@ void updateRooted(inout FloraGround ground, FloraInstance instance, PlantHold ho
 	// Dug out: it falls into the hole, or to a side of its own if the hole is all round it.
 	float spread = length(towards);
 	vec2 direction = spread > 0.01 * scale ? towards / spread : vec2(cos(turn * 3.0), sin(turn * 3.0));
+	if (fallsApart(kind, instance)) {
+		if (reportBroken(index, instance, ground, direction)) {
+			ground.pivot.w = FLORA_GROUND_BROKEN;
+		}
+		return;
+	}
 	ground.pivot.w = FLORA_GROUND_UPROOTED;
 	ground.topple = vec4(direction, 0.06, 0.5);
 	ground.motion = vec4(0.0, 0.0, ground.motion.z, 0.0);
@@ -148,7 +181,7 @@ void main() {
 	FloraInstance instance = floraInstances[index];
 	FloraModel model = floraModels[instance.info.x];
 	uint kind = model.info.x;
-	if (kind == FLORA_KIND_PALM) {
+	if (kind == FLORA_KIND_PALM || floraGroundBroken(index)) {
 		return;
 	}
 
@@ -167,7 +200,7 @@ void main() {
 
 	float dt = clamp(floraFrame.clock.y, 0.0, 0.05);
 	if (ground.pivot.w < FLORA_GROUND_ROOTED + 0.5) {
-		updateRooted(ground, instance, hold, scale, dt);
+		updateRooted(ground, index, kind, instance, hold, scale, dt);
 	}
 	// Two half steps keep the fall and the toppling stable at the longest frame.
 	if (ground.pivot.w > FLORA_GROUND_ROOTED + 0.5) {

@@ -13,7 +13,7 @@ layout(set=0, binding=190) uniform sampler2D uGroundMap;
 layout(set=0, binding=191) uniform sampler2D uLitterMap;
 
 #define GROUND_SOIL_DEPTH_RANGE 0.5
-#define GROUND_DYNAMIC_ITEMS 256
+#define GROUND_DYNAMIC_ITEMS 768
 #define GROUND_TAKEN_SLOTS 4096
 #define GROUND_FLOOR_LAYERS 3
 
@@ -27,8 +27,10 @@ layout(std430, set=0, binding=196) readonly buffer GroundParams {
 	// Per scan (src/renderer/litter/floor): (mean linear colour, mean height),
 	// (mean roughness, mean occlusion, metres per repeat, metres of relief).
 	vec4 floorLayers[GROUND_FLOOR_LAYERS * 2];
-	// Litter that left the ground: bodies and the pieces that rest again. Three vec4 per item:
-	// (position of the mesh origin, scale), rotation quaternion, (kind, variant, wetness, seed).
+	// Litter that left the ground: bodies (branches near the player, pieces of plants that fell
+	// apart, what the hands took) and the pieces that rest again, the nearest to the eye first. Three
+	// vec4 per item: (position of the mesh origin, scale), rotation quaternion, (kind, variant,
+	// wetness, seed).
 	vec4 dynamicItems[GROUND_DYNAMIC_ITEMS * 3];
 	// Keys of the items taken from the ground (open addressing, 0 = empty), see litterTaken.
 	uint taken[GROUND_TAKEN_SLOTS];

@@ -4,9 +4,13 @@
 // and topple over about their foot until they lie on the ground. Mature palms keep their planted foot
 // (digging under trunks is blocked by the sand tools).
 //
+// Shrubs and tussocks near the camera do not topple whole: dug out, they fall apart into pieces that
+// the CPU makes bodies of (flora_broken.glsl), and the instance is no longer drawn.
+//
 // Entry per instance: pivot = (where the foot is now, state), topple = (direction it falls towards
 // (xz, unit), angle from the vertical, angular rate), motion = (vertical velocity, seconds since it
-// was uprooted, unused, unused). State 0: not seen yet (the planted foot), 1 rooted, 2 uprooted.
+// was uprooted, unused, unused). State 0: not seen yet (the planted foot), 1 rooted, 2 uprooted,
+// 3 fallen apart (hidden).
 #ifndef FLORA_GROUND_GLSL
 #define FLORA_GROUND_GLSL
 
@@ -15,6 +19,7 @@
 #define FLORA_GROUND_UNSEEN 0.0
 #define FLORA_GROUND_ROOTED 1.0
 #define FLORA_GROUND_UPROOTED 2.0
+#define FLORA_GROUND_BROKEN 3.0
 
 struct FloraGround {
 	vec4 pivot;
@@ -29,6 +34,11 @@ layout(std430, set=0, binding=188) readonly buffer FloraGroundBuffer {
 #endif
 	FloraGround floraGround[];
 };
+
+// Did the instance fall apart into pieces (it is not drawn any more)?
+bool floraGroundBroken(uint index) {
+	return floraGround[index].pivot.w > FLORA_GROUND_BROKEN - 0.5;
+}
 
 // Where an instance stands now and how it is tipped over.
 struct FloraPose {

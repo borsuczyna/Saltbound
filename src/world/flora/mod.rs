@@ -4,10 +4,12 @@
 //! - `trunk`, `roots`, `crown_base`, `frond`, `palm`, `shrub`: the seeded generators behind them
 //!   (`mesh`, `random`);
 //! - `library`: every model at every level in one vertex/index list for the renderer;
-//! - `placement`, `grass`, `colliders`: where they grow on an island, and the trunks' colliders.
+//! - `placement`, `grass`, `colliders`: where they grow on an island, and the trunks' colliders;
+//! - `broken`: shrubs and tussocks that were dug out and fell apart (read back from the GPU).
 //!
 //! Rendering lives in src/renderer/flora and shaders/flora; docs/flora.md has the overview.
 
+pub mod broken;
 pub mod colliders;
 pub mod crown_base;
 pub mod frond;
