@@ -3,7 +3,7 @@
 // Local world-space secondary paths. All surfaces use the live simulation
 // textures, so excavations do not need an acceleration structure rebuild.
 #include "atmosphere.glsl"
-#include "handful.glsl"
+#include "sand_clump.glsl"
 #include "pbr.glsl"
 #include "sand_noise.glsl"
 
@@ -45,9 +45,9 @@ vec3 ptHeightNormal(vec2 uv, bool water) {
 PathHit ptIntersect(vec3 o, vec3 d, bool water) {
 	PathHit h = PathHit(PT_LIMIT, PT_SKY, vec3(0));
 	ptRock(h,o,d);
-	for (int i=0; i<4; ++i) {
-		vec4 bound = hand.bounds[i];
-		if (bound.w > 0.0) ptEllipsoid(h,o,d,bound.xyz,vec3(bound.w),PT_SAND);
+	for (int i=0; i<SAND_CLUMP_CAPACITY; ++i) {
+		SandClump clump = sandClumps.clump[i];
+		if (sandClumpHeld(clump)) ptEllipsoid(h,o,d,sandClumpProxyCentre(clump),sandClumpProxyRadii(clump),PT_SAND);
 	}
 	float prev = 0.0;
 	float t = 0.035;
@@ -86,7 +86,7 @@ vec3 ptStoneColor(vec3 p) {
 // Next-event estimation of the sun at secondary hits. Short heightfield
 // shadow test; distant occlusion of the sky uses the final diffuse sample.
 float ptSunVisibility(vec3 o, vec3 d) {
-	float visibility = ptRockVisibility(o,d)*scoopVisibility(o,d);
+	float visibility = ptRockVisibility(o,d)*sandClumpSunVisibility(o,d);
 	if (visibility <= 0.0) return 0.0;
 	float t = 0.09;
 	for (int i=0;i<13;++i) {

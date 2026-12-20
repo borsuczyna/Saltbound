@@ -62,19 +62,19 @@ pub fn scripted_tool_demo(game: &mut Game, dt: f32) -> Option<ToolCommand> {
 	let frame = game.frame;
 
 	if within(frame, DEMO_DIG_FRAMES) {
-		return Some(ToolCommand { mode: ToolMode::Dig, center: aim, radius: 0.28, amount: 1.6 * step, direction: Vec2::ZERO });
+		return Some(ToolCommand { mode: ToolMode::Dig, center: aim, radius: 0.28, amount: 1.6 * step, direction: Vec2::ZERO, ..ToolCommand::NONE });
 	}
 	if within(frame, DEMO_DEPOSIT_FRAMES) && game.inventory.carried_volume > 1.0e-4 {
 		let radius = 0.32;
 		let budget = game.inventory.take(DEMO_DEPOSIT_RATE * step);
 		let peak = (budget / deposit_profile_integral(radius)).min(0.08);
 		let center = aim + right * DEMO_SIDE_OFFSET;
-		return Some(ToolCommand { mode: ToolMode::Deposit, center, radius, amount: peak, direction: Vec2::ZERO });
+		return Some(ToolCommand { mode: ToolMode::Deposit, center, radius, amount: peak, direction: Vec2::ZERO, ..ToolCommand::NONE });
 	}
 	if within(frame, DEMO_PUSH_FRAMES) {
 		let travelled = (frame - DEMO_PUSH_FRAMES.0) as f32 / 60.0 * DEMO_PUSH_SPEED;
 		let center = aim - right * DEMO_SIDE_OFFSET - forward * 0.3 + forward * travelled;
-		return Some(ToolCommand { mode: ToolMode::Push, center, radius: 0.22, amount: 0.15 * step, direction: forward });
+		return Some(ToolCommand { mode: ToolMode::Push, center, radius: 0.22, amount: 0.15 * step, direction: forward, ..ToolCommand::NONE });
 	}
 	None
 }

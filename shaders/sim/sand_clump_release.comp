@@ -1,0 +1,27 @@
+#version 450
+// Releases a RELEASED sand cloud: one invocation per grain, each grain becomes one particle in
+// the slots reserved by sand_clump_carry.comp (mode RELEASE). Particles keep the grain's position
+// and velocity and carry volume / count each, so together they return exactly the sand the cut
+// removed. The particle system owns everything after sandParticleEmit().
+//
+// Push constants: p0 = (slot, 0, 0, 0)
+// Dispatch: SAND_CLUMP_GRAIN_CAPACITY / 256 groups (surplus invocations exit).
+
+#define SAND_PARTICLES_WRITABLE
+#include "sand_clump.glsl"
+#include "sand_particles.glsl"
+
+layout(local_size_x = 256) in;
+
+void main() {
+	int slot = int(pc.p0.x + 0.5);
+	SandClump clump = sandClumps.clump[slot];
+	uint index = gl_GlobalInvocationID.x;
+	if (abs(clump.position.w - SAND_CLUMP_STATE_RELEASED) > 0.5 || index >= clump.emission.y) {
+		return;
+	}
+
+	SandClumpGrain grain = sandClumpGrains.grain[index];
+	float volume = clump.velocity.w / float(clump.emission.y);
+	sandParticleEmit(clump.emission.x + index, grain.position.xyz, volume, grain.velocity.xyz, grain.velocity.w);
+}

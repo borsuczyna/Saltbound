@@ -79,6 +79,7 @@ impl SandSystem {
 	pub fn reset(&mut self) {
 		self.window.reset();
 		self.stages.editing.reset();
+		self.stages.clumps.reset();
 	}
 
 	pub fn destroy(&self, context: &VulkanContext) {
@@ -97,6 +98,7 @@ impl SandStages {
 		self.editing.record(frame);
 		mark("sand_detail");
 		self.clumps.record(frame);
+		mark("sand_clumps");
 		self.particles.record(frame);
 		mark("sand_particles");
 		self.sync.record_resolve(frame);

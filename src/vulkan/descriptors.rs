@@ -42,7 +42,6 @@ pub mod binding {
 	pub const FOAM_DST: u32 = 30;
 	pub const FOAM_SAMPLED: u32 = 31;
 	pub const COUNTERS: u32 = 32;
-	pub const HANDFUL: u32 = 84;
 	pub const SCENE_COLOR: u32 = 33;
 	pub const SCENE_DEPTH: u32 = 34;
 	pub const CAUSTICS_STORE: u32 = 35;
@@ -90,6 +89,7 @@ pub mod binding {
 	pub const SAND_PARTICLE_LAYER: u32 = 108;
 	pub const SAND_PARTICLE_LIGHT: u32 = 109;
 	// ---- /Sand particles ----
+	pub const SAND_CLUMP_GRAINS: u32 = 104;
 }
 
 /// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
@@ -111,7 +111,6 @@ pub struct BindingSources<'a> {
 	pub sediment: [&'a Image; 2],
 	pub foam: [&'a Image; 2],
 	pub counters: &'a Buffer,
-	pub handful: &'a Buffer,
 	pub scene_color: &'a Image,
 	pub scene_depth: &'a Image,
 	pub caustics: &'a Image,
@@ -194,7 +193,6 @@ impl GlobalDescriptors {
 			add(index, Kind::STORAGE_IMAGE);
 		}
 		add(COUNTERS, Kind::STORAGE_BUFFER);
-		add(HANDFUL, Kind::STORAGE_BUFFER);
 		for index in [SCENE_COLOR, SCENE_DEPTH, CAUSTICS, POST_A_SAMPLED, POST_B_SAMPLED] {
 			add(index, Kind::COMBINED_IMAGE_SAMPLER);
 		}
@@ -229,7 +227,7 @@ impl GlobalDescriptors {
 		for index in [SAND_DETAIL, SAND_DETAIL_AUX, CLUMP_SURFACE] {
 			add(index, Kind::COMBINED_IMAGE_SAMPLER);
 		}
-		for index in [SAND_PARTICLES, SAND_PARTICLE_CONTROL, SAND_CLUMPS] {
+		for index in [SAND_PARTICLES, SAND_PARTICLE_CONTROL, SAND_CLUMPS, SAND_CLUMP_GRAINS] {
 			add(index, Kind::STORAGE_BUFFER);
 		}
 		// ---- Sand detail editing ----
@@ -421,7 +419,6 @@ impl GlobalDescriptors {
 		list.push(storage(FOAM_SRC, sources.foam[foam_parity]));
 		list.push(storage(FOAM_DST, sources.foam[1 - foam_parity]));
 		list.push(sampled(FOAM_SAMPLED, sources.foam[foam_parity], samplers.linear_clamp));
-		list.push(buffer(HANDFUL, Kind::STORAGE_BUFFER, sources.handful, vk::WHOLE_SIZE));
 		list.push(buffer(COUNTERS, Kind::STORAGE_BUFFER, sources.counters, vk::WHOLE_SIZE));
 		list.push(sampled(SCENE_COLOR, sources.scene_color, samplers.linear_clamp));
 		list.push(sampled(SCENE_DEPTH, sources.scene_depth, samplers.nearest_clamp));
@@ -469,6 +466,7 @@ impl GlobalDescriptors {
 		list.push(buffer(SAND_PARTICLE_LAYER, Kind::STORAGE_BUFFER, &particle_buffers.layer, vk::WHOLE_SIZE));
 		list.push(buffer(SAND_PARTICLE_LIGHT, Kind::STORAGE_BUFFER, &particle_buffers.light, vk::WHOLE_SIZE));
 		// ---- /Sand particles ----
+		list.push(buffer(SAND_CLUMP_GRAINS, Kind::STORAGE_BUFFER, &sand.clump_grains, vk::WHOLE_SIZE));
 		list
 	}
 

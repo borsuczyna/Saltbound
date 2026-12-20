@@ -180,7 +180,9 @@ impl VulkanContext {
 			.shader_int64(false);
 		let mut features13 = vk::PhysicalDeviceVulkan13Features::default()
 			.dynamic_rendering(true)
-			.synchronization2(true);
+			.synchronization2(true)
+			// glslc lowers `discard` to OpDemoteToHelperInvocation for Vulkan 1.3 targets (core feature).
+			.shader_demote_to_helper_invocation(true);
 		let mut features12 = vk::PhysicalDeviceVulkan12Features::default()
 			.timeline_semaphore(true)
 			.host_query_reset(true);

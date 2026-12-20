@@ -1,0 +1,161 @@
+#version 450
+// Cuts a clump out of the sand detail window in ONE frame (the reference cuts instantly).
+//
+// Two dispatches on the frame the grab button goes down, in this order:
+//   mode 0 CAPTURE: one invocation per iClumpSurface texel of the layer. Copies the ground
+//                   surface over the footprint square (height above the clump bottom plus the
+//                   moisture, disturbance and ripple amplitude the procedural material needs),
+//                   so the clump renders as exactly the ground it came from.
+//                   Dispatch: (SAND_CLUMP_SURFACE_SIZE / 16)^2 groups.
+//   mode 1 CARVE:   a single workgroup lowers every detail texel inside the footprint to the
+//                   clump bottom (respecting bedrock), sums the removed volume exactly in fixed
+//                   point, marks the walls compacted so relaxation keeps them steep, and writes
+//                   the clump record (cloud radius and grain count follow from the volume). Nothing is changed when the cut is invalid; whenever any
+//                   sand was removed a clump record is written, so no volume is ever lost.
+//                   Dispatch: 1 x 1 x 1.
+//
+// Push constants:
+//   p0 = (aim world x, aim world z, footprint radius (m), mode)
+//   p1 = (cut yaw (rad), surface layer, slot, 0)
+
+#define SAND_CLUMP_WRITABLE
+#include "sand_clump_plan.glsl"
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+const int MODE_CAPTURE = 0;
+const int MODE_CARVE = 1;
+// Detail texels within this many texels of the outline count as wall.
+const float WALL_BAND_TEXELS = 1.5;
+// Fresh moisture written into the floor of the hole: sand below the surface is damper.
+const float HOLE_FRESH_MOISTURE = 0.32;
+const float HOLE_FLOOR_COMPACTION = 0.7;
+// Every held grain carries about this much sand: a 35 cm x 8 cm disc becomes ~45k grains.
+const float GRAIN_VOLUME = 1.7e-7;
+const int MIN_GRAINS = 1024;
+// Solid fraction of the held cloud's core (loose, airy sand).
+const float CLOUD_PACKING = 0.7;
+
+shared uint removedUnits;
+
+ClumpCutPlan currentPlan() {
+	return planClumpCut(pc.p0.xy, pc.p0.z, pc.p1.x);
+}
+
+int surfaceLayer() {
+	return int(pc.p1.y + 0.5);
+}
+
+int clumpSlot() {
+	return int(pc.p1.z + 0.5);
+}
+
+void capture(ClumpCutPlan plan) {
+	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(texel, ivec2(SAND_CLUMP_SURFACE_SIZE)))) {
+		return;
+	}
+
+	vec2 local = ((vec2(texel) + 0.5) / float(SAND_CLUMP_SURFACE_SIZE) * 2.0 - 1.0) * plan.extent;
+	vec2 worldXZ = sandClumpCutToWorld(local, clumpCutFrame(plan));
+	float topHeight = sandSurfaceHeight(worldXZ) - clumpCutBottomHeight(plan, worldXZ);
+
+	SandField field = sampleSandField(worldXZ);
+	float moisture = max(field.moisture, sandDetailAux(worldXZ).r);
+	imageStore(iClumpSurface, ivec3(texel, surfaceLayer()), vec4(topHeight, moisture, field.disturbance, field.rippleAmplitude));
+}
+
+// Lowers one detail texel inside the footprint; returns the removed height in fixed point.
+uint carveTexel(ClumpCutPlan plan, ivec2 globalTexel, vec2 worldXZ) {
+	ivec2 slot = detailSlot(globalTexel);
+	float height = imageLoad(iSandDetail, slot).r;
+	float bedrock = texture(uT, worldToUv(worldXZ)).a;
+	float floorHeight = max(clumpCutBottomHeight(plan, worldXZ), bedrock);
+
+	uint units = uint(max(height - floorHeight, 0.0) * DETAIL_DEPOSIT_SCALE);
+	imageStore(iSandDetail, slot, vec4(height - float(units) / DETAIL_DEPOSIT_SCALE));
+
+	return units;
+}
+
+// Fresh-cut state: compacted walls stay vertical, the damp floor reads as freshly exposed.
+void markCutAux(ivec2 globalTexel, float outlineDistance, bool inside) {
+	ivec2 slot = detailSlot(globalTexel);
+	vec4 aux = imageLoad(iSandDetailAux, slot);
+	if (abs(outlineDistance) < WALL_BAND_TEXELS * detailTexelSize()) {
+		aux.g = 1.0;
+	}
+	if (inside) {
+		aux.r = max(aux.r, HOLE_FRESH_MOISTURE);
+		aux.g = max(aux.g, HOLE_FLOOR_COMPACTION);
+	}
+	imageStore(iSandDetailAux, slot, aux);
+}
+
+void writeClumpRecord(ClumpCutPlan plan, float volume) {
+	int slot = clumpSlot();
+	float grainCount = clamp(floor(volume / GRAIN_VOLUME + 0.5), float(MIN_GRAINS), float(SAND_CLUMP_GRAIN_CAPACITY));
+	float coreRadius = pow(3.0 * volume / (4.0 * 3.14159265 * CLOUD_PACKING * SAND_CLUMP_CLOUD_SQUASH), 1.0 / 3.0);
+	uint serial = uint(sandClumps.control.x + 1);
+
+	SandClump clump;
+	clump.position = vec4(plan.centre.x, plan.groundHeight - 0.5 * plan.shape.z, plan.centre.y, SAND_CLUMP_STATE_HELD);
+	clump.cloud = vec4(coreRadius, 1.0, float(serial % 977u) * 0.61803, grainCount);
+	clump.shape = plan.shape;
+	clump.velocity = vec4(0.0, 0.0, 0.0, volume);
+	clump.extra = clumpCutFrame(plan);
+	clump.material = vec4(plan.moisture, 0.0, plan.planeSlope);
+	clump.ground = vec4(plan.groundHeight, 0.0, 0.0, 0.0);
+	clump.grid = vec4(0.0); // placed by sand_clump_carry.comp
+	clump.emission = uvec4(0u, 0u, uint(surfaceLayer()), 0u);
+
+	sandClumps.clump[slot] = clump;
+	sandClumps.control.x += 1;
+}
+
+void carve(ClumpCutPlan plan) {
+	if (gl_LocalInvocationIndex == 0) {
+		removedUnits = 0u;
+	}
+	barrier();
+
+	vec4 frame = clumpCutFrame(plan);
+	float reach = plan.extent * 1.42 + 2.0 * detailTexelSize();
+	int radiusTexels = int(ceil(reach / detailTexelSize()));
+	int side = 2 * radiusTexels + 1;
+	ivec2 firstTexel = detailTexelAt(plan.centre) - ivec2(radiusTexels);
+
+	uint localUnits = 0u;
+	for (int index = int(gl_LocalInvocationIndex); index < side * side; index += 256) {
+		ivec2 globalTexel = firstTexel + ivec2(index % side, index / side);
+		vec2 worldXZ = detailTexelToWorld(globalTexel);
+		float outlineDistance = sandClumpShapeDistance(sandClumpWorldToCut(worldXZ, frame), plan.shape);
+		bool inside = outlineDistance < 0.0;
+		if (inside) {
+			localUnits += carveTexel(plan, globalTexel, worldXZ);
+		}
+		markCutAux(globalTexel, outlineDistance, inside);
+	}
+	atomicAdd(removedUnits, localUnits);
+	barrier();
+
+	if (gl_LocalInvocationIndex == 0) {
+		float texelArea = detailTexelSize() * detailTexelSize();
+		if (removedUnits > 0u) {
+			writeClumpRecord(plan, float(removedUnits) / DETAIL_DEPOSIT_SCALE * texelArea);
+		}
+	}
+}
+
+void main() {
+	ClumpCutPlan plan = currentPlan();
+	if (!plan.valid || sandClumpHeld(sandClumps.clump[clumpSlot()])) {
+		return;
+	}
+
+	if (int(pc.p0.w + 0.5) == MODE_CAPTURE) {
+		capture(plan);
+	} else {
+		carve(plan);
+	}
+}

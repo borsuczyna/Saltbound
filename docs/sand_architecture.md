@@ -10,7 +10,7 @@ earlier claims about airborne sand - read it).
   raised rims, steep cut walls that never collapse, pebble holes and grooves).
 - Grabbing instantly cuts a flat disc (dry) or a box (wet) out of the ground, leaving a hole with
   vertical walls. The lifted piece is a rigid, light, sand-textured block with its own cast shadow;
-  it does not crumble while carried.
+  it does not crumble while carried. (Our version deliberately differs: see "Held sand" below.)
 - Releasing over open sand: the block dissolves into a falling mass of sand that lands within
   ~0.25 s as a smooth dome (1.2-1.5x the disc width) that slumps briefly to ~30-35 degrees.
 - Releasing over a rock: the sand lands on the rock, spreads into a sheet in about one frame, then
@@ -25,7 +25,7 @@ earlier claims about airborne sand - read it).
 | Sim heightfield T | whole 160 m domain | cell = 160 m / N (10.4 cm ultra) | `iTsrc/iTdst` (r height, g moisture, b disturbance, a bedrock) |
 | Detail window | N_c = N_d / 8 sim cells around the player | texel = cell / 8 (1.3 cm ultra, 1.95 cm high) | `iSandDetail` r32f absolute height, `iSandDetailAux` rgba8 |
 | Particles | anywhere | one particle = a small sand volume | SSBO binding 97 + control block 98 |
-| Held clumps | carried by the player | 128 x 128 surface per clump | SSBO 99 + `iClumpSurface` array (100/101) |
+| Held clumps | carried by the player | 128 x 128 cut surface, up to 49152 grains, 64^3 density grid | SSBO 99 + `iClumpSurface` array (100/101) + SSBO 104 (grid + grains) |
 
 N_d = 2048 on ultra (26.7 m window), 1024 otherwise. The window is toroidal: global detail texel
 k lives at slot k mod N_d, so scrolling moves no data. It re-centres when the player moves more
@@ -91,8 +91,20 @@ tools that are meant to (legacy deposit from inventory).
 
 ## Bindings
 
-90-101 are used (see `shaders/common/bindings.glsl`, `src/vulkan/descriptors.rs`). 102-109 are
+90-101 and 104 are used (see `shaders/common/bindings.glsl`, `src/vulkan/descriptors.rs`). 102-109 are
 reserved for the sand system: 102-103 detail agent, 104-105 clump agent, 106-109 particle agent.
+
+## Held sand (clump agent)
+
+Design change requested by the user: the held sand is neither a rigid block nor loose balls. The
+cut is always round (disc in dry sand, taller cylinder in wet sand), made in one frame. The cut sand
+becomes a cloud of grains pulled towards the hold point into one dense, lumpy ball. Grains that are
+close together merge into ONE surface: every frame they are splatted into a 64^3 density grid
+around the cloud, and its iso-surface is ray-marched and shaded with `buildSandSurface()` /
+`shadeSand()`. Single grains are never drawn on their own (the user asked for no loose flickering
+grains: the held sand reads as one clump). On release every grain becomes one
+particle with volume = cut volume / grain count. See `src/sim/sand/clump.rs` and
+`shaders/common/sand_clump.glsl`.
 Globals gained `G.detail` (origin texel xy, texel size, texels per side).
 
 ## Ownership (parallel work)

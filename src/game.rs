@@ -19,6 +19,17 @@ const MAX_RADIUS: f32 = 3.0;
 const REACH: f32 = 14.0;
 /// Sand volume handed over per second while depositing (m^3/s).
 const DEPOSIT_VOLUME_RATE: f32 = 0.06;
+/// Grab: farthest reticle hit that starts / steers a clump (m).
+const GRAB_REACH: f32 = 5.0;
+/// Grab: distance along the view ray the clump follows while the reticle misses the sand (m).
+const GRAB_MISS_DISTANCE: f32 = 2.0;
+/// Grab footprint radius limits (m); the default brush gives a 35 cm disc.
+const GRAB_MIN_RADIUS: f32 = 0.12;
+const GRAB_MAX_RADIUS: f32 = 0.22;
+/// Scripted grab: sideways aim drift (m) and its timing in frames after the cut.
+const GRAB_SCRIPT_DRIFT: f32 = 0.55;
+const GRAB_SCRIPT_DRIFT_DELAY: f32 = 15.0;
+const GRAB_SCRIPT_DRIFT_FRAMES: f32 = 50.0;
 
 pub struct Game {
 	pub camera: Camera,
@@ -231,17 +242,9 @@ impl Game {
 			let shift = input.held(KeyCode::ShiftLeft) || input.held(KeyCode::ShiftRight);
 			self.left_action = Some(if shift { ToolMode::Dig } else { ToolMode::Grab });
 		}
-		let scripted_grab = scripted("grab") && self.frame < 120;
-		if self.left_action == Some(ToolMode::Grab) || scripted_grab {
-			// Keep holding even when the reticle moves off the island.
-			let hit = self.raycast_sand().filter(|p| p.distance(self.camera.position) <= 5.0);
-			return ToolCommand {
-				mode: ToolMode::Grab,
-				center: hit.map_or(Vec2::ZERO, |p| Vec2::new(p.x, p.z)),
-				radius: (self.brush_radius * 0.36).clamp(0.18, 0.36),
-				amount: if hit.is_some() { 1.0 } else { 0.0 },
-				direction: Vec2::ZERO,
-			};
+		let scripted_grab = self.scripted_grab();
+		if self.left_action == Some(ToolMode::Grab) || scripted_grab.is_some() {
+			return self.grab_tool(scripted_grab.unwrap_or(0.0));
 		}
 		let dig = self.left_action == Some(ToolMode::Dig) || scripted("dig");
 		let deposit = (mouse_captured && input.mouse_held(MouseButton::Right)) || scripted("deposit");
@@ -260,12 +263,20 @@ impl Game {
 				radius,
 				amount: 1.6 * dt.min(1.0 / 30.0),
 				direction: Vec2::ZERO,
+				..ToolCommand::NONE
 			};
 		}
 		if deposit && self.inventory.carried_volume > 1.0e-4 {
 			let budget = self.inventory.take(DEPOSIT_VOLUME_RATE * dt.min(1.0 / 30.0));
 			let peak = (budget / deposit_profile_integral(radius)).min(0.08);
-			return ToolCommand { mode: ToolMode::Deposit, center, radius, amount: peak, direction: Vec2::ZERO };
+			return ToolCommand {
+				mode: ToolMode::Deposit,
+				center,
+				radius,
+				amount: peak,
+				direction: Vec2::ZERO,
+				..ToolCommand::NONE
+			};
 		}
 		if push {
 			let forward = self.camera.forward();
@@ -276,9 +287,51 @@ impl Game {
 				radius,
 				amount: 1.2 * dt.min(1.0 / 30.0),
 				direction,
+				..ToolCommand::NONE
 			};
 		}
 		ToolCommand::NONE
+	}
+
+	// ---- Grab (sand clumps) ----
+
+	/// Scripted grab for test presets: "grab" holds frames 6..120, "grab@START-END" holds
+	/// START..END. Returns how far (m) the aim has drifted sideways, so screenshots show the
+	/// carried clump next to its hole.
+	fn scripted_grab(&self) -> Option<f32> {
+		let script = self.script_tool.as_deref()?;
+		let (start, end) = match script.strip_prefix("grab") {
+			Some("") => (6, 120),
+			Some(window) => {
+				let (start, end) = window.strip_prefix('@')?.split_once('-')?;
+				(start.parse().ok()?, end.parse().ok()?)
+			}
+			None => return None,
+		};
+		if self.frame < start || self.frame >= end {
+			return None;
+		}
+		let held_frames = (self.frame - start) as f32;
+		let drift = ((held_frames - GRAB_SCRIPT_DRIFT_DELAY) / GRAB_SCRIPT_DRIFT_FRAMES).clamp(0.0, 1.0);
+		Some(GRAB_SCRIPT_DRIFT * drift * drift * (3.0 - 2.0 * drift))
+	}
+
+	/// Grab command: the held clump follows the reticle's hit on the sand, or a point along the
+	/// view ray while the reticle points elsewhere (the clump is kept until the button is released).
+	fn grab_tool(&self, sideways_drift: f32) -> ToolCommand {
+		let forward = self.camera.forward();
+		let hit = self.raycast_sand().filter(|point| point.distance(self.camera.position) <= GRAB_REACH);
+		let aim_point =
+			hit.unwrap_or(self.camera.position + forward * GRAB_MISS_DISTANCE) + self.camera.right() * sideways_drift;
+		ToolCommand {
+			mode: ToolMode::Grab,
+			center: Vec2::new(aim_point.x, aim_point.z),
+			radius: (self.brush_radius * 0.25).clamp(GRAB_MIN_RADIUS, GRAB_MAX_RADIUS),
+			amount: if hit.is_some() { 1.0 } else { 0.0 },
+			direction: Vec2::ZERO,
+			aim_point,
+			aim_yaw: forward.x.atan2(forward.z),
+		}
 	}
 
 	pub fn frame_input(&mut self, input: &Input, dt: f32, mouse_captured: bool, aspect: f32) -> FrameInput {

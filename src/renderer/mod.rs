@@ -2,6 +2,7 @@
 
 mod atmosphere;
 mod bindings;
+mod clump_draw;
 mod frame;
 mod global_illumination;
 pub mod frame_sync;
