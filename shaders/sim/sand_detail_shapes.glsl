@@ -1,4 +1,4 @@
-// Shapes of the sand detail stamps: tool brush profiles, the bare foot and the rock contact.
+// Shapes of the sand detail stamps: tool brush profiles and the bare foot.
 // Signed distances are in metres (negative inside). Used by sand_detail_stamp.comp only.
 #ifndef SAND_DETAIL_SHAPES_GLSL
 #define SAND_DETAIL_SHAPES_GLSL
@@ -97,26 +97,6 @@ FootPart footShape(vec2 position) {
 	return foot;
 }
 
-// ---- Rock contact ------------------------------------------------------------------------------
-// The optional reference rock (shaders/lighting/rock_geometry.glsl): three ellipsoids. Returns the
-// horizontal signed distance from a point to the rock outline cut at the given height.
-
-float ellipsoidOutlineDistance(vec2 position, float height, vec3 center, vec3 radii) {
-	float level = (height - center.y) / radii.y;
-	float section = sqrt(max(1.0 - level * level, 0.0));
-	if (section <= 0.0) {
-		return 1e3;
-	}
-
-	return ellipseDistance(position, center.xz, radii.xz * section);
-}
-
-float rockOutlineDistance(vec2 position, float height, vec3 rockCenter) {
-	float distance = ellipsoidOutlineDistance(position, height, rockCenter, vec3(0.91, 0.66, 0.78));
-	distance = min(distance, ellipsoidOutlineDistance(position, height, rockCenter + vec3(0.49, -0.10, 0.22), vec3(0.67, 0.49, 0.59)));
-	distance = min(distance, ellipsoidOutlineDistance(position, height, rockCenter + vec3(-0.31, 0.14, -0.19), vec3(0.60, 0.61, 0.52)));
-
-	return distance;
-}
+// Rock contacts: see sand_detail_rock_contact.glsl (shapes from the real rock field).
 
 #endif

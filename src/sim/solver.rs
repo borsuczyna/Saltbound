@@ -51,7 +51,8 @@ pub struct SandScene<'a> {
 	pub player_feet: glam::Vec3,
 	/// The player walks on the ground: feet leave prints in the sand.
 	pub player_walking: bool,
-	pub rock: Option<glam::Vec3>,
+	/// Rocks: resting contacts and imprints of moving rocks.
+	pub rocks: &'a crate::world::rocks::sand_contact::RockSandFrame,
 	pub resources: &'a super::sand::SandResources,
 	pub pour: Option<super::sand::pour::SandPour>,
 }
@@ -209,7 +210,7 @@ impl Simulation {
 			window: &self.sand.window,
 			player_feet: sand_scene.player_feet,
 			player_walking: sand_scene.player_walking,
-			rock: sand_scene.rock,
+			rocks: sand_scene.rocks,
 			resources: sand_scene.resources,
 			pour: sand_scene.pour,
 		};

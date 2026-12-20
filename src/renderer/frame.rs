@@ -180,7 +180,7 @@ impl Renderer {
 		let sand_scene = SandScene {
 			player_feet: input.player_feet,
 			player_walking: input.player_walking,
-			rock: input.rock,
+			rocks: &input.rock_sand,
 			resources: &self.sim_resources.sand,
 			pour: input.sand_pour,
 		};

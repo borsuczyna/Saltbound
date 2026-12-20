@@ -42,7 +42,8 @@ pub struct RockRenderer {
 	pub resources: RockResources,
 	pipelines: Pipelines,
 	sim_resolution: u32,
-	pending_upload: Option<Vec<u8>>,
+	/// Field buffer bytes to upload, and whether the static rock data (height map) must refresh.
+	pending_upload: Option<(Vec<u8>, bool)>,
 	instance_count: u32,
 	baked: bool,
 	height_map_dirty: bool,
@@ -74,20 +75,31 @@ impl RockRenderer {
 	/// Replaces the rock instances; uploaded at the start of the next frame.
 	pub fn set_instances(&mut self, instances: &[RockInstance]) {
 		self.instance_count = instances.len().min(MAX_INSTANCES) as u32;
-		self.pending_upload = Some(gpu_layout::field_buffer_bytes(instances));
+		self.pending_upload = Some((gpu_layout::field_buffer_bytes(instances), true));
 		self.reset_wetness = true;
+	}
+
+	/// Rocks moved (held, thrown, rolling): new poses, uploaded at the start of the next frame.
+	/// The wetness maps travel with the rocks; the height map follows only when `refresh_static`
+	/// (a rock came to rest or left its place), not on every frame of a flight.
+	pub fn update_instances(&mut self, instances: &[RockInstance], refresh_static: bool) {
+		self.instance_count = instances.len().min(MAX_INSTANCES) as u32;
+		let refresh = refresh_static || self.pending_upload.as_ref().is_some_and(|(_, pending)| *pending);
+		self.pending_upload = Some((gpu_layout::field_buffer_bytes(instances), refresh));
 	}
 
 	/// Upload, bake, grids and height map. `enabled` mirrors `G.rock.w` for this frame.
 	pub fn record_prepare(&mut self, dispatcher: &Dispatcher, variant: usize, enabled: bool) {
 		let context = dispatcher.context;
 		let command_buffer = dispatcher.command_buffer;
-		if let Some(bytes) = self.pending_upload.take() {
+		if let Some((bytes, refresh_static)) = self.pending_upload.take() {
+			// The previous frame may still read the buffer (rocks move every frame while thrown).
+			memory_barrier(context, command_buffer);
 			unsafe {
 				context.device.cmd_update_buffer(command_buffer, self.resources.field.buffer, 0, &bytes);
 			}
 			memory_barrier(context, command_buffer);
-			self.height_map_dirty = true;
+			self.height_map_dirty |= refresh_static;
 		}
 		if !self.baked {
 			let archetypes = ARCHETYPES.len().min(gpu_layout::MAX_ARCHETYPES) as u32;

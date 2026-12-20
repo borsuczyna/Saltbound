@@ -32,6 +32,8 @@
 //   float rockSimulatedBedUv(vec2 uv, float sand)        bed the solver integrates on today (see below)
 //   float rockImpactPower(ivec2 cell, vec2 velocity)     foam source where flow hits a rock face
 //   float rockSurfaceWetness(int index, vec3 local)      wetness of an instance's surface point
+//   float rockDistanceListed(vec3 p, out int index)      exact closest rock near surfaces (contacts)
+//   vec3  rockInstanceNormal(int index, vec3 p)          outward normal of one instance
 //   void  rockLocalBounds(int archetype, out lo, out hi) local box around an archetype's surface
 #ifndef ROCK_FIELD_GLSL
 #define ROCK_FIELD_GLSL
@@ -52,6 +54,8 @@ const float ROCK_MARCH_STEP_FACTOR = 0.85;
 const float ROCK_PENUMBRA_SLOPE = 0.035;
 const float ROCK_PENUMBRA_MIN = 0.008;
 const float ROCK_SHADOW_START = 0.012;
+// Instances are listed in every grid cell their bounding sphere grown by this margin touches.
+const float ROCK_GRID_MARGIN = 0.05;
 
 // Procedural shape of one archetype, consumed by the bake (rock_shape.glsl). Local units.
 struct RockArchetype {
@@ -288,6 +292,35 @@ float rockDistanceNearest(vec3 worldPos, out int nearest) {
 	}
 
 	return min(closest, boundary);
+}
+
+// Closest rock among those listed in the world grid cell of worldPos, with its index (-1 and
+// 1e4 where none is listed). Exact up to the distance field wherever a rock is closer than
+// ROCK_GRID_MARGIN, so contact tests (particles, sand stamps) can use it directly.
+float rockDistanceListed(vec3 worldPos, out int nearest) {
+	nearest = -1;
+	float closest = 1.0e4;
+	if (!rockEnabled()) {
+		return closest;
+	}
+
+	uvec2 mask = rockWorldMask(worldPos.xz);
+	while (any(notEqual(mask, uvec2(0u)))) {
+		int index = rockPopMask(mask);
+		float instanceDistance = rockInstanceDistance(index, worldPos);
+		if (instanceDistance < closest) {
+			closest = instanceDistance;
+			nearest = index;
+		}
+	}
+
+	return closest;
+}
+
+// Outward normal of one instance at a world position.
+vec3 rockInstanceNormal(int index, vec3 worldPos) {
+	vec3 local = rockToLocal(index, worldPos);
+	return rockDirectionToWorld(index, rockLocalNormal(rockArchetypeIndex(index), local));
 }
 
 float rockDistance(vec3 worldPos) {

@@ -13,6 +13,8 @@ use crate::sim::sand::pour::{self, SandPour};
 use crate::sim::tools::{deposit_profile_integral, Inventory, ToolCommand, ToolMode};
 use crate::world::heightfield::HeightField;
 use crate::world::island::Island;
+use crate::world::rocks::handling::Hand;
+use crate::world::rocks::interaction::{GrabInput, RockInteraction, RockUpload};
 use crate::world::rocks::RockField;
 
 const MIN_RADIUS: f32 = 0.25;
@@ -49,6 +51,12 @@ pub struct Game {
 	pub rock: bool,
 	pub rock_position: Vec3,
 	pub rocks: RockField,
+	// ---- Rocks: lifting, throwing, rigid-body motion ----
+	pub rock_interaction: RockInteraction,
+	/// Moved rock instances for the renderer, produced by `frame_input`.
+	pub rock_upload: Option<RockUpload>,
+	previous_eye: Option<Vec3>,
+	// ---- /Rocks ----
 	pub show_stats: bool,
 	/// Set by the panel's "Send big wave" button; consumed by the app, which starts the wave.
 	pub big_wave_requested: bool,
@@ -145,6 +153,9 @@ impl Game {
 			rock,
 			rock_position,
 			rocks: RockField { instances: Vec::new() },
+			rock_interaction: RockInteraction::new(),
+			rock_upload: None,
+			previous_eye: None,
 			show_stats: true,
 			big_wave_requested: false,
 			big_wave_in_flight: false,
@@ -164,6 +175,8 @@ impl Game {
 			self.rock_position = nearest.center;
 		}
 		self.rocks = rocks;
+		self.rock_interaction.reset();
+		self.rock_upload = None;
 	}
 
 	/// Place the optional lighting reference at the first waterline beyond spawn.
@@ -224,7 +237,25 @@ impl Game {
 		}
 		self.player.update(input, &self.camera, &self.field, dt);
 		self.camera.position = self.player.eye_position();
+		self.update_rocks(input, dt, mouse_captured);
 	}
+
+	// ---- Rocks: E lifts the rock under the reticle (if light enough), releasing E throws it ----
+	fn update_rocks(&mut self, input: &Input, dt: f32, mouse_captured: bool) {
+		let eye = self.camera.position;
+		let velocity = self.previous_eye.map_or(Vec3::ZERO, |previous| (eye - previous) / dt.max(1.0e-4));
+		self.previous_eye = Some(eye);
+		let hand = Hand { eye, forward: self.camera.forward(), velocity };
+		let mut grab = GrabInput { pressed: mouse_captured && input.just_pressed(KeyCode::KeyE), held: input.held(KeyCode::KeyE) };
+		crate::rock_script::drive(self, hand, &mut grab);
+		self.rock_interaction.update(&mut self.rocks, &self.field, hand, grab, dt);
+	}
+
+	/// "Too heavy to lift" and similar feedback for the window title.
+	pub fn rock_hint(&self) -> Option<&str> {
+		self.rock_interaction.handling.hint()
+	}
+	// ---- /Rocks ----
 
 	/// Marches a ray against the sand surface (ignores water).
 	pub fn raycast_sand(&self) -> Option<Vec3> {
@@ -372,6 +403,8 @@ impl Game {
 		let surface = self.field.water_surface_at(eye_point);
 		let underwater = surface.map_or(false, |height| eye.y < height);
 		let (player_feet, player_walking) = self.footprint_source();
+		let (rock_sand, rock_upload) = self.rock_interaction.take_frame(&self.rocks);
+		self.rock_upload = rock_upload;
 		FrameInput {
 			view: self.camera.view_matrix(),
 			proj: self.camera.projection_matrix(aspect),
@@ -395,6 +428,7 @@ impl Game {
 			player_walking,
 			surface_height: surface.unwrap_or(0.0),
 			sand_pour: self.take_due_pour(),
+			rock_sand,
 		}
 	}
 

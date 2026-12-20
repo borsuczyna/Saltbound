@@ -1,4 +1,4 @@
-// Surfaces the sand particles move on: the optional reference rock (analytic ellipsoids) and the
+// Surfaces the sand particles move on: the rock field (rock_field.glsl, every instance) and the
 // sand heightfield (sandSurfaceHeight / sandSurfaceNormal), plus the procedural relief of the
 // rock that channels sliding sand into rivulets and holds a speckled residue in rough patches.
 // Requires: sand_detail.glsl.
@@ -6,20 +6,7 @@
 #define SAND_PARTICLE_SURFACE_GLSL
 
 #include "sand_detail.glsl"
-
-// The rock is the union of three ellipsoids around G.rock.xyz. MUST match ptRock() in
-// shaders/lighting/rock_geometry.glsl (the rendered silhouette).
-const int ROCK_PART_COUNT = 3;
-const vec3 ROCK_PART_OFFSETS[ROCK_PART_COUNT] = vec3[ROCK_PART_COUNT](
-	vec3(0.0, 0.0, 0.0),
-	vec3(0.49, -0.10, 0.22),
-	vec3(-0.31, 0.14, -0.19)
-);
-const vec3 ROCK_PART_RADII[ROCK_PART_COUNT] = vec3[ROCK_PART_COUNT](
-	vec3(0.91, 0.66, 0.78),
-	vec3(0.67, 0.49, 0.59),
-	vec3(0.60, 0.61, 0.52)
-);
+#include "rock_field.glsl"
 
 // Rivulet channels: valleys of a noise stretched along the vertical, so on the flanks of the rock
 // they line up with the fall line. Features ~3.5 cm across, ~15 cm long.
@@ -33,17 +20,15 @@ struct SurfaceContact {
 };
 
 bool particleRockEnabled() {
-	return G.rock.w > 0.5;
+	return rockEnabled() && rockCount() > 0;
 }
 
-// Approximate signed distance to an axis-aligned ellipsoid (exact on the surface, bounded off it).
-float ellipsoidDistance(vec3 local, vec3 radii) {
-	float scaledLength = length(local / radii);
-	float gradientLength = length(local / (radii * radii));
+// Beyond this distance from every rock the contact normal is not needed (particles only react to
+// rocks within a few centimetres).
+const float ROCK_CONTACT_NORMAL_RANGE = 0.25;
 
-	return scaledLength * (scaledLength - 1.0) / max(gradientLength, 1e-6);
-}
-
+// Contact with the real rock field (shaders/common/rock_field.glsl): every instance, including
+// rocks that were moved or thrown.
 SurfaceContact rockContact(vec3 worldPos) {
 	SurfaceContact contact;
 	contact.distance = 1e6;
@@ -52,13 +37,12 @@ SurfaceContact rockContact(vec3 worldPos) {
 		return contact;
 	}
 
-	for (int part = 0; part < ROCK_PART_COUNT; part++) {
-		vec3 local = worldPos - G.rock.xyz - ROCK_PART_OFFSETS[part];
-		vec3 radii = ROCK_PART_RADII[part];
-		float distance = ellipsoidDistance(local, radii);
-		if (distance < contact.distance) {
-			contact.distance = distance;
-			contact.normal = normalize(local / (radii * radii) + 1e-7);
+	int nearest;
+	float distance = rockDistanceListed(worldPos, nearest);
+	if (nearest >= 0) {
+		contact.distance = distance;
+		if (distance < ROCK_CONTACT_NORMAL_RANGE) {
+			contact.normal = rockInstanceNormal(nearest, worldPos);
 		}
 	}
 
@@ -120,7 +104,7 @@ vec4 rockValueNoise(vec3 position) {
 
 // World-space gradient of the channel relief (dimensionless slope per metre of relief height).
 vec3 rockChannelGradient(vec3 worldPos) {
-	vec3 local = worldPos - G.rock.xyz;
+	vec3 local = worldPos;
 	vec4 coarse = rockValueNoise(local * ROCK_CHANNEL_FREQUENCY);
 	vec4 fine = rockValueNoise(local * ROCK_CHANNEL_FREQUENCY * 2.1 + 17.0);
 	vec3 gradient = coarse.yzw * ROCK_CHANNEL_FREQUENCY + 0.5 * fine.yzw * ROCK_CHANNEL_FREQUENCY * 2.1;
@@ -131,7 +115,7 @@ vec3 rockChannelGradient(vec3 worldPos) {
 
 // Rough (0) to smooth (1) patches of the rock surface, ~10 cm across.
 float rockRoughPatch(vec3 worldPos) {
-	vec3 local = worldPos - G.rock.xyz;
+	vec3 local = worldPos;
 	float value = rockValueNoise(local * 9.0 + 41.0).x + 0.5 * rockValueNoise(local * 23.0 + 7.0).x;
 
 	return smoothstep(-0.4, 0.6, value);

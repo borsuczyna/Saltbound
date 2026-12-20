@@ -1,5 +1,5 @@
 #version 450
-// Sand detail stamps: tool brushes, footprints and the rock contact, applied to the detail window.
+// Sand detail stamps: tool brushes, footprints and rock contacts, applied to the detail window.
 //
 // A stamp lowers sand somewhere ("removal") and/or adds it somewhere else ("deposit weights").
 // Stamps that move sand run twice over their bounding box:
@@ -11,18 +11,30 @@
 // Dig only applies (the sand goes to the inventory); deposit spreads an inventory volume given
 // in the push constants (it still needs MEASURE for the weight sum).
 //
-// Kinds: 1 dig, 2 deposit, 3 push (bulldozer: cut + berm), 4 foot, 5 rock contact.
+// Kinds: 1 dig, 2 deposit, 3 push (bulldozer: cut + berm), 4 foot, 5 resting rock contact,
+// 6 rock body (impact crater, furrow, settling, lift hole; see sand_detail_rock_contact.glsl).
 // Push constants:
-//   p0 = (centre x, centre z, radius (m) | foot length (m), kind)
+//   p0 = (centre x, centre z, radius (m) | foot length (m) | rock radius (m), kind)
 //   p1 = (amount, direction x, direction z, scratch slot)
 //        dig / push: depth removed this frame (m); deposit: volume (m^3); foot: depth scale;
-//        rock: contact depth (m). Foot direction = heel -> toe.
-//   p2 = (first global texel x, z of the box, pass 0 MEASURE / 1 APPLY, foot side +1 right / -1 left)
-//   p3 = (rock centre x, y, z, 0)
+//        resting rock: moat depth (m); rock body: sink (m). Foot direction = heel -> toe,
+//        rock body direction = horizontal motion.
+//   p2 = (first global texel x, z of the box, pass 0 MEASURE / 1 APPLY / 2 CONTACT,
+//        foot side +1 right / -1 left)
+//   p3 = rocks: (instance, resting: moat width (m) | body: ejected fraction, body: eject speed (m/s),
+//        body: plough bias)
+// Rock body stamps with an ejected fraction throw that share of the removed sand up as particles
+// (sandParticleAllocate / sandParticleEmit, recorded before the particle system): MEASURE books
+// only the rim share, APPLY emits the rest per workgroup, so the volume stays exact.
+// Rock body stamps first run a CONTACT pass that finds how deep the body reaches into the detail
+// surface (SLOT_CONTACT); a body hovering above it is lowered onto it, so a touch always marks.
 // Dispatch: ceil(box width / 8) x ceil(box height / 8) x 1; the box is aligned to 8 texels.
 
+#define SAND_PARTICLES_WRITABLE
 #include "sand_detail_editing.glsl"
 #include "sand_detail_shapes.glsl"
+#include "sand_detail_rock_contact.glsl"
+#include "sand_particles.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -31,9 +43,15 @@ const int KIND_DEPOSIT = 2;
 const int KIND_PUSH = 3;
 const int KIND_FOOT = 4;
 const int KIND_ROCK = 5;
+const int KIND_ROCK_BODY = 6;
 
 const int PASS_MEASURE = 0;
 const int PASS_APPLY = 1;
+const int PASS_CONTACT = 2;
+
+// A rock body is lowered onto the detail surface by at most this much (m): the CPU heightfield
+// it rests on is coarser than the detail heights, never further off.
+const float ROCK_BODY_MAX_ANCHOR = 0.04;
 
 // Moisture of freshly exposed sand, rising with the depth dug (accumulated over frames).
 const float EXPOSED_MOISTURE = 0.45;
@@ -47,10 +65,9 @@ const float FOOT_RIM_OFFSET = 0.009;
 const float FOOT_RIM_WIDTH = 0.013;
 const float FOOT_RIM_REACH = 0.045;
 
-// Rock contact: a bowl pressed around the outline and the displaced sand as a ring rim.
-const float ROCK_BOWL_WIDTH = 0.16;
-const float ROCK_RIM_OFFSET = 0.22;
-const float ROCK_RIM_WIDTH = 0.08;
+// Rock body ejecta: particles per workgroup and their spread.
+const uint EJECTA_PER_GROUP = 3u;
+const float EJECTA_RANDOM_SPEED = 0.45;
 
 struct StampEffect {
 	float removal;          // metres lowered at this texel (before quantisation)
@@ -148,20 +165,26 @@ StampEffect footEffect(vec2 position, float height, ivec2 globalTexel, out float
 	return StampEffect(removal, rim, inside);
 }
 
-// Contact bowl around the outline of the reference rock where it meets the sand.
-StampEffect rockEffect(vec2 position, float height, ivec2 globalTexel) {
-	vec3 rockCenter = pc.p3.xyz;
-	float distance = rockOutlineDistance(position, height, rockCenter);
-	if (distance <= 0.0) {
-		return StampEffect(0.0, 0.0, 0.0);
+// Resting contact and rock body imprint (sand_detail_rock_contact.glsl).
+// Lowering of a rock body stamp onto the detail surface, from the CONTACT pass.
+float rockBodyAnchor() {
+	uint reachUnits = uDetailWork.scratch[scratchSlot() + SLOT_CONTACT];
+	if (reachUnits == 0u) {
+		return 0.0;
 	}
+	float reach = float(reachUnits) / DETAIL_HEIGHT_UNITS - 1.0;
 
-	float bowl = 1.0 - clamp(distance / ROCK_BOWL_WIDTH, 0.0, 1.0);
-	float removal = min(pc.p1.x * bowl * bowl, erodibleDepth(globalTexel, height));
-	float rimDistance = (distance - ROCK_RIM_OFFSET) / ROCK_RIM_WIDTH;
-	float rim = exp(-rimDistance * rimDistance);
+	return clamp(-reach, 0.0, min(ROCK_BODY_MAX_ANCHOR, 0.5 * pc.p0.z));
+}
 
-	return StampEffect(removal, rim, bowl);
+StampEffect rockEffect(int kind, vec2 position, float height, ivec2 globalTexel, out float wetness) {
+	float erodible = erodibleDepth(globalTexel, height);
+	RockStampShape shape = kind == KIND_ROCK
+		? restingContactShape(position, height, sampleBaseHeight(position).height, erodible)
+		: rockBodyShape(position, height, erodible, rockBodyAnchor());
+	wetness = shape.wetness;
+
+	return StampEffect(shape.removal, shape.depositWeight, shape.press);
 }
 
 // ---- Volume bookkeeping --------------------------------------------------------------------
@@ -214,8 +237,8 @@ vec4 updatedAux(vec4 aux, int kind, float removal, float deposit, float press, f
 		result.r = max(result.r, press * (0.12 + 0.3 * pressedFraction));
 		result.b *= 1.0 - press;
 		result.b = max(result.b, received);
-	} else if (kind == KIND_ROCK) {
-		result.g = max(result.g, press);
+	} else if (kind == KIND_ROCK || kind == KIND_ROCK_BODY) {
+		result.g = max(result.g * (1.0 - received), press);
 		result.b = max(result.b, received);
 	}
 
@@ -225,6 +248,49 @@ vec4 updatedAux(vec4 aux, int kind, float removal, float deposit, float press, f
 // ---- Main ----------------------------------------------------------------------------------
 
 shared bool groupChanged;
+// Ejected sand of the workgroup (rock body stamps): total in DETAIL_HEIGHT_UNITS per texel, the
+// texel count and the summed / highest source position (fixed point, offset by 64 m).
+shared uint groupEjectedUnits;
+shared uint groupEjectedCount;
+shared uint groupEjectedX;
+shared uint groupEjectedZ;
+shared uint groupEjectedTop;
+
+float ejectaHash(uint value) {
+	value ^= value >> 16;
+	value *= 0x7feb352du;
+	value ^= value >> 15;
+	value *= 0x846ca68bu;
+	value ^= value >> 16;
+
+	return float(value >> 8) / 16777216.0;
+}
+
+// Throws the group's ejected sand up as EJECTA_PER_GROUP particles of equal volume, from the
+// mean position of its source texels, outwards from the impact and upwards (p3.z = speed).
+void emitEjecta(uint particleIndex, ivec2 globalTexel) {
+	float count = float(max(groupEjectedCount, 1u));
+	vec2 offset = vec2(groupEjectedX, groupEjectedZ) / DETAIL_HEIGHT_UNITS / count - 64.0;
+	float top = float(groupEjectedTop) / DETAIL_HEIGHT_UNITS - 64.0;
+	vec2 source = pc.p0.xy + offset;
+	float volume = float(groupEjectedUnits) / DETAIL_HEIGHT_UNITS * detailTexelArea() / float(EJECTA_PER_GROUP);
+
+	uint seed = uint(globalTexel.x * 73856093) ^ uint(globalTexel.y * 19349663) ^ (particleIndex * 83492791u);
+	vec3 random = vec3(ejectaHash(seed), ejectaHash(seed + 1u), ejectaHash(seed + 2u)) - 0.5;
+	vec2 outward = normalize(offset + 1.0e-4);
+	float speed = pc.p3.z * (0.6 + 0.8 * ejectaHash(seed + 3u));
+	vec3 velocity = speed * normalize(vec3(outward.x * 0.75, 1.0, outward.y * 0.75) + random * EJECTA_RANDOM_SPEED);
+	vec3 position = vec3(source.x, top + 0.015, source.y) + vec3(random.x, 0.0, random.z) * 0.02;
+	float moisture = imageLoad(iTsrc, detailTexelCell(globalTexel)).g;
+
+	uint slot = sandParticleAllocate(1u);
+	sandParticleEmit(slot, position, volume, velocity, moisture);
+	// Material anchor: where the sand came from. A set clock marks the particle as initialised, so
+	// the particle system keeps the anchor; the emitted volume is booked here instead.
+	uint wrapped = slot % sandParticleControl.capacity;
+	sandParticles.particle[wrapped].extra.yzw = vec3(uintBitsToFloat(packHalf2x16(vec2(1.0e-3, 0.0))), source + random.xz * 0.01);
+	atomicAdd(sandParticleControl.words[SAND_WORD_EMITTED_VOLUME], uint(volume * 1.0e9 + 0.5));
+}
 
 void main() {
 	ivec2 globalTexel = ivec2(pc.p2.xy + 0.5) + ivec2(gl_GlobalInvocationID.xy);
@@ -233,6 +299,11 @@ void main() {
 
 	if (gl_LocalInvocationIndex == 0u) {
 		groupChanged = false;
+		groupEjectedUnits = 0u;
+		groupEjectedCount = 0u;
+		groupEjectedX = 0u;
+		groupEjectedZ = 0u;
+		groupEjectedTop = 0u;
 	}
 	barrier();
 
@@ -240,8 +311,18 @@ void main() {
 	vec2 position = detailTexelToWorld(globalTexel);
 	float height = valid ? loadDetailHeight(globalTexel) : 0.0;
 
+	if (pass == PASS_CONTACT) {
+		bool covered = false;
+		float reach = valid ? rockBodyReach(position, height, covered) : 0.0;
+		if (covered) {
+			atomicMax(uDetailWork.scratch[scratchSlot() + SLOT_CONTACT], quantiseHeight(clamp(reach + 1.0, 1.0e-4, 2.0)));
+		}
+		return;
+	}
+
 	StampEffect effect = StampEffect(0.0, 0.0, 0.0);
 	float pressedFraction = 0.0;
+	float rockWetness = 0.0;
 	if (valid) {
 		if (kind == KIND_DIG) {
 			effect = digEffect(position, height, globalTexel);
@@ -251,17 +332,18 @@ void main() {
 			effect = pushEffect(position, height, globalTexel);
 		} else if (kind == KIND_FOOT) {
 			effect = footEffect(position, height, globalTexel, pressedFraction);
-		} else if (kind == KIND_ROCK) {
-			effect = rockEffect(position, height, globalTexel);
+		} else if (kind == KIND_ROCK || kind == KIND_ROCK_BODY) {
+			effect = rockEffect(kind, position, height, globalTexel, rockWetness);
 		}
 	}
 
 	uint removalUnits = quantiseHeight(effect.removal);
 	uint weightUnits = quantiseWeight(effect.depositWeight);
+	uint ejectedUnits = kind == KIND_ROCK_BODY ? uint(float(removalUnits) * clamp(pc.p3.y, 0.0, 1.0)) : 0u;
 
 	if (pass == PASS_MEASURE) {
-		if (removalUnits > 0u) {
-			atomicAdd(uDetailWork.scratch[scratchSlot() + SLOT_REMOVED], removalUnits);
+		if (removalUnits > ejectedUnits) {
+			atomicAdd(uDetailWork.scratch[scratchSlot() + SLOT_REMOVED], removalUnits - ejectedUnits);
 		}
 		if (weightUnits > 0u) {
 			atomicAdd(uDetailWork.scratch[scratchSlot() + SLOT_WEIGHT], weightUnits);
@@ -276,6 +358,7 @@ void main() {
 	if (changed) {
 		storeDetailHeight(globalTexel, height - removal + deposit);
 		vec4 aux = updatedAux(loadDetailAux(globalTexel), kind, removal, deposit, effect.press, pressedFraction);
+		aux.r = max(aux.r, rockWetness);
 		storeDetailAux(globalTexel, aux);
 		groupChanged = true;
 
@@ -287,9 +370,20 @@ void main() {
 		}
 	}
 
+	if (ejectedUnits > 0u) {
+		atomicAdd(groupEjectedUnits, ejectedUnits);
+		atomicAdd(groupEjectedCount, 1u);
+		atomicAdd(groupEjectedX, quantiseHeight(position.x - pc.p0.x + 64.0));
+		atomicAdd(groupEjectedZ, quantiseHeight(position.y - pc.p0.y + 64.0));
+		atomicMax(groupEjectedTop, quantiseHeight(height + 64.0));
+	}
+
 	barrier();
 	if (gl_LocalInvocationIndex == 0u && groupChanged) {
 		ivec2 groupFirst = ivec2(pc.p2.xy + 0.5) + ivec2(gl_WorkGroupID.xy) * 8;
 		sandDetailMarkBlockActive(groupFirst, ivec2(8), STAMP_ACTIVE_FRAMES);
+	}
+	if (groupEjectedUnits > 0u && gl_LocalInvocationIndex < EJECTA_PER_GROUP) {
+		emitEjecta(gl_LocalInvocationIndex, globalTexel);
 	}
 }
