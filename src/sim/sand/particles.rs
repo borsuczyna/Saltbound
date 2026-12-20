@@ -22,7 +22,7 @@ use super::particle_buffers::{
 };
 use super::pour::SandPour;
 use super::SandFrame;
-use crate::sim::dispatch::{push, push_wide, Push};
+use crate::sim::dispatch::{push, push_full, Push};
 use crate::vulkan::commands::memory_barrier;
 use crate::vulkan::descriptors::GlobalDescriptors;
 use crate::vulkan::pipeline::create_compute_pipeline;
@@ -111,10 +111,13 @@ impl ParticleSystem {
 	}
 
 	fn record_pour(&self, frame: &SandFrame, pour: &SandPour) {
-		let constants = push_wide(
+		// A negative soil share tells the emitter to take that of the ground below.
+		let soil = pour.soil.map_or(-1.0, |share| share.clamp(0.0, 1.0));
+		let constants = push_full(
 			[pour.centre.x, pour.centre.y, pour.centre.z, pour.radius],
 			[pour.thickness, pour.particle_count as f32, pour.particle_volume(), pour.moisture],
 			[pour.velocity.x, pour.velocity.y, pour.velocity.z, pour.random_speed],
+			[soil, 0.0, 0.0, 0.0],
 		);
 		let groups = pour.particle_count.div_ceil(EMIT_GROUP_SIZE);
 		frame.dispatcher.compute_default(self.pipelines.emit, frame.variant, &constants, [groups, 1, 1]);

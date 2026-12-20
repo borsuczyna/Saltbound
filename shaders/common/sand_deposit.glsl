@@ -10,12 +10,19 @@
 //   relief takes the blurred share out again and puts the exact shape in (relief_refine.comp).
 // Every change also grows the dirty box of cells in the particle control block, which bounds the
 // apply pass.
+// Sand laid down carries its soil share (grains of soil dug in the grove stay soil where they land):
+// iSandCellSoil sums, per cell of the main grid, the steps of the laid sand weighted by their soil
+// share, and the apply pass mixes that into the soil tracer by mass (soil_layers.glsl soilLaid).
 // Requires: SAND_PARTICLES_WRITABLE defined before including.
 #ifndef SAND_DEPOSIT_GLSL
 #define SAND_DEPOSIT_GLSL
 
 #include "sand_relief.glsl"
 #include "sand_particles.glsl"
+
+// Soil steps of the sand laid on each cell of the main grid in this frame (r32i, sand cells): the
+// steps of iSandCellChange weighted by the soil share of what landed. Cleared by the apply pass.
+layout(set=0, binding=210, r32i) uniform iimage2D iSandCellSoil;
 
 // Metres of height over one relief texel per step of the change images (SAND_CHANGE_UNIT in the
 // relief passes).
@@ -55,19 +62,28 @@ bool sandFineCell(ivec2 cell) {
 	return all(lessThanEqual(abs(centre - G.detail.xy), vec2(reach)));
 }
 
-// Changes the sand on the relief texel `texel` (counted from the world origin) by `steps`.
-void sandChangeAt(ivec2 texel, int steps) {
+// Changes the sand on the relief texel `texel` (counted from the world origin) by `steps`, of which
+// `soilSteps` are soil (laid sand only; a cut lays open what is below, see the apply pass).
+void sandChangeWithSoil(ivec2 texel, int steps, int soilSteps) {
 	if (steps == 0) {
 		return;
 	}
 	vec2 worldXZ = (vec2(texel) + 0.5) * sandChangeTexel();
 	ivec2 cell = sandChangeCell(worldXZ);
 	imageAtomicAdd(iSandCellChange, cell, steps);
+	if (soilSteps != 0) {
+		imageAtomicAdd(iSandCellSoil, cell, soilSteps);
+	}
 	if (sandFineCell(cell)) {
 		ivec2 slot = texel & ivec2(int(G.detail.w + 0.5) - 1);
 		imageAtomicAdd(iSandFineChange, slot, steps);
 	}
 	sandGrowDepositBox(cell, cell);
+}
+
+// Changes the sand on the relief texel `texel` by `steps` of the sand that lies there.
+void sandChangeAt(ivec2 texel, int steps) {
+	sandChangeWithSoil(texel, steps, 0);
 }
 
 // Uniform cubic B-spline weights: a smooth bump four taps wide whose weights sum to one.
@@ -82,9 +98,9 @@ vec4 sandSplineWeights(float t) {
 	);
 }
 
-// Deposits a volume of sand (m^3) at a world XZ position over 4 x 4 relief texels (about 2.6 cm),
-// so that landed sand forms a smooth surface. `randomValue` in [0, 1).
-void sandDepositVolume(vec2 worldXZ, float volume, float randomValue) {
+// Deposits a volume of sand (m^3) with the soil share `soil` (0..1) at a world XZ position over 4 x 4
+// relief texels (about 2.6 cm), so that landed sand forms a smooth surface. `randomValue` in [0, 1).
+void sandDepositVolume(vec2 worldXZ, float volume, float soil, float randomValue) {
 	if (volume <= 0.0) {
 		return;
 	}
@@ -96,7 +112,8 @@ void sandDepositVolume(vec2 worldXZ, float volume, float randomValue) {
 	vec4 weightsX = sandSplineWeights(fraction.x);
 	vec4 weightsY = sandSplineWeights(fraction.y);
 
-	// Integer shares; the rounding remainder goes to a central tap so the sum is exact.
+	// Integer shares; the rounding remainder goes to a central tap so the sum is exact. The soil of
+	// each tap follows its share (rounded up by the same random value, so it stays unbiased).
 	int distributed = 0;
 	int shares[16];
 	for (int index = 0; index < 16; index++) {
@@ -104,8 +121,10 @@ void sandDepositVolume(vec2 worldXZ, float volume, float randomValue) {
 		distributed += shares[index];
 	}
 	shares[5] += total - distributed;
+	float share = clamp(soil, 0.0, 1.0);
 	for (int index = 0; index < 16; index++) {
-		sandChangeAt(firstTexel + ivec2(index % 4, index / 4), shares[index]);
+		int soilSteps = share > 0.0 ? sandStochasticSteps(float(shares[index]) * share, randomValue) : 0;
+		sandChangeWithSoil(firstTexel + ivec2(index % 4, index / 4), shares[index], soilSteps);
 	}
 	atomicAdd(sandParticleControl.words[SAND_WORD_DEPOSITED_VOLUME], uint(volume * 1.0e9 + 0.5));
 }

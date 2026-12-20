@@ -60,7 +60,9 @@ bool pRelief() { return uSimParams.sand.g.y > 0.5; }
 // ---- Sand in transit ----
 
 // Two halves of a toroidal grid of excessWide^2 cells around the fine body map, in steps of
-// 1 / SAND_EXCESS metres over one cell (integer atomics, nothing is lost by rounding).
+// 1 / SAND_EXCESS metres over one cell (integer atomics, nothing is lost by rounding). Behind them two
+// more halves of the same layout hold the soil in transit: the same steps weighted by the soil share
+// of the sand they belong to, so the sand keeps its soil on the way (sandTransitSoil).
 layout(std430, set=0, binding=165) buffer SandTransit {
 	int excess[];
 } uTransit;
@@ -74,6 +76,29 @@ int sandExcessSlot(ivec2 c) {
 
 int sandExcessIn(ivec2 c) { return uTransit.excess[pTransitIn() * pExcessWide() * pExcessWide() + sandExcessSlot(c)]; }
 int sandExcessOut(ivec2 c) { return (1 - pTransitIn()) * pExcessWide() * pExcessWide() + sandExcessSlot(c); }
+
+// Place of the soil of a place of the transit grid (sandExcessOut or the read half).
+int sandExcessSoil(int place) { return place + 2 * pExcessWide() * pExcessWide(); }
+
+// Soil share of the sand in transit that reaches cell c in this step (of what is taken back where it
+// is less than none), 0 where none.
+float sandTransitSoil(ivec2 c) {
+	int sand = sandExcessIn(c);
+	if (sand == 0) {
+		return 0.0;
+	}
+	int soil = uTransit.excess[sandExcessSoil(pTransitIn() * pExcessWide() * pExcessWide() + sandExcessSlot(c))];
+	return clamp(float(soil) / float(sand), 0.0, 1.0);
+}
+
+// Books `amount` (in units of SAND_EXCESS) with the soil share `soil` at a place of the transit grid.
+void sandTransitAdd(int place, int amount, float soil) {
+	atomicAdd(uTransit.excess[place], amount);
+	int share = int(round(float(amount) * clamp(soil, 0.0, 1.0)));
+	if (share != 0) {
+		atomicAdd(uTransit.excess[sandExcessSoil(place)], share);
+	}
+}
 
 // ---- The grid ----
 
@@ -120,6 +145,33 @@ float sandToolAt(vec2 p, float h) {
 		}
 	}
 	return tool;
+}
+
+// Depth the spade takes in this step at p (m, positive), averaged over the cell; h: its height before
+// the tools. Only this goes into the hands: feet, furrows and hollows move sand on the ground.
+float sandDugAt(vec2 p, float h) {
+	float dug = 0.0;
+	for (uint o = 0u; o < sandOpCount(); o++) {
+		if (sandOpKind(o) == SAND_DIG && sandOpDistance(o, p) < sandOpB(o).w + pDx()) {
+			dug -= min(sandOpCell(o, p, pDx(), uSandTiles.feel[o], h), 0.0);
+		}
+	}
+	return dug;
+}
+
+// Sand the pour of the tools lays down in this step at p (x, m) and the soil in it (y, m): the soil
+// share the player's hands carry (tools[3k + 2].z of a pour). Every other tool moves the sand of the
+// place it works, which keeps its own soil.
+vec2 sandPourAt(vec2 p, float h) {
+	vec2 gain = vec2(0.0);
+	for (uint o = 0u; o < sandOpCount(); o++) {
+		if (sandOpKind(o) != SAND_POUR || !(sandOpDistance(o, p) < sandOpB(o).w + pDx())) {
+			continue;
+		}
+		float laid = max(sandOpCell(o, p, pDx(), uSandTiles.feel[o], h), 0.0);
+		gain += vec2(laid, laid * clamp(sandOpC(o).z, 0.0, 1.0));
+	}
+	return gain;
 }
 
 // Underside of the bodies above cell c plus the bearing, 1000 where there is none, and the top of a
@@ -271,18 +323,18 @@ int sandLandsWith(SandAround a, float h, int given) {
 int sandLands(ivec2 c, float h, int given) { return sandLandsWith(sandAround(c), h, given); }
 
 // Books `amount` (in units of SAND_EXCESS) as transit at cell c, the share `go` (0..1 per axis, signed
-// by direction) one cell further along each axis.
-void sandCarry(ivec2 c, int amount, vec2 go) {
+// by direction) one cell further along each axis. soil: the soil share of that sand.
+void sandCarry(ivec2 c, int amount, vec2 go, float soil) {
 	int ax = int(float(amount) * min(abs(go.x), 1.0));
 	int az = int(float(amount) * min(abs(go.y), 1.0 - min(abs(go.x), 1.0)));
 	if (ax != 0) {
-		atomicAdd(uTransit.excess[sandExcessOut(c + ivec2(go.x > 0.0 ? 1 : -1, 0))], ax);
+		sandTransitAdd(sandExcessOut(c + ivec2(go.x > 0.0 ? 1 : -1, 0)), ax, soil);
 	}
 	if (az != 0) {
-		atomicAdd(uTransit.excess[sandExcessOut(c + ivec2(0, go.y > 0.0 ? 1 : -1))], az);
+		sandTransitAdd(sandExcessOut(c + ivec2(0, go.y > 0.0 ? 1 : -1)), az, soil);
 	}
 	if (amount - ax - az != 0) {
-		atomicAdd(uTransit.excess[sandExcessOut(c)], amount - ax - az);
+		sandTransitAdd(sandExcessOut(c), amount - ax - az, soil);
 	}
 }
 

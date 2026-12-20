@@ -7,7 +7,8 @@
 //
 // tools[3k]     stroke: start xz, end xz. foot, mound, lump: position, heading x, z
 // tools[3k + 1] radius (foot: length), amount in metres (dig, pour: volume in m3 this step), kind, reach
-// tools[3k + 2] 1 = first frame of a stroke (lump: 1 + packing), seed, mirror or moisture, stretch
+// tools[3k + 2] 1 = first frame of a stroke (lump: 1 + packing), seed, mirror or moisture (pour: soil
+//               share of the poured sand, sandPourAt), stretch
 //
 // dig:  the spade takes `volume` with a soft brush around the stroke (sandSoft); the walls of the
 //       hollow then slide to the angle the sand they lay bare can stand, so a hole that gets deeper

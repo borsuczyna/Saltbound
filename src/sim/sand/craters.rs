@@ -61,6 +61,8 @@ pub fn throw_out(c: &SandCrater, ground: f32) -> ([SandMound; RING], SandPour) {
 		velocity: c.velocity,
 		// Dry sand fans out wider than damp (swash SandFlight: ±0.5 rad, 45 % against ±0.25, 25 %).
 		random_speed: c.velocity.length() * if c.moisture < 0.08 { 0.45 } else { 0.25 },
+		// What lay there flies: soil in the grove, sand on the beach.
+		soil: None,
 	};
 	(hollows, launch)
 }

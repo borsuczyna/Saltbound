@@ -102,6 +102,8 @@ pub struct WindowUpdate {
 #[derive(Default)]
 pub struct Feedback {
 	pub removed_volume: f32,
+	/// Soil in the removed sand (m³), see `crate::sim::inventory`.
+	pub removed_soil: f32,
 	pub deposited_volume: f32,
 	pub average_log_luminance: Option<f32>,
 	pub window: Option<WindowUpdate>,

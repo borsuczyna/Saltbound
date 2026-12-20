@@ -143,7 +143,9 @@ volume as grains. `RockSandFrame` and `src/world/rocks/sand_contact.rs` are gone
 - 161 `iSandRelief[4]` (r32f storage, one per mip).
 - 162 `SandReliefTiles`: window moves (CPU), indirect arguments, tile state and marks, jobs.
 - 163 fresh values of the jobs of a step; 164 the bank (owners, pages, tiles).
-- 165 `SandTransit`: two halves of `EXCESS` steps per cell, read / written by alternate steps.
+- 165 `SandTransit`: two halves of `EXCESS` steps per cell, read / written by alternate steps, then
+  two halves of the same layout with the soil in that sand (the steps weighted by its soil share,
+  `sandExcessSoil`, `sandTransitAdd`, `sandTransitSoil`; cleared with the sand half it belongs to).
 - 95 `iSandFineChange` (r32i, relief texel slots), 96 `iSandCellChange` (r32i, main grid cells).
 - `G.detail` = (window centre x, z, size m, texels per side).
 - The old sand terrain (bindings 20-22, `uT` / `iTsrc` / `iTdst`) and its two descriptor set
@@ -152,8 +154,12 @@ volume as grains. `RockSandFrame` and `src/world/rocks/sand_contact.rs` are gone
   (`sim_images.glsl`). `groundSandState` returns the swash state (x moisture, y film, z ripples,
   w packing).
 - Feedback counters (binding 32): `c[4]` / `c[5]` = deepest water / fastest deep flow of the frame
-  (float bits), read back for the next time step. `c[0]` / `c[1]` = sand removed / added by the tools
-  (1e-6 m3), from the main grid (the relief only refines the shape of what it took or laid).
+  (float bits), read back for the next time step. `c[0]` / `c[1]` = sand removed by the spade /
+  added by the tools (1e-6 m3), from the main grid (the relief only refines the shape of what it took
+  or laid); feet, furrows and crater hollows only move sand on the ground and are not booked into the
+  hands.
+  `c[2]` = the soil in the sand the spade removed (1e-6 m3, `soilOfCut`), carried by the hands
+  (`sim::inventory`).
 
 ## The player in the water
 
@@ -219,6 +225,39 @@ plants and bodies.
 
 `ground_query.glsl` is unchanged: `groundSandState` keeps its four channels; shaders that need the
 soil read `soilShareAt(xz)` from `shaders/common/ground_soil.glsl`.
+
+### Soil carried by dug sand (210-214)
+
+Sand keeps its soil share from where it is taken to where it is laid down
+(`shaders/common/soil_layers.glsl`): what is laid mixes into the 2 cm surface layer of the tracer by
+mass, `(SOIL_LAYER own + laid their) / (SOIL_LAYER + laid)`, so dug grove soil dumped on the beach
+makes a patch of soil, beach sand dumped on the grove covers it with sand, and mixed loads give a
+blend. Digging lays open what is under the surface (`soilUnder`): above the undisturbed surface a heap
+of what its surface shows, below it the ground map's soil down to its depth, sand below.
+
+| Binding | Name | Kind | Written by | Read by |
+|---|---|---|---|---|
+| 210 | `iSandCellSoil` | r32i storage, sand grid size: steps of `iSandCellChange` laid by grains, weighted by their soil share | `sandDepositVolume` (`sand_deposit.glsl`) | `sand_particle_deposit.comp` (mixes and clears) |
+
+Where the share travels:
+
+- Spade and pour (Shift+LMB, RMB): `sand_evolve` books the soil of what the tools cut into `c[2]`
+  (`soilOfCut`: the surface layer, then the layer at the bottom of the cut); the inventory carries the
+  mixed load and a pour hands its share to the queue (`tools[3k + 2].z` of a pour, `sandPourAt`).
+- Held sand (LMB): every grain takes the share of the layer it was cut from (`grainSoil` in
+  `sand_clump_grains.comp`, the tracer before the cut is applied) in `SandParticle.tag.z` (bit 0 the
+  anchor flag, bits 1-10 the share in 1/1023, `sandParticleSoil`); trickle, release, flight and
+  landing keep it, and `sandDepositVolume(xz, volume, soil, random)` lays it down.
+- Grains of a crater: `sand_particle_emit.comp` p3.x is the share of the sand (negative: that of the
+  ground below the launch, `SandPour::soil = None`).
+- Bodies: sand squeezed out or sliding off a flank goes into transit with the soil of its cell,
+  transit keeps the share of what it carries, and the relief hands back with the soil of its cell.
+- Water: unchanged (`soilWash`, `soilArrives`); a soil heap on the beach washes at 0.16 of the rate
+  of sand and blends with the sand that arrives, slowly.
+
+Grass and litter come from the island (flora placement, `uLitterMap`) and never grow on laid soil; the
+litter under a heap is buried (`floorLitterLeft`). Laid soil is bare and shades as the forest floor
+(`applySoil`: humus and sandy soil scans, triplanar on the terrain).
 
 ### Flora port: what came from swash
 

@@ -123,6 +123,8 @@ layout(set=0, binding=127, r32f) uniform image2D iRockWetness;
 // 194 uLitterWash, 195 iLitterWash, 197 LitterDraw, 198 LitterMeshes: shaders/litter/litter_common.glsl.
 // 199 uFloorAlbedo, 200 uFloorNormal, 201 uFloorSurface (forest floor scans):
 // shaders/terrain/floor/floor_textures.glsl.
+// ---- Soil carried by dug sand (210-214), see docs/swash_port.md ----
+// 210 iSandCellSoil (soil of the sand laid on each cell of the main grid): shaders/common/sand_deposit.glsl.
 // ---- Vegetation (180-189): palms, shrubs, grass and the sun shadow map, see docs/flora.md ----
 // Storage buffers 180-183 (vertices, instances, models, visible list) are declared in
 // shaders/flora/flora_common.glsl, 184 (frame state and indirect draws) in flora_frame.glsl,

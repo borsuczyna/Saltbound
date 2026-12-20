@@ -113,6 +113,7 @@ impl Renderer {
 		let luminance = f32::from_bits(counters[8]);
 		Feedback {
 			removed_volume: counters[0] as f32 * FIXED_POINT_SCALE,
+			removed_soil: counters[2] as f32 * FIXED_POINT_SCALE,
 			deposited_volume: counters[1] as f32 * FIXED_POINT_SCALE,
 			average_log_luminance: luminance.is_finite().then_some(luminance),
 			window: Some(WindowUpdate {

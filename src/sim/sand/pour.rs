@@ -17,6 +17,9 @@ pub struct SandPour {
 	pub velocity: Vec3,
 	/// Random speed of individual particles (m/s); also the outward fraying of the rim.
 	pub random_speed: f32,
+	/// Soil share of the sand (0 beach sand .. 1 soil); `None`: that of the ground below the centre
+	/// (sand thrown out of the ground, `sand_particle_emit.comp`).
+	pub soil: Option<f32>,
 }
 
 impl SandPour {
@@ -34,6 +37,7 @@ impl SandPour {
 			moisture: 0.12,
 			velocity: Vec3::ZERO,
 			random_speed: 0.06,
+			soil: Some(0.0),
 		}
 	}
 

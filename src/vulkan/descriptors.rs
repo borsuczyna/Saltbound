@@ -129,6 +129,8 @@ pub mod binding {
 	pub const SUN_SHADOW: u32 = 186;
 	pub const FLORA_CANOPY: u32 = 187;
 	pub const FLORA_GROUND: u32 = 188;
+	// ---- Soil carried by dug sand (210-214), see docs/swash_port.md ----
+	pub const SAND_CELL_SOIL_STORE: u32 = 210;
 }
 
 /// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
@@ -278,7 +280,7 @@ impl GlobalDescriptors {
 			add(index, Kind::STORAGE_IMAGE);
 		}
 		// ---- /A5 ----
-		for index in [SAND_FINE_CHANGE_STORE, SAND_CELL_CHANGE_STORE, CLUMP_SURFACE_STORE] {
+		for index in [SAND_FINE_CHANGE_STORE, SAND_CELL_CHANGE_STORE, SAND_CELL_SOIL_STORE, CLUMP_SURFACE_STORE] {
 			add(index, Kind::STORAGE_IMAGE);
 		}
 		for index in [CLUMP_SURFACE, MINERALS, RELIEF, REST_HEIGHT] {
@@ -525,6 +527,7 @@ impl GlobalDescriptors {
 		let relief = sources.relief;
 		list.push(storage(SAND_FINE_CHANGE_STORE, &relief.fine_change));
 		list.push(storage(SAND_CELL_CHANGE_STORE, &relief.cell_change));
+		list.push(storage(SAND_CELL_SOIL_STORE, &relief.cell_soil));
 		list.push(sampled(SAND_RELIEF, &relief.relief, samplers.linear_repeat_mips));
 		let mips = std::iter::once(relief.relief.view).chain(relief.relief_mips.iter().copied());
 		let infos = mips
