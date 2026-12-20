@@ -90,6 +90,8 @@ pub mod binding {
 	pub const SAND_PARTICLE_LIGHT: u32 = 109;
 	// ---- /Sand particles ----
 	pub const SAND_CLUMP_GRAINS: u32 = 104;
+	// ---- Audio (130-139) ----
+	pub const ACOUSTIC_BINS: u32 = 130;
 }
 
 /// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
@@ -130,6 +132,8 @@ pub struct BindingSources<'a> {
 	pub sand: &'a crate::sim::sand::SandResources,
 	// ---- Water ----
 	pub water_climate: &'a Buffer,
+	// ---- Audio ----
+	pub acoustic_bins: &'a Buffer,
 }
 
 pub struct Samplers {
@@ -240,6 +244,8 @@ impl GlobalDescriptors {
 			add(index, Kind::STORAGE_BUFFER);
 		}
 		// ---- /Sand particles ----
+		// ---- Audio ----
+		add(ACOUSTIC_BINS, Kind::STORAGE_BUFFER);
 
 		unsafe {
 			let layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&layout_bindings);
@@ -467,6 +473,8 @@ impl GlobalDescriptors {
 		list.push(buffer(SAND_PARTICLE_LIGHT, Kind::STORAGE_BUFFER, &particle_buffers.light, vk::WHOLE_SIZE));
 		// ---- /Sand particles ----
 		list.push(buffer(SAND_CLUMP_GRAINS, Kind::STORAGE_BUFFER, &sand.clump_grains, vk::WHOLE_SIZE));
+		// ---- Audio ----
+		list.push(buffer(ACOUSTIC_BINS, Kind::STORAGE_BUFFER, sources.acoustic_bins, vk::WHOLE_SIZE));
 		list
 	}
 

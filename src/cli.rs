@@ -29,6 +29,15 @@ pub struct Args {
 	/// Scripted tool use for tests: "dig", "deposit" held from frame 5 on.
 	pub script_tool: Option<String>,
 	pub debug_mode: u32,
+	// ---- Audio ----
+	/// Disable all sound output.
+	pub no_audio: bool,
+	/// Render the water audio offline into this WAV file (deterministic, fixed time step).
+	pub audio_capture: Option<String>,
+	/// Length of the audio capture in seconds.
+	pub audio_seconds: f32,
+	/// Simulation time skipped before the capture starts (swell spin-up), seconds.
+	pub audio_start: f32,
 }
 
 impl Args {
@@ -54,6 +63,10 @@ impl Args {
 			rock: false,
 			script_tool: None,
 			debug_mode: 0,
+			no_audio: false,
+			audio_capture: None,
+			audio_seconds: 20.0,
+			audio_start: 2.5,
 		};
 		let mut iterator = std::env::args().skip(1);
 		while let Some(flag) = iterator.next() {
@@ -86,6 +99,11 @@ impl Args {
 				// ---- A5 ----
 				"--no-taa" => {}
 				"--debug" => args.debug_mode = value().parse().unwrap_or(0),
+				// ---- Audio ----
+				"--no-audio" => args.no_audio = true,
+				"--audio-capture" => args.audio_capture = Some(value()),
+				"--audio-seconds" => args.audio_seconds = value().parse().unwrap_or(20.0),
+				"--audio-start" => args.audio_start = value().parse().unwrap_or(2.5),
 				other => eprintln!("unknown argument: {other}"),
 			}
 		}

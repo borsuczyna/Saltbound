@@ -51,8 +51,41 @@ pub const PRESETS: &[Preset] = &[
 	Preset { name: "pour_rock_flow", forward: 0.0, eye_height: 1.75, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: 0.0, sun_degrees: 30.0, tool: None, frames: 285 },
 	Preset { name: "pour_rock_rest", forward: 0.0, eye_height: 1.75, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: 0.0, sun_degrees: 30.0, tool: None, frames: 375 },
 	// ---- /Sand particles ----
+	// ---- Audio scenarios ---- (camera of "trench_flow" / "pit_pour" is placed by src/excavation.rs)
+	Preset { name: "calm_water", forward: 1.0, eye_height: 0.6, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -8.0, sun_degrees: 6.0, tool: None, frames: 300 },
+	Preset { name: "trench_flow", forward: 0.0, eye_height: 1.6, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -30.0, sun_degrees: 30.0, tool: Some("trench"), frames: 900 },
+	Preset { name: "pit_pour", forward: 0.0, eye_height: 1.6, absolute_y: None, yaw_degrees: 0.0, pitch_degrees: -30.0, sun_degrees: 30.0, tool: Some("pour"), frames: 720 },
 ];
 
 pub fn find(name: &str) -> Option<&'static Preset> {
 	PRESETS.iter().find(|preset| preset.name == name)
+}
+
+// ---- Audio scenarios ----
+/// Wave climate a preset needs instead of the default swell.
+#[derive(Clone, Copy)]
+pub struct SeaState {
+	pub swell_amplitude: f32,
+	pub swell_period: f32,
+	pub cross_sea: f32,
+}
+
+/// The panel's "Calm" wave preset.
+pub const CALM_SEA: SeaState = SeaState { swell_amplitude: 0.06, swell_period: 6.0, cross_sea: 0.2 };
+
+/// Calm water for the lapping scenario.
+pub fn sea_state(name: &str) -> Option<SeaState> {
+	(name == "calm_water").then_some(CALM_SEA)
+}
+
+/// Swell amplitude (m) a scenario imposes at `seconds` of game time, if it changes the sea while
+/// running. "trench_flow" keeps the default swell for 24 s (the uprush feeds the dug channel),
+/// then calms it over 6 s so the channel drains and falls silent.
+pub fn scheduled_swell(name: &str, seconds: f32, default_amplitude: f32) -> Option<f32> {
+	if name != "trench_flow" {
+		return None;
+	}
+	let calm = 0.02;
+	let fade = ((seconds - 24.0) / 6.0).clamp(0.0, 1.0);
+	Some(default_amplitude + (calm - default_amplitude) * fade)
 }

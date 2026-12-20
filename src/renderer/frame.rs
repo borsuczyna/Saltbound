@@ -22,7 +22,8 @@ impl Renderer {
 		unsafe {
 			self.context.device.wait_for_fences(&[self.frames[slot].in_flight], true, u64::MAX).unwrap();
 		}
-		let feedback = self.collect_feedback(slot);
+		let mut feedback = self.collect_feedback(slot);
+		feedback.acoustics = self.acoustics.collect(slot); // ---- Audio ----
 
 		let acquired = unsafe {
 			self.context.swapchain_loader.acquire_next_image(
@@ -101,6 +102,7 @@ impl Renderer {
 				terrain: readback.terrain().to_vec(),
 				water: readback.water().to_vec(),
 			}),
+			acoustics: None, // ---- Audio ---- filled by `render`
 		}
 	}
 
@@ -185,6 +187,15 @@ impl Renderer {
 		});
 		record_climate_update(&dispatcher, &self.sim_resources.climate, &self.simulation.climate());
 		let variant = self.simulation.parity.variant();
+		// ---- Audio ---- acoustic descriptor of the finished water state
+		let acoustic_input = super::acoustics::AcousticInput {
+			listener: input.camera_position,
+			rock: input.rock,
+			frame_index: self.frame_counter,
+		};
+		self.acoustics.record(&dispatcher, variant, slot, self.resolution, self.domain_size, &acoustic_input);
+		self.profiler.mark(context, command_buffer, slot, "audio");
+		// ---- /Audio ----
 		if input.global_illumination {
 			self.global_illumination.record(&dispatcher, variant);
 			self.profiler.mark(context, command_buffer, slot, "gi");

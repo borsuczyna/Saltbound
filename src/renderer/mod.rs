@@ -1,5 +1,6 @@
 //! Frame orchestration: owns every GPU resource and records one frame at a time.
 
+mod acoustics; // ---- Audio ----
 mod atmosphere;
 mod bindings;
 mod clump_draw;
@@ -34,6 +35,8 @@ use crate::vulkan::descriptors::GlobalDescriptors;
 use crate::vulkan::swapchain::Swapchain;
 use crate::vulkan::VulkanContext;
 
+use acoustics::AcousticAnalysis; // ---- Audio ----
+pub use acoustics::AcousticReadback; // ---- Audio ----
 use atmosphere::AtmosphereResources;
 use global_illumination::GlobalIllumination;
 use screen_ao::ScreenAo;
@@ -92,6 +95,9 @@ pub struct Feedback {
 	pub deposited_volume: f32,
 	pub average_log_luminance: Option<f32>,
 	pub window: Option<WindowUpdate>,
+	// ---- Audio ----
+	/// Acoustic descriptor of a finished frame (see src/audio).
+	pub acoustics: Option<AcousticReadback>,
 }
 
 pub struct Renderer {
@@ -114,6 +120,7 @@ pub struct Renderer {
 	scene: ScenePipelines,
 	post: PostPipelines,
 	taa: Taa, // ---- A5 ----
+	acoustics: AcousticAnalysis, // ---- Audio ----
 	profiler: GpuProfiler,
 	globals_buffer: Buffer,
 	frames: Vec<FrameSync>,
@@ -153,6 +160,7 @@ impl Renderer {
 		let scene = ScenePipelines::new(&context, &descriptors);
 		let post = PostPipelines::new(&context, &descriptors);
 		let taa = Taa::new(&context, descriptors.pipeline_layout); // ---- A5 ----
+		let acoustics = AcousticAnalysis::new(&context, descriptors.pipeline_layout); // ---- Audio ----
 		let profiler = GpuProfiler::new(&context);
 
 		let globals_buffer = Buffer::host(
@@ -184,6 +192,7 @@ impl Renderer {
 			scene,
 			post,
 			taa,
+			acoustics,
 			profiler,
 			globals_buffer,
 			frames,
@@ -215,6 +224,7 @@ impl Renderer {
 			&self.ocean,
 			&self.sim_resources,
 			&self.targets,
+			&self.acoustics.bins,
 		);
 		self.descriptors.write(&self.context, &sources);
 	}
@@ -304,6 +314,7 @@ impl Drop for Renderer {
 		self.scene.destroy(context);
 		self.post.destroy(context);
 		self.taa.destroy(context); // ---- A5 ----
+		self.acoustics.destroy(context); // ---- Audio ----
 		self.profiler.destroy(context);
 		self.simulation.destroy(context);
 		self.sim_resources.destroy(context);

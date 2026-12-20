@@ -121,4 +121,9 @@ layout(set=0, binding=110, std430) readonly buffer WaterClimate {
 // (per-particle lighting) are declared in sand_particles.glsl, 108 (surface layer grid) in
 // shaders/sim/sand_particle_layer.glsl.
 
+// ---- Audio (130-139): acoustic analysis of the water, see docs/audio.md ----
+// Fixed-point received intensity per (ring, sector, feature); layout in shaders/audio/acoustic_layout.glsl.
+layout(set=0, binding=130, std430) buffer AcousticBins { uint bins[]; } uAcoustic;
+// ---- /Audio ----
+
 #endif

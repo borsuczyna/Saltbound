@@ -1,0 +1,105 @@
+#version 450
+// Acoustic analysis: reduces the water state around the listener into the acoustic descriptor
+// grid (sector x ring x feature, see acoustic_layout.glsl). Runs once per frame after the
+// simulation, read-only on the water / foam / terrain images.
+//
+// Two dispatches share this shader:
+//   near pass (p0.w = 0): every sim cell of the square window around the listener; cells farther
+//                         than ACOUSTIC_NEAR_RADIUS are skipped. Owns rings 0-3.
+//   far pass  (p0.w = 1): one sample per (stride x stride) block of the whole domain, standing for
+//                         the block's area; samples inside ACOUSTIC_NEAR_RADIUS are skipped.
+//                         Owns rings 4-5.
+// Each invocation evaluates a 2 x 2 group of samples. Each workgroup reduces into shared memory
+// with integer atomics (fixed point with dithered rounding, so tiny contributions stay unbiased),
+// then flushes its non-zero bins into binding 130. Only the rings of the current pass live in
+// shared memory, which keeps the per-workgroup clear / flush cheap.
+//
+// Push constants:
+//   p0 = (listener x, y, z, pass)
+//   p1 = (window origin cell x, window origin cell z, sample stride (cells), window size (samples))
+//   p2 = (rock centre x, y, z, rock enabled)
+//   p3 = (frame index, 0, 0, 0)
+// Dispatch: ceil(samples per side / 32)^2 workgroups per pass.
+
+#include "acoustic_features.glsl"
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+const uint WORKGROUP_INVOCATIONS = 256u;
+const int SAMPLES_PER_INVOCATION_EDGE = 2;
+const float MAX_CONTRIBUTION = 2000.0;
+const uint NEAR_RINGS = 4u;
+const uint BINS_PER_RING = ACOUSTIC_SECTORS * ACOUSTIC_FEATURES;
+const uint SHARED_BIN_COUNT = NEAR_RINGS * BINS_PER_RING;
+
+shared uint sharedBins[SHARED_BIN_COUNT];
+
+float ditherHash(uvec2 cell, uint frame) {
+	uint state = cell.x * 1973u + cell.y * 9277u + frame * 26699u;
+	state = (state ^ (state >> 15)) * 0x2c1b3c6du;
+	state = (state ^ (state >> 12)) * 0x297a2d39u;
+	state ^= state >> 15;
+	return float(state & 0xffffu) / 65536.0;
+}
+
+void accumulate(ivec2 cell, float area, vec3 listener, vec4 rock, bool farPass, uint firstRing) {
+	vec4 water = imageLoad(iW, cell);
+	float surfaceHeight = imageLoad(iTsrc, cell).r + water.r;
+	vec3 offset = vec3(cellToWorld(cell), surfaceHeight).xzy - listener;
+	float distance = length(offset);
+	bool inNearDisc = distance < ACOUSTIC_NEAR_RADIUS;
+	if (farPass == inNearDisc) {
+		return;
+	}
+
+	AcousticFeatures features = evaluateAcousticFeatures(cell, rock);
+	float received = area / (distance * distance + ACOUSTIC_NEAR_FIELD * ACOUSTIC_NEAR_FIELD);
+	uint ring = acousticRing(distance) - firstRing;
+	uint sector = acousticSector(offset.xz);
+	float dither = ditherHash(uvec2(cell), uint(pc.p3.x));
+	for (uint feature = 0u; feature < ACOUSTIC_FEATURES; ++feature) {
+		float value = features.values[feature];
+		if (value > 0.0) {
+			float scaled = min(value * received, MAX_CONTRIBUTION) * ACOUSTIC_FIXED_POINT + dither;
+			uint counts = uint(scaled);
+			if (counts > 0u) {
+				atomicAdd(sharedBins[acousticBinIndex(ring, sector, feature)], counts);
+			}
+		}
+	}
+}
+
+void main() {
+	for (uint bin = gl_LocalInvocationIndex; bin < SHARED_BIN_COUNT; bin += WORKGROUP_INVOCATIONS) {
+		sharedBins[bin] = 0u;
+	}
+	barrier();
+
+	vec3 listener = pc.p0.xyz;
+	bool farPass = pc.p0.w > 0.5;
+	uint firstRing = farPass ? NEAR_RINGS : 0u;
+	int stride = max(int(pc.p1.z + 0.5), 1);
+	int windowSamples = int(pc.p1.w + 0.5);
+	float spacing = float(stride) * cellSize();
+	ivec2 firstSample = ivec2(gl_GlobalInvocationID.xy) * SAMPLES_PER_INVOCATION_EDGE;
+	for (int y = 0; y < SAMPLES_PER_INVOCATION_EDGE; ++y) {
+		for (int x = 0; x < SAMPLES_PER_INVOCATION_EDGE; ++x) {
+			ivec2 samplePosition = firstSample + ivec2(x, y);
+			ivec2 cell = farPass ? samplePosition * stride + stride / 2 : ivec2(pc.p1.xy) + samplePosition;
+			bool inWindow = all(lessThan(samplePosition, ivec2(windowSamples)));
+			if (inWindow && cellInBounds(cell)) {
+				accumulate(cell, spacing * spacing, listener, pc.p2, farPass, firstRing);
+			}
+		}
+	}
+	barrier();
+
+	uint globalOffset = firstRing * BINS_PER_RING;
+	uint passBins = farPass ? (ACOUSTIC_RINGS - NEAR_RINGS) * BINS_PER_RING : SHARED_BIN_COUNT;
+	for (uint bin = gl_LocalInvocationIndex; bin < passBins; bin += WORKGROUP_INVOCATIONS) {
+		uint value = sharedBins[bin];
+		if (value != 0u) {
+			atomicAdd(uAcoustic.bins[globalOffset + bin], value);
+		}
+	}
+}
