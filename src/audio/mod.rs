@@ -124,7 +124,7 @@ impl AudioSystem {
 		settings: &AudioSettings,
 	) {
 		if let Some(readback) = acoustics {
-			let field = AcousticField::decode(readback.listener, &readback.bins);
+			let field = AcousticField::decode(&readback.bins);
 			self.scene = SoundScene::from_field(&field, forward, underwater);
 			if self.trace && self.frames % 60 == 0 {
 				println!("audio frame {} listener {:.1?} facing {:.2?}\n{}", self.frames, readback.listener, forward, SoundScene::trace(&field));

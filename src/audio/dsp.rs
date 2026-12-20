@@ -121,7 +121,6 @@ impl Noise {
 /// Coefficients of a state-variable filter (Zavalishin's topology-preserving transform).
 #[derive(Clone, Copy, Default)]
 pub struct SvfCoefficients {
-	g: f32,
 	k: f32,
 	a1: f32,
 	a2: f32,
@@ -135,7 +134,7 @@ impl SvfCoefficients {
 		let g = (PI * cutoff / sample_rate).tan();
 		let k = 1.0 / q.max(0.05);
 		let a1 = 1.0 / (1.0 + g * (g + k));
-		Self { g, k, a1, a2: g * a1, a3: g * g * a1 }
+		Self { k, a1, a2: g * a1, a3: g * g * a1 }
 	}
 }
 
@@ -234,9 +233,4 @@ pub fn fast_sine(phase: f32) -> f32 {
 pub fn equal_power_pan(pan: f32) -> (f32, f32) {
 	let angle = (pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
 	(angle.cos(), angle.sin())
-}
-
-/// Linear amplitude of a level in decibels.
-pub fn decibels(level: f32) -> f32 {
-	10.0f32.powf(level / 20.0)
 }

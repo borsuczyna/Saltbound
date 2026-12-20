@@ -25,7 +25,6 @@ pub struct LayerBlock<'a> {
 	pub gains_end: BedGains,
 	/// Low-pass cut-off (Hz) for air absorption and head shadow.
 	pub air_cutoff: f32,
-	pub intensity: f32,
 	pub parameters: [f32; 2],
 	/// Latest spatial image (for grain directions).
 	pub image: &'a SpatialImage,
@@ -49,7 +48,6 @@ impl LayerBlock<'_> {
 #[derive(Default)]
 pub struct SmoothedLayer {
 	level: Envelope,
-	intensity: Envelope,
 	image_gains: [OnePole; 4],
 	cutoff: OnePole,
 	parameters: [OnePole; 2],
@@ -85,7 +83,6 @@ impl SmoothedLayer {
 		}
 
 		let level = self.level.follow(target.level, attack, release);
-		let intensity = self.intensity.follow(target.intensity, attack, release);
 		let mut gains_end = [0.0; 4];
 		for (slot, gain) in gains_end.iter_mut().enumerate() {
 			*gain = level * self.image_gains[slot].step(image_target[slot], image_rate);
@@ -101,7 +98,6 @@ impl SmoothedLayer {
 			gains_start,
 			gains_end,
 			air_cutoff: self.cutoff.step(cutoff_target, tone_rate),
-			intensity,
 			parameters,
 			image,
 			block_samples,

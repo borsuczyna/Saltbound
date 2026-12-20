@@ -22,6 +22,8 @@ const LOOKAHEAD_SECONDS: f32 = 0.0015;
 const RELEASE_SECONDS: f32 = 0.15;
 const UNDERWATER_CUTOFF: f32 = 450.0;
 const VOLUME_TIME: f32 = 0.05;
+/// Mix trim (-3 dB) so a listener in the swash at unit volume lands near -18 LUFS.
+const MIX_TRIM: f32 = 0.7;
 
 struct Ambience {
 	lines: [Vec<f32>; 4],
@@ -158,7 +160,7 @@ impl MasterBus {
 		let cutoff = 20_000.0 * (UNDERWATER_CUTOFF / 20_000.0f32).powf(muffle);
 		let muffle_coefficients = SvfCoefficients::new(cutoff, 0.707, self.sample_rate);
 		let volume_start = self.volume.value;
-		let volume_end = self.volume.step(volume, OnePole::coefficient(VOLUME_TIME, block_rate));
+		let volume_end = self.volume.step(volume * MIX_TRIM, OnePole::coefficient(VOLUME_TIME, block_rate));
 
 		for index in 0..count {
 			let mut sample_left = self.dc_left.high(left[index], &self.dc);

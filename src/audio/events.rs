@@ -31,10 +31,6 @@ impl EventStream {
 		Self { rng: Rng::new(seed), mean_energy: 0.0, pan_spread }
 	}
 
-	pub fn rng(&mut self) -> &mut Rng {
-		&mut self.rng
-	}
-
 	/// Spawns this block's events. `propose` builds one grain from the stream's random generator.
 	pub fn emit(
 		&mut self,

@@ -18,7 +18,7 @@ const float WET_DEPTH = 0.002;
 const float GRADIENT_WET_DEPTH = 0.02;
 const float MAX_CHANNEL_SEARCH = 1.2;   // metres searched on each side for a channel bank
 const int MAX_CHANNEL_STEPS = 12;
-const float POUR_MIN_DROP = 0.04;       // a step lower than this is just a slope
+const float POUR_MIN_DROP = 0.025;      // a step lower than this is just a slope
 const float ROCK_FOOTPRINT = 0.95;      // horizontal radius (m) of the optional shore boulder
 
 struct AcousticFeatures {

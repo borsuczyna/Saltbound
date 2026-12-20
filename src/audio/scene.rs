@@ -12,7 +12,8 @@ use glam::Vec2;
 use super::descriptors::{AcousticField, Feature, FIRST_FAR_RING, RINGS, RING_DISTANCES, SECTORS};
 use super::spatial::{ListenerFrame, SpatialImage};
 
-/// Every synthesised water sound, in mixing order.
+/// Every synthesised water sound, in mixing order (indices into `SoundScene::layers`).
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub enum Layer {

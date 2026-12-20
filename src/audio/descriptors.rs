@@ -1,8 +1,6 @@
 //! CPU mirror of the acoustic descriptor layout (`shaders/audio/acoustic_layout.glsl`) and the
 //! decoding of the fixed-point GPU bins into received intensities.
 
-use glam::Vec3;
-
 pub const SECTORS: usize = 16;
 pub const RINGS: usize = 6;
 pub const FEATURES: usize = 16;
@@ -21,6 +19,7 @@ pub const FIRST_FAR_RING: usize = 4;
 pub const RING_DISTANCES: [f32; RINGS] = [1.4, 3.4, 7.3, 14.5, 30.0, 75.0];
 
 /// Physical processes measured per bin (same order as the GLSL feature indices).
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub enum Feature {
@@ -45,18 +44,17 @@ pub enum Feature {
 /// Decoded acoustic descriptor: received intensity per ring, sector and feature.
 #[derive(Clone)]
 pub struct AcousticField {
-	pub listener: Vec3,
 	values: Box<[f32; ACOUSTIC_BIN_COUNT]>,
 }
 
 impl AcousticField {
-	pub fn decode(listener: Vec3, bins: &[u32]) -> Self {
+	pub fn decode(bins: &[u32]) -> Self {
 		let mut values = Box::new([0.0; ACOUSTIC_BIN_COUNT]);
 		for (value, &counts) in values.iter_mut().zip(bins) {
 			*value = counts as f32 / FIXED_POINT;
 		}
 
-		Self { listener, values }
+		Self { values }
 	}
 
 	pub fn get(&self, ring: usize, sector: usize, feature: Feature) -> f32 {
