@@ -15,6 +15,10 @@ pub enum Material {
 	ShrubLeaf = 4,
 	Stem = 5,
 	Fibre = 6,
+	/// Roots of a palm's root plate where they leave the bole and enter the sand (7 is the grass).
+	Root = 8,
+	/// Petiole and rachis of a green frond.
+	Rachis = 9,
 }
 
 /// How a vertex moves in the wind (flora_wind.glsl), all 0..1.
@@ -45,9 +49,11 @@ pub struct VertexInput {
 	pub wind: Wind,
 	/// Colour multiplier, 0..2 per channel.
 	pub tint: Vec3,
+	/// Second coordinate of the part, 0..1: height share of a trunk, share along a leaflet.
+	pub extra: f32,
 }
 
-/// Eight words: position, normal + material, param, across + occlusion, wind, tint.
+/// Eight words: position, normal + material, param, across + occlusion, wind, tint + extra.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct FloraVertex {
@@ -81,7 +87,7 @@ impl FloraVertex {
 			param: input.param,
 			across_occlusion: unorm16(input.across) | unorm8(input.occlusion) << 16,
 			wind: unorm8(wind.sway) | unorm8(wind.branch) << 8 | unorm8(wind.flutter) << 16 | unorm8(wind.phase) << 24,
-			tint: unorm8(input.tint.x * 0.5) | unorm8(input.tint.y * 0.5) << 8 | unorm8(input.tint.z * 0.5) << 16,
+			tint: unorm8(input.tint.x * 0.5) | unorm8(input.tint.y * 0.5) << 8 | unorm8(input.tint.z * 0.5) << 16 | unorm8(input.extra) << 24,
 		}
 	}
 
@@ -130,6 +136,19 @@ impl MeshBuilder {
 				let c = first + (ring + 1) * sides + side;
 				let d = first + (ring + 1) * sides + next;
 				self.quad(a, b, c, d);
+			}
+		}
+	}
+
+	/// Tube of `rings` rings of `sides + 1` vertices each: the seam is duplicated, so a coordinate
+	/// round the tube can run from 0 to 1 without wrapping inside a triangle.
+	pub fn seamed_tube(&mut self, first: u32, rings: u32, sides: u32) {
+		let row = sides + 1;
+		for ring in 0..rings.saturating_sub(1) {
+			for side in 0..sides {
+				let a = first + ring * row + side;
+				let c = a + row;
+				self.quad(a, a + 1, c, c + 1);
 			}
 		}
 	}

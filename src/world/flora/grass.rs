@@ -9,7 +9,7 @@ use super::random::{hash_unit, FloraRng};
 use super::species::{models_of, PlantKind};
 
 /// Grid spacing of the tussocks at density 1, metres.
-const SPACING: f32 = 0.7;
+const SPACING: f32 = 0.95;
 const AREA: f32 = 96.0;
 
 fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
@@ -21,7 +21,7 @@ fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
 fn grass_likes(shore: f32, grove: f32, point: Vec2) -> f32 {
 	let dunes = smoothstep(5.5, 9.0, shore) * (0.4 + 0.3 * smoothstep(14.0, 24.0, shore));
 	let shade = grove * 0.8;
-	let clumps = (patches(point.x * 1.3 + 17.0, point.y * 1.3 - 9.0, 1.6) * 2.0 - 0.45).clamp(0.0, 1.0);
+	let clumps = (patches(point.x * 1.3 + 17.0, point.y * 1.3 - 9.0, 1.6) * 2.0 - 0.6).clamp(0.0, 1.0);
 	(dunes.max(shade) * clumps).min(1.0)
 }
 

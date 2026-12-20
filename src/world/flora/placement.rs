@@ -6,8 +6,9 @@
 //! to the trunks of its own layer (and a small one to any trunk) and likes a part of the ground,
 //! in metres into the wood and from the water, which here come from the shared grove density and
 //! shore distance (`Island::grove_density`, `Island::shore_distance`): palms in the grove and
-//! along its edge leaning out over the sand towards the sea, young palms and sea hibiscus among
-//! them, naupaka as a hedge in front of the wood and here and there on the open sand. Nothing
+//! along its edge leaning out over the sand towards the sea, a few young palms and many sea
+//! hibiscus among them, naupaka as a thick hedge in front of the wood, in clumps inside it and
+//! here and there on the open sand. Nothing
 //! grows on steep sand, in the reach of the waves or out of a rock.
 
 use std::collections::HashMap;
@@ -118,45 +119,45 @@ const KINDS: &[Kind] = &[
 			edge.max(site.grove * 0.9)
 		},
 	},
-	// Young palms among the old ones and at the edge, with their skirts of dry fronds.
+	// A few young palms among the old ones and at the edge, with their skirts of dry fronds.
 	Kind {
 		kind: PlantKind::YoungPalm,
 		names: &[],
-		gap: 3.2,
+		gap: 4.0,
 		layer: Layer::Under,
-		scale: [0.8, 1.2],
-		tries: 2.0,
+		scale: [0.75, 1.1],
+		tries: 0.9,
 		lean: None,
-		likes: |site| if site.shore < 7.0 { 0.0 } else { band(site.wood, -4.0, -1.0, 3.0, 9.0) * 0.45 + site.grove * 0.22 },
+		likes: |site| if site.shore < 7.0 { 0.0 } else { band(site.wood, -4.0, -1.0, 3.0, 9.0) * 0.25 + site.grove * 0.12 },
 	},
 	// Sea hibiscus where the wood opens up and along its edge.
 	Kind {
 		kind: PlantKind::Shrub,
 		names: &["hibiscus", "hibiscus_tall"],
-		gap: 3.4,
+		gap: 2.8,
 		layer: Layer::Under,
 		scale: [0.8, 1.25],
-		tries: 2.0,
+		tries: 2.6,
 		lean: None,
-		likes: |site| if site.shore < 8.0 { 0.0 } else { band(site.wood, -3.0, 0.0, 5.0, 12.0) * 0.65 * (1.0 - 0.5 * site.grove) },
+		likes: |site| if site.shore < 8.0 { 0.0 } else { band(site.wood, -3.0, 0.0, 5.0, 12.0) * 0.8 * (1.0 - 0.4 * site.grove) },
 	},
 	// Naupaka: a hedge in front of the wood, clumps inside it, single bushes on the open sand.
 	Kind {
 		kind: PlantKind::Shrub,
 		names: &["naupaka_small", "naupaka_mound", "naupaka_wide"],
-		gap: 1.6,
+		gap: 1.35,
 		layer: Layer::Ground,
 		scale: [0.55, 1.35],
-		tries: 2.0,
+		tries: 3.2,
 		lean: None,
 		likes: |site| {
 			if site.shore < 4.5 {
 				return 0.0;
 			}
 			let clumps = (patches(site.point.x, site.point.y, 1.0) * 1.6 - 0.35).clamp(0.0, 1.0);
-			let hedge = band(site.wood, -8.0, -4.5, 0.5, 4.0) * 0.85 * clumps;
-			let wood = site.grove * 0.22 * clumps;
-			let sand = band(site.shore, 4.5, 6.0, 9.0, 12.0) * 0.05;
+			let hedge = band(site.wood, -8.0, -4.5, 0.5, 4.0) * 0.95 * clumps;
+			let wood = site.grove * 0.35 * clumps;
+			let sand = band(site.shore, 4.5, 6.0, 9.0, 12.0) * 0.08;
 			hedge.max(wood).max(sand)
 		},
 	},

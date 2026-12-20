@@ -1,8 +1,11 @@
-//! A pinnate palm frond (Cocos nucifera): a bare petiole, then a rachis that arches out and bends
-//! down under its own weight, with a row of long narrow leaflets on either side. The leaflets
-//! leave the rachis pointing forwards, fold down from it in a shallow V and hang towards their
-//! tips; the longest grow in the lower middle of the frond. Dry fronds keep the shape but hang
-//! steeply, brown, with leaflets lost and curled. Every leaflet is its own strip of geometry.
+//! A pinnate palm frond (Cocos nucifera): a stout petiole, then a rachis that arches out and bends
+//! down under its own weight, with a dense row of long, ribbon-like leaflets on either side
+//! (about a hundred a side on a real frond, fewer but as much leaf here). The leaflets leave the
+//! rachis pointing forwards, rise in a V on young fronds and fall in an inverted V on old ones,
+//! and hang towards their tips; the longest grow in the lower middle of the frond. Each leaflet
+//! is folded along its midrib (induplicate, a V in cross-section) at the nearest level, so one
+//! half catches the sun while the other glows with the light through it. Dry fronds keep the
+//! shape but hang steeply, brown, with leaflets lost and curled. Every leaflet is its own strip.
 
 use glam::Vec3;
 
@@ -28,8 +31,10 @@ pub struct FrondParams {
 	pub leaflet_width: f32,
 	/// Angle between leaflet and rachis, radians (pi/2 straight out, small for a closed spear).
 	pub leaflet_angle: f32,
-	/// Downward fold of the leaflets from the frond's plane (the V), radians.
+	/// Fold of the leaflets down from the frond's plane, radians: negative raises them into a V.
 	pub fold: f32,
+	/// Fold of every leaflet along its midrib, radians (each half rises by it).
+	pub crease: f32,
 	/// Hang of the leaflet tips, as a share of their length.
 	pub hang: f32,
 	/// Share of leaflets that are missing or torn off.
@@ -56,6 +61,8 @@ pub struct FrondDetail {
 	pub widen: f32,
 	/// Rachis as a three-sided prism (true) or a flat vertical ribbon.
 	pub solid_rachis: bool,
+	/// Leaflets folded along the midrib (two strips a leaflet) or flat with bent normals.
+	pub folded: bool,
 }
 
 /// Point and frame of the rachis at share `t` of its length.
@@ -115,28 +122,36 @@ fn leaflet_profile(u: f32) -> f32 {
 pub fn build_frond(mesh: &mut MeshBuilder, base: Vec3, params: &FrondParams, detail: &FrondDetail, rng: &mut FloraRng) {
 	let rachis = Rachis::build(base, params, detail.rachis_segments);
 	build_rachis(mesh, &rachis, params, detail);
+	// Short fronds (the spear, young palms) carry fewer leaflets.
+	let leaflets = ((detail.leaflets as f32 * (params.length / 5.0).clamp(0.45, 1.1)).round() as u32).max(4);
 	for side in [-1.0f32, 1.0] {
-		for index in 0..detail.leaflets {
+		for index in 0..leaflets {
 			let mut leaflet_rng = rng.fork(index * 2 + (side > 0.0) as u32);
 			if leaflet_rng.chance(params.ragged) {
 				continue;
 			}
 			let jitter = leaflet_rng.range(-0.35, 0.35);
-			let u = ((index as f32 + 0.5 + jitter) / detail.leaflets as f32).clamp(0.0, 1.0);
+			let u = ((index as f32 + 0.5 + jitter) / leaflets as f32).clamp(0.0, 1.0);
 			let t = params.petiole + (1.0 - params.petiole) * u;
 			build_leaflet(mesh, &rachis, params, detail, side, t, u, &mut leaflet_rng);
 		}
 	}
 }
 
+/// Radius of the rachis at share `t`: a stout petiole that clasps the crown, thinning to the tip.
+fn rachis_radius(t: f32, params: &FrondParams) -> f32 {
+	let base = (-t / params.petiole.max(0.05) * 2.2).exp();
+	(0.028 + 0.05 * base) * (1.0 - 0.78 * t) * (params.length / 5.0).clamp(0.35, 1.2)
+}
+
 fn build_rachis(mesh: &mut MeshBuilder, rachis: &Rachis, params: &FrondParams, detail: &FrondDetail) {
-	let material = if params.dry { Material::DryLeaf } else { Material::Leaf };
+	let material = if params.dry { Material::DryLeaf } else { Material::Rachis };
 	let sides: u32 = if detail.solid_rachis { 3 } else { 2 };
 	let first = mesh.vertices.len() as u32;
 	let count = rachis.points.len() as u32;
 	for (index, point) in rachis.points.iter().enumerate() {
 		let t = index as f32 / (count - 1) as f32;
-		let radius = 0.035 * (1.0 - 0.8 * t) * (params.length / 5.0).clamp(0.4, 1.2);
+		let radius = rachis_radius(t, params);
 		for corner in 0..sides {
 			let offset = if sides == 3 {
 				let angle = corner as f32 / 3.0 * std::f32::consts::TAU + std::f32::consts::FRAC_PI_2;
@@ -154,7 +169,8 @@ fn build_rachis(mesh: &mut MeshBuilder, rachis: &Rachis, params: &FrondParams, d
 				across: 0.5,
 				occlusion: params.inner_shade + (1.0 - params.inner_shade) * t.sqrt(),
 				wind: Wind { sway: params.sway, branch: t, flutter: 0.0, phase: 0.0 },
-				tint: params.tint * Vec3::new(1.15, 1.08, 0.7),
+				tint: params.tint,
+				extra: (t / params.petiole.max(0.05)).min(1.0),
 			});
 		}
 	}
@@ -181,7 +197,7 @@ fn build_leaflet(
 	let curled = params.dry && rng.chance(0.35);
 	let width = params.leaflet_width * detail.widen * (0.75 + 0.25 * leaflet_profile(u)) * if curled { 0.45 } else { 1.0 };
 
-	// Out from the rachis and forwards, folded down into the V, a little irregular.
+	// Out from the rachis and forwards, raised into a V (fold < 0) or let down, a little irregular.
 	let angle = params.leaflet_angle + rng.range(-0.12, 0.12);
 	let fold = params.fold * (0.8 + 0.4 * u) + rng.range(-0.08, 0.08);
 	let outward = (frame.side * side * angle.sin() + frame.tangent * angle.cos()).normalize();
@@ -194,35 +210,55 @@ fn build_leaflet(
 	let phase = rng.unit();
 	let shade = params.inner_shade + (1.0 - params.inner_shade) * t.powf(0.7);
 	let tint = params.tint * (0.9 + 0.2 * rng.unit());
-	let base = frame.position + start * 0.015;
+	let crease = (params.crease + rng.range(-0.1, 0.1)) * if curled { 2.2 } else { 1.0 };
+	let base = frame.position + start * (0.6 * rachis_radius(t, params));
 	let segments = detail.leaflet_segments.max(1);
+	// Folded: edge, midrib, midrib, edge (the midrib split so each half keeps its own normal).
+	let edges: &[(f32, f32)] = if detail.folded { &[(-1.0, -1.0), (0.0, -1.0), (0.0, 1.0), (1.0, 1.0)] } else { &[(-1.0, -1.0), (1.0, 1.0)] };
+	let row_size = edges.len() as u32;
 	let first = mesh.vertices.len() as u32;
 	let mut position = base;
 	let step = length / segments as f32;
+	// The upper face is chosen once: a leaflet hanging steeply must not flip over along its length.
+	let upper = if across.cross(start).y < 0.0 { -1.0 } else { 1.0 };
 	for row in 0..=segments {
 		let q = row as f32 / segments as f32;
 		// Gravity pulls the leaflet down along its length.
 		let direction = (start + Vec3::NEG_Y * hang * q * 2.0).normalize();
-		let normal_up = across.cross(direction).normalize();
-		let normal = if normal_up.y < 0.0 { -normal_up } else { normal_up };
+		let normal = across.cross(direction).normalize() * upper;
 		// Narrow at the stalk, widest a third along, drawn out to a point.
 		let profile = (q * 7.0 + 0.25).min(1.0) * (1.0 - q).powf(0.55);
 		let half = 0.5 * width * profile.max(0.04);
-		for edge in [-1.0f32, 1.0] {
-			// Each half of the blade is folded up a little along the midrib.
-			let fold_normal = (normal + across * edge * 0.35).normalize();
+		// The fold opens towards the tip.
+		let fold = crease * (1.0 - 0.45 * q);
+		for &(edge, half_side) in edges {
+			let half_normal = if detail.folded {
+				(normal * fold.cos() - across * half_side * fold.sin()).normalize()
+			} else {
+				// Flat strip: the normals bend as if it were folded.
+				(normal - across * edge * fold.sin() * 0.8).normalize()
+			};
+			let rise = if detail.folded { edge.abs() * half * fold.sin() } else { 0.0 };
+			let spread = if detail.folded { fold.cos() } else { 1.0 };
 			mesh.vertex(&VertexInput {
-				position: position + across * (edge * half),
-				normal: fold_normal,
+				position: position + across * (edge * half * spread) + normal * rise,
+				normal: half_normal,
 				material,
 				param: t,
 				across: 0.5 + 0.5 * edge,
 				occlusion: shade,
 				wind: Wind { sway: params.sway, branch: t, flutter: q, phase },
 				tint,
+				extra: q,
 			});
 		}
 		position += direction * step;
 	}
-	mesh.ribbon(first, segments + 1);
+	for row in 0..segments {
+		let a = first + row * row_size;
+		let b = a + row_size;
+		for strip in (0..row_size).step_by(2) {
+			mesh.quad(a + strip, a + strip + 1, b + strip, b + strip + 1);
+		}
+	}
 }

@@ -14,8 +14,8 @@
 #include "flora_bend.glsl"
 #include "sim_images.glsl"
 
-const float GRASS_LENGTH = 0.62;      // longest blades, metres
-const float GRASS_WIDTH = 0.007;      // a blade is about 7 mm across
+const float GRASS_LENGTH = 0.52;      // longest blades, metres
+const float GRASS_WIDTH = 0.009;      // a blade is about 9 mm across
 const float GRASS_RADIUS = 0.16;      // tussock radius at scale 1
 const uint GRASS_NEAR_BLADES = 28u;
 const uint GRASS_NEAR_SEGMENTS = 4u;
@@ -124,10 +124,10 @@ GrassPoint grassPoint(uint visibleIndex, uint vertexIndex, float time, vec3 eye,
 		point.position = vec3(foot.x, sand - 1.0, foot.y);
 	}
 
-	// Grey-green with straw tips; dead blades straw throughout; sandy at the foot.
-	vec3 green = mix(vec3(0.16, 0.20, 0.10), vec3(0.22, 0.25, 0.13), grassUnit(seed + 11u));
+	// Fresh green with yellowing straw tips; dead blades straw throughout; sandy at the foot.
+	vec3 green = mix(vec3(0.075, 0.15, 0.035), vec3(0.13, 0.2, 0.05), grassUnit(seed + 11u));
 	vec3 straw = mix(vec3(0.36, 0.31, 0.19), vec3(0.45, 0.39, 0.25), grassUnit(seed + 12u));
-	float dryTip = smoothstep(0.65, 1.0, along) * (0.3 + 0.7 * grassUnit(bladeSeed + 8u));
+	float dryTip = smoothstep(0.7, 1.0, along) * (0.25 + 0.6 * grassUnit(bladeSeed + 8u));
 	vec3 albedo = mix(green, straw, dead ? 1.0 : dryTip);
 	point.albedo = mix(albedo, vec3(0.38, 0.32, 0.22), 1.0 - smoothstep(0.0, 0.12, along));
 	point.occlusion = mix(0.35, 1.0, smoothstep(0.0, 0.6, along)) * mix(0.7, 1.0, rim);

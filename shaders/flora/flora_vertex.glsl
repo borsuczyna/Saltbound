@@ -16,6 +16,7 @@ struct FloraPlaced {
 	float occlusion;
 	float sway;
 	vec3 tint;
+	float extra;           // height share of a trunk, share along a leaflet or leaf
 	vec4 crown;            // world crown centre, radius
 	float seed;
 	uint entry;            // packed visible entry (dither band, level)
@@ -24,6 +25,9 @@ struct FloraPlaced {
 float floraFlexibility(uint material) {
 	if (material == FLORA_LEAF) {
 		return 0.6;
+	}
+	if (material == FLORA_RACHIS) {
+		return 0.0;
 	}
 	if (material == FLORA_DRY_LEAF) {
 		return 0.25;
@@ -58,7 +62,9 @@ FloraPlaced floraPlaceVertex(uint visibleIndex, uint vertexIndex) {
 	placed.across = float(vertex.acrossOcclusion & 0xffffu) / 65535.0;
 	placed.occlusion = float((vertex.acrossOcclusion >> 16) & 0xffu) / 255.0;
 	placed.sway = weights.x;
-	placed.tint = unpackUnorm4x8(vertex.tint).rgb * 2.0;
+	vec4 tintExtra = unpackUnorm4x8(vertex.tint);
+	placed.tint = tintExtra.rgb * 2.0;
+	placed.extra = tintExtra.a;
 	placed.seed = floraInstanceSeed(instance);
 	placed.entry = visible.y;
 	placed.normal = normalize(floraRotate(rotation, normalBits.xyz));
@@ -76,12 +82,14 @@ FloraPlaced floraPlaceVertex(uint visibleIndex, uint vertexIndex) {
 	windInput.swing = model.shape.y;
 	windInput.flexibility = floraFlexibility(placed.material);
 	windInput.span = floraLeafSpan(placed.material);
+	windInput.stiffness = model.shape.w;
 	windInput.seed = placed.seed;
-	vec3 position = rest + floraWind(windInput, floraFrame.clock.x) / max(model.shape.w, 0.1);
+	vec3 position = rest + floraWind(windInput, floraFrame.clock.x);
 
-	// Shrubs and young palms give way to the player and to rolling stones.
+	// Shrubs and young palms give way to the player and to rolling stones; their woody stems
+	// follow the gusts of the bend field far less than grass does.
 	if (model.info.x != FLORA_KIND_PALM) {
-		vec2 lean = floraBendAt(foot.xz);
+		vec2 lean = floraBendAt(foot.xz) / max(model.shape.w, 1.0);
 		position += floraLeanDisplacement(lean, weights.x, model.shape.x * scale);
 	}
 

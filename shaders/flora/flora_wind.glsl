@@ -21,6 +21,7 @@ struct FloraWindInput {
 	float swing;           // how far the fronds swing
 	float flexibility;     // 0 stiff .. 1 limp leaflets
 	float span;            // length of a leaflet or leaf (m)
+	float stiffness;       // 1 a tall palm; small plants more: they sway and swing far less
 	float seed;
 };
 
@@ -43,7 +44,8 @@ vec3 floraWind(FloraWindInput windInput, float time) {
 	float sway = windInput.weights.x;
 	float swayAmount = force * sway * sway * min(1.0, plantHeight * 0.55)
 		* (0.084 + 0.112 * gust + 0.047 * sin(time * 2.45 + (rest.y - foot.y) + offset));
-	vec3 displacement = direction * swayAmount * windInput.scale * 1.6;
+	float stiffness = max(windInput.stiffness, 0.1);
+	vec3 displacement = direction * swayAmount * windInput.scale * 1.6 / stiffness;
 
 	float branch = windInput.weights.y;
 	if (branch > 0.0) {
@@ -54,8 +56,9 @@ vec3 floraWind(FloraWindInput windInput, float time) {
 		float swingAt = force * windInput.swing * branch * branch * windInput.scale
 			* (0.55 + 0.45 * sin(time * 1.31 + offset * 1.7 + 0.6 * gust));
 		float bob = sin(time * 1.93 + around * 3.0 + offset) * (0.6 + 0.4 * gust);
-		displacement += (direction * 0.12 + vec3(0.0, 0.05, 0.0) * gust) * swingAt;
-		displacement.y += 0.035 * bob * swingAt;
+		vec3 crownSwing = (direction * 0.12 + vec3(0.0, 0.05, 0.0) * gust) * swingAt;
+		crownSwing.y += 0.035 * bob * swingAt;
+		displacement += crownSwing / stiffness;
 	}
 
 	float flutter = windInput.weights.z;
@@ -65,7 +68,9 @@ vec3 floraWind(FloraWindInput windInput, float time) {
 		float t = time * rate + phase;
 		float tip = flutter * flutter * windInput.span * force * (0.055 + 0.13 * windInput.flexibility) * windInput.scale;
 		float wave = sin(t) + 0.34 * sin(time * rate * 1.71 + 2.71 * phase);
-		displacement += tip * (0.78 + 0.27 * gust) * (windInput.normal * wave + vec3(direction.x, 0.35, direction.z) * 0.48 * cos(t));
+		// Leaves keep fluttering on a stiff plant, a little less.
+		displacement += tip * (0.78 + 0.27 * gust) * (windInput.normal * wave + vec3(direction.x, 0.35, direction.z) * 0.48 * cos(t))
+			/ sqrt(stiffness);
 	}
 
 	return displacement;

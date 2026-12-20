@@ -79,7 +79,8 @@ void main() {
 			emitLevels(model.info.y, index, distanceToEye, near, 1.0e9, 0.25, fade, shading);
 		} else {
 			// Small plants switch as if they were two metres high: their levels differ little.
-			float ratio = distanceToEye / (max(height, 2.0) * floraFrame.lod.w);
+			float levelHeight = uintBitsToFloat(model.info.w) * scale;
+			float ratio = distanceToEye / (max(levelHeight, 2.0) * floraFrame.lod.w);
 			emitLevels(model.info.y, index, ratio, floraFrame.lod.x, floraFrame.lod.y, floraFrame.lod.z, fade, shading);
 		}
 	}
@@ -96,6 +97,10 @@ void main() {
 	uint level = 0u;
 	if (!grass) {
 		level = distanceToEye < floraFrame.counts.z ? uint(floraFrame.counts.w + 0.5) : 2u;
+		// A palm's folded leaflets add nothing to its shadow: the middle level casts it.
+		if (model.info.x == FLORA_KIND_PALM) {
+			level = max(level, 1u);
+		}
 	}
 	emit(model.info.z + level, index, floraPackEntry(0.0, 1.0, level));
 }

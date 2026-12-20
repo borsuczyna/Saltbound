@@ -18,5 +18,7 @@ void main() {
 	vInfo = uvec2(FLORA_GRASS, visible.y);
 	vCrown = vec4(instance.positionScale.xyz, 0.0);
 	vSeed = floraInstanceSeed(instance);
+	vExtra = point.along;
+	vTrunkLength = 0.0;
 	gl_Position = G.viewProj * vec4(point.position, 1.0);
 }
