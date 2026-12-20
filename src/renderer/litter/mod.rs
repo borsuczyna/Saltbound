@@ -9,6 +9,7 @@
 //! 3. `record_draw` (after the opaque pass): the litter meshes.
 
 mod draw;
+pub mod floor;
 mod params;
 pub mod resources;
 
@@ -85,7 +86,7 @@ impl LitterRenderer {
 	pub fn record_params(&mut self, dispatcher: &Dispatcher, frame: &GroundFrame, clock: &GroundClock) {
 		let context = dispatcher.context;
 		let command_buffer = dispatcher.command_buffer;
-		let bytes = params::params_bytes(frame, clock);
+		let bytes = params::params_bytes(frame, clock, &self.resources.floor.layers);
 		memory_barrier(context, command_buffer);
 		unsafe { context.device.cmd_update_buffer(command_buffer, self.resources.params.buffer, 0, &bytes) };
 		memory_barrier(context, command_buffer);

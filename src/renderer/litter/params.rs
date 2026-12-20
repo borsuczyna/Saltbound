@@ -1,12 +1,13 @@
 //! The GroundParams buffer (binding 196), written with every frame from the ground cover state.
-//! Layout (std430, mirrors shaders/common/ground_map.glsl): four vec4, the loose pieces (three vec4
-//! each) and the table of taken items.
+//! Layout (std430, mirrors shaders/common/ground_map.glsl): four vec4, the forest floor (one vec4 of
+//! settings, two per layer), the loose pieces (three vec4 each) and the table of taken items.
 
+use super::floor::{FloorLayerInfo, FLOOR_LAYERS};
 use crate::world::ground_cover::litter_bodies::MAX_LOOSE;
 use crate::world::ground_cover::taken::TAKEN_SLOTS;
 use crate::world::ground_cover::GroundFrame;
 
-const HEADER_FLOATS: usize = 16;
+const HEADER_FLOATS: usize = 16 + 4 + FLOOR_LAYERS * 8;
 const LOOSE_FLOATS: usize = MAX_LOOSE * 12;
 pub const PARAMS_BYTES: usize = (HEADER_FLOATS + LOOSE_FLOATS + TAKEN_SLOTS) * 4;
 
@@ -17,7 +18,7 @@ pub struct GroundClock {
 	pub frame: u32,
 }
 
-pub fn params_bytes(frame: &GroundFrame, clock: &GroundClock) -> Vec<u8> {
+pub fn params_bytes(frame: &GroundFrame, clock: &GroundClock, floor: &[FloorLayerInfo; FLOOR_LAYERS]) -> Vec<u8> {
 	let settings = &frame.settings;
 	let loose = frame.loose.len().min(MAX_LOOSE);
 	let mut words = vec![0u32; PARAMS_BYTES / 4];
@@ -26,8 +27,10 @@ pub fn params_bytes(frame: &GroundFrame, clock: &GroundClock) -> Vec<u8> {
 		[clock.dt, clock.time, (clock.frame % 4096) as f32, loose as f32],
 		[frame.eye.x, frame.eye.y, frame.eye.z, frame.reach],
 		frame.aim.map_or([0.0; 4], |aim| [aim.x, aim.y, aim.z, 1.0]),
+		[settings.floor_texture.clamp(0.0, 1.0), settings.floor_tiling.clamp(0.25, 4.0), settings.floor_parallax as u32 as f32, 0.0],
 	];
-	for (index, value) in header.iter().flatten().enumerate() {
+	let layers = floor.iter().flat_map(|layer| layer.gpu_words());
+	for (index, value) in header.iter().flatten().copied().chain(layers).enumerate() {
 		words[index] = value.to_bits();
 	}
 	for (index, piece) in frame.loose.iter().take(loose).enumerate() {

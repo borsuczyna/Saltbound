@@ -256,6 +256,12 @@ pub struct GroundSettings {
 	pub wash: bool,
 	/// Most picked-up litter items simulated as rigid bodies at once; older ones rest as scenery.
 	pub max_bodies: usize,
+	/// The photographed forest floor: 0 = the procedural soil only, 1 = the scans in full.
+	pub floor_texture: f32,
+	/// Multiplier of the size of one repeat of the scans on the ground (1 = as photographed).
+	pub floor_tiling: f32,
+	/// Parallax occlusion of the scans near the camera: leaves and clods stand out of the ground.
+	pub floor_parallax: bool,
 }
 
 impl Quality {
@@ -267,7 +273,16 @@ impl Quality {
 			Quality::High => (1.0, 12.0),
 			Quality::Ultra => (1.0, 15.0),
 		};
-		GroundSettings { soil: true, litter_density, draw_distance, wash: true, max_bodies: 24 }
+		GroundSettings {
+			soil: true,
+			litter_density,
+			draw_distance,
+			wash: true,
+			max_bodies: 24,
+			floor_texture: 1.0,
+			floor_tiling: 1.0,
+			floor_parallax: !matches!(self, Quality::Low),
+		}
 	}
 }
 

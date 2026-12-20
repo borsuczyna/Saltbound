@@ -7,6 +7,7 @@
 #define LITTER_GROUND_GLSL
 
 #include "litter_common.glsl"
+#include "floor_palette.glsl"
 
 // Shadow (x) and occlusion (y) of the twigs, husks, branches, fronds and coconuts around p.
 vec2 litterContact(vec3 p, vec3 sun) {
@@ -44,7 +45,8 @@ vec2 litterContact(vec3 p, vec3 sun) {
 	return result;
 }
 
-// Far litter as colour on the ground, fading in where the meshes of the fine litter end.
+// Far litter as colour on the ground, fading in where the meshes of the fine litter end. The forest
+// floor scans already show the litter there, so with them the patches are fewer and of their colour.
 void litterPatches(inout SandSurface surface, vec2 xz, float viewDistance) {
 	float density = groundLitterDensity();
 	if (density <= 0.0) {
@@ -58,8 +60,10 @@ void litterPatches(inout SandSurface surface, vec2 xz, float viewDistance) {
 	vec2 wash = textureLod(uLitterWash, groundUv(xz), 0.0).xy;
 	float amount = (litter.r * (1.0 - wash.x) + 0.6 * wash.y) * density;
 	float patches = smoothstep(-0.3, 0.5, sandGradientNoise(xz / 0.7 + 211.0) + 0.5 * sandGradientNoise(xz / 0.2 + 3.0));
-	float cover = clamp(0.55 * amount * patches, 0.0, 0.6) * far;
-	vec3 leaves = mix(vec3(0.45, 0.36, 0.24), vec3(0.30, 0.22, 0.15), patches) * mix(1.0, 0.6, surface.wetness);
+	float scans = groundFloorStrength();
+	float cover = clamp(0.55 * amount * patches, 0.0, 0.6) * far * (1.0 - 0.6 * scans);
+	vec3 leaves = mix(vec3(0.45, 0.36, 0.24), vec3(0.30, 0.22, 0.15), patches);
+	leaves = mix(leaves, FLOOR_TARGET[FLOOR_LITTER] * mix(1.15, 0.8, patches), scans) * mix(1.0, 0.6, surface.wetness);
 	surface.albedo = mix(surface.albedo, leaves, cover);
 	surface.roughness = mix(surface.roughness, 0.8, cover);
 	surface.glintMask *= 1.0 - cover;

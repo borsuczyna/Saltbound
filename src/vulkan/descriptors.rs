@@ -105,7 +105,8 @@ pub mod binding {
 	// ---- Body probes (170-179) ----
 	pub const PROBE_QUESTIONS: u32 = 170;
 	pub const PROBE_ANSWERS: u32 = 171;
-	// ---- Ground cover (190-199), see shaders/common/ground_map.glsl and shaders/litter ----
+	// ---- Ground cover (190-201), see shaders/common/ground_map.glsl, shaders/litter and
+	// shaders/terrain/floor ----
 	pub const GROUND_MAP: u32 = 190;
 	pub const LITTER_MAP: u32 = 191;
 	pub const SOIL: u32 = 192;
@@ -115,6 +116,9 @@ pub mod binding {
 	pub const GROUND_PARAMS: u32 = 196;
 	pub const LITTER_DRAW: u32 = 197;
 	pub const LITTER_MESHES: u32 = 198;
+	pub const FLOOR_ALBEDO: u32 = 199;
+	pub const FLOOR_NORMAL: u32 = 200;
+	pub const FLOOR_SURFACE: u32 = 201;
 	// ---- Vegetation (180-189), see docs/flora.md ----
 	pub const FLORA_VERTICES: u32 = 180;
 	pub const FLORA_INSTANCES: u32 = 181;
@@ -311,7 +315,7 @@ impl GlobalDescriptors {
 			add(index, Kind::COMBINED_IMAGE_SAMPLER);
 		}
 		// ---- Ground cover ----
-		for index in [GROUND_MAP, LITTER_MAP, LITTER_WASH] {
+		for index in [GROUND_MAP, LITTER_MAP, LITTER_WASH, FLOOR_ALBEDO, FLOOR_NORMAL, FLOOR_SURFACE] {
 			add(index, Kind::COMBINED_IMAGE_SAMPLER);
 		}
 		add(LITTER_WASH_STORE, Kind::STORAGE_IMAGE);
@@ -339,7 +343,7 @@ impl GlobalDescriptors {
 			let count = SET_VARIANTS as u32;
 			let pool_sizes = [
 				vk::DescriptorPoolSize::default().ty(Kind::UNIFORM_BUFFER_DYNAMIC).descriptor_count(count),
-				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 88),
+				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 92),
 				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 104),
 				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 52),
 			];
@@ -591,6 +595,9 @@ impl GlobalDescriptors {
 		list.push(buffer(GROUND_PARAMS, Kind::STORAGE_BUFFER, &ground.params, vk::WHOLE_SIZE));
 		list.push(buffer(LITTER_DRAW, Kind::STORAGE_BUFFER, &ground.draw, vk::WHOLE_SIZE));
 		list.push(buffer(LITTER_MESHES, Kind::STORAGE_BUFFER, &ground.meshes, vk::WHOLE_SIZE));
+		list.push(sampled(FLOOR_ALBEDO, &ground.floor.albedo, ground.floor.sampler));
+		list.push(sampled(FLOOR_NORMAL, &ground.floor.normal, ground.floor.sampler));
+		list.push(sampled(FLOOR_SURFACE, &ground.floor.surface, ground.floor.sampler));
 		let soil_sampled = ground
 			.soil
 			.iter()

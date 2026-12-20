@@ -121,7 +121,8 @@ layout(set=0, binding=127, r32f) uniform image2D iRockWetness;
 // 190 uGroundMap, 191 uLitterMap, 196 GroundParams: shaders/common/ground_map.glsl.
 // 192 uSoil[2], 193 iSoil[2] (soil tracer pair of the sand grid): shaders/common/ground_soil.glsl.
 // 194 uLitterWash, 195 iLitterWash, 197 LitterDraw, 198 LitterMeshes: shaders/litter/litter_common.glsl.
-// 199 is free.
+// 199 uFloorAlbedo, 200 uFloorNormal, 201 uFloorSurface (forest floor scans):
+// shaders/terrain/floor/floor_textures.glsl.
 // ---- Vegetation (180-189): palms, shrubs, grass and the sun shadow map, see docs/flora.md ----
 // Storage buffers 180-183 (vertices, instances, models, visible list) are declared in
 // shaders/flora/flora_common.glsl, 184 (frame state and indirect draws) in flora_frame.glsl,

@@ -1,4 +1,4 @@
-//! GPU resources of the ground cover (bindings 190-198, see shaders/common/ground_map.glsl,
+//! GPU resources of the ground cover (bindings 190-201, see shaders/common/ground_map.glsl,
 //! shaders/common/ground_soil.glsl and shaders/litter/litter_common.glsl).
 
 use ash::vk;
@@ -9,6 +9,8 @@ use crate::vulkan::{Buffer, Image, VulkanContext};
 use crate::world::ground_cover::ground_map::GroundMap;
 use crate::world::ground_cover::litter_kinds::MESH_COUNT;
 use crate::world::ground_cover::litter_mesh::LitterMeshes;
+
+use super::floor::FloorTextures;
 
 /// Texels per side of the wash map (x washed share, y wrack).
 pub const WASH_TEXELS: u32 = 512;
@@ -39,6 +41,8 @@ pub struct GroundResources {
 	pub meshes: Buffer,
 	/// The indirect draw of every mesh with no instances: vertex count and first vertex.
 	pub empty_args: Vec<[u32; 4]>,
+	/// The photographed forest floor (bindings 199-201).
+	pub floor: FloorTextures,
 }
 
 fn image(context: &VulkanContext, side: u32, format: vk::Format, usage: vk::ImageUsageFlags) -> Image {
@@ -83,7 +87,8 @@ impl GroundResources {
 				[count, 0, first - count, 0]
 			})
 			.collect();
-		let resources = Self { ground_map, litter_map, soil, wash, params, draw, meshes, empty_args };
+		let floor = FloorTextures::new(context, pool);
+		let resources = Self { ground_map, litter_map, soil, wash, params, draw, meshes, empty_args, floor };
 		let staging = Buffer::host(context, bytes.len() as u64, vk::BufferUsageFlags::TRANSFER_SRC);
 		staging.write(0, &bytes);
 		submit_once(context, pool, |command_buffer| unsafe {
@@ -140,6 +145,7 @@ impl GroundResources {
 		self.params.destroy(context);
 		self.draw.destroy(context);
 		self.meshes.destroy(context);
+		self.floor.destroy(context);
 	}
 }
 
