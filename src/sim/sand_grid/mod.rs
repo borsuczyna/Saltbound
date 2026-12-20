@@ -67,7 +67,7 @@ impl Pipelines {
 
 pub struct SandGrid {
 	pipelines: Pipelines,
-	/// Queue of tools, prints, heaps and lumps; fill it before `plan`.
+	/// Queue of tools, prints and heaps; fill it before `plan`.
 	pub tools: SandTools,
 	movers: movers::Movers,
 	sizes: GridSizes,

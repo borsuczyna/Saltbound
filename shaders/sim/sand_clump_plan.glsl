@@ -2,7 +2,8 @@
 // Every invocation evaluates the plan from the same few surface samples, so all workgroups
 // of the capture pass and the single carve workgroup agree on it bit for bit.
 //
-// The cut is always round: a flat disc in dry sand, a taller cylinder in wet sand. The cut bottom
+// The cut is always round: a flat disc in dry sand, a taller cylinder in wet sand. It holds no more
+// than hands do (sand_clump.glsl): a dry handful, or damp sand for the largest ball. The cut bottom
 // is a plane parallel to the local ground (least-squares fit of nine surface samples) one cut
 // thickness below it, so the removed piece has a uniform thickness on sloped beaches.
 #ifndef SAND_CLUMP_PLAN_GLSL
@@ -48,7 +49,10 @@ ClumpCutPlan planClumpCut(vec2 centre, float radius, float yaw) {
 
 	// Always a round cut: a flat disc in dry sand, a taller cylinder in cohesive wet sand.
 	float wetness = smoothstep(CLUMP_DAMP_MOISTURE, CLUMP_WET_MOISTURE, plan.moisture);
-	float thickness = mix(CLUMP_DRY_THICKNESS_RATIO, CLUMP_WET_THICKNESS_RATIO, wetness) * radius;
+	float ratio = mix(CLUMP_DRY_THICKNESS_RATIO, CLUMP_WET_THICKNESS_RATIO, wetness);
+	float most = plan.moisture >= SAND_BALL_MOISTURE ? 4.18879 * pow(SAND_BALL_LARGEST, 3.0) : SAND_HANDFUL;
+	radius = min(radius, pow(most / (3.14159265 * ratio), 1.0 / 3.0));
+	float thickness = ratio * radius;
 	plan.shape = vec4(radius, radius, thickness, SAND_CLUMP_KIND_DISC);
 	plan.extent = CLUMP_SURFACE_MARGIN * max(plan.shape.x, plan.shape.y);
 	plan.valid = clumpCutInsideDomain(centre, plan.extent * 1.42);

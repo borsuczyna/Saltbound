@@ -15,8 +15,11 @@
 //              disc onto the sphere), deeper sand goes deeper (equal-volume shells), so the
 //              material anchors stay coherent on the merged surface. Grains never go below the
 //              sand surface. Dispatch: indirect over the particles alive last frame.
-//   2 RELEASE: HELD -> FLYING for the clump's grains, keeping position and velocity: from now
-//              on the particle system owns them. Dispatch: indirect, like HOLD.
+//              A dry handful runs out between the fingers meanwhile: grain i leaves once the hand
+//              has let SAND_HAND_OUTFLOW pass for long enough to have lost i grains.
+//   2 RELEASE: HELD -> FLYING for the clump's grains: the handful fans out as it leaves the hand
+//              (sandHandFan, swash SandFlight.launch); from now on the particle system owns them.
+//              Dispatch: indirect, like HOLD.
 //
 // Push constants: p0 = (mode, frame dt (s), slot, 0)
 
@@ -112,6 +115,35 @@ void holdGrain(SandClump clump, inout SandParticle particle) {
 	particle.velocity.xyz = velocity;
 }
 
+// Dry sand runs out of the hand: true when this grain has left it (it flies from below the ball).
+bool trickle(SandClump clump, inout SandParticle particle) {
+	if (clump.material.x >= SAND_BALL_MOISTURE) {
+		return false;
+	}
+	uint grainIndex = sandParticleGrainIndex(particle);
+	float grainVolume = clump.velocity.w / float(max(clump.emission.y, 1u));
+	if (float(grainIndex) >= clump.material.y * SAND_HAND_OUTFLOW / grainVolume) {
+		return false;
+	}
+	vec4 seed = sandClumpGrainSeed(grainIndex ^ 0x5bd1e995u);
+	vec2 gap = 0.016 * (seed.xy - 0.5);
+	float below = SAND_CLUMP_CLOUD_SQUASH * clump.cloud.x;
+	particle.position.xyz = clump.position.xyz + vec3(gap.x, -below, gap.y);
+	particle.velocity = vec4(clump.velocity.xyz + vec3(0.0, -0.2, 0.0), SAND_PARTICLE_STATE_FLYING);
+	return true;
+}
+
+// The grain leaves the hand with the handful.
+void release(SandClump clump, inout SandParticle particle) {
+	uint grainIndex = sandParticleGrainIndex(particle);
+	vec4 seed = sandClumpGrainSeed(grainIndex ^ 0x27d4eb2du);
+	vec4 more = sandClumpGrainSeed(grainIndex ^ 0x165667b1u);
+	vec3 ball = clump.velocity.xyz;
+	// The grain keeps its own motion in the ball; the ball's motion fans out.
+	vec3 own = particle.velocity.xyz - ball;
+	particle.velocity = vec4(sandHandFan(ball, clump.material.x, seed, more) + own, SAND_PARTICLE_STATE_FLYING);
+}
+
 void main() {
 	int slot = clumpSlot();
 	SandClump clump = sandClumps.clump[slot];
@@ -137,9 +169,11 @@ void main() {
 	}
 
 	if (mode == MODE_HOLD) {
-		holdGrain(clump, particle);
+		if (!trickle(clump, particle)) {
+			holdGrain(clump, particle);
+		}
 	} else {
-		particle.velocity.w = SAND_PARTICLE_STATE_FLYING;
+		release(clump, particle);
 	}
 	sandParticles.particle[index] = particle;
 }

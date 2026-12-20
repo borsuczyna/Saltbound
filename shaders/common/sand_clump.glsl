@@ -17,15 +17,17 @@
 // Life of a clump in slot s (slots 0 .. SAND_CLUMP_FIELD_SLOTS - 1 have a density grid):
 //   cut       sand_clump_cut.comp copies the ground surface of the round footprint into layer
 //             `emission.z` of iClumpSurface, lowers the sand by the cut thickness through the change
-//             images (sand_deposit.glsl; flat bottom parallel to the local ground, vertical walls,
-//             cut texel for texel in the fine relief), stores the exact removed
+//             images (sand_deposit.glsl; flat bottom parallel to the local ground, walls that run
+//             out smoothly, cut texel for texel in the fine relief), stores the exact removed
 //             volume in velocity.w and reserves one particle slot per grain.
 //   emitted   sand_clump_grains.comp EMIT fills the cut volume with the grains (HELD particles,
 //             volume = cut volume / count each, material anchor = the world XZ they came from).
 //   held      sand_clump_carry.comp HOLD moves the ball centre towards the reticle (critically
-//             damped spring); sand_clump_grains.comp HOLD springs every grain to its home.
+//             damped spring); sand_clump_grains.comp HOLD springs every grain to its home. A dry
+//             handful runs out between the fingers meanwhile (SAND_HAND_OUTFLOW).
 //   released  sand_clump_carry.comp RELEASE (state TRACKING), sand_clump_grains.comp RELEASE
-//             (HELD -> FLYING, same position and velocity). No copy, no new particles.
+//             (HELD -> FLYING): the handful fans out as it leaves the hand (sandHandFan). No copy,
+//             no new particles.
 //   tracking  sand_clump_field.comp builds the grid every frame; sand_clump_carry.comp FIT refits
 //             it to the tagged grains and frees the slot when none is flying or sliding any more.
 //
@@ -325,6 +327,47 @@ vec3 sandClumpProxyCentre(SandClump clump) {
 
 vec3 sandClumpProxyRadii(SandClump clump) {
 	return clump.cloud.x * vec3(0.85, 0.85 * SAND_CLUMP_CLOUD_SQUASH, 0.85);
+}
+
+// ---- Laws of sand in hand ------------------------------------------------------------
+// Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
+// Source: src/sim/sand/law.ts (ballHold, HANDFUL, beverloo), src/physics/SandFlight.ts (launch)
+
+// Damp sand from this moisture on holds together as a ball; drier sand is a handful that runs.
+const float SAND_BALL_MOISTURE = 0.08;
+// The largest ball a pair of hands makes, m of radius, and the most a hand holds of dry sand, m3.
+const float SAND_BALL_LARGEST = 0.12;
+const float SAND_HANDFUL = 0.3e-3;
+// Dry sand running out of a closed hand, m3/s: Beverloo's law for the 16 mm gap between the fingers
+// (Mankoc et al. 2007), C rho_b sqrt(g) (D - k d)^2.5 with C 0.58, k 2.9 and grains of 0.3 mm,
+// 77 g/s at a bulk density of 1500 kg/m3.
+const float SAND_HAND_OUTFLOW = 5.12e-5;
+
+// How well damp sand holds together, 0..1: it bonds from 3 to 20 % moisture and turns to slurry when
+// saturated.
+float sandHandHold(float moisture) {
+	return smoothstep(0.03, 0.2, moisture) * (1.0 - 0.45 * smoothstep(0.85, 1.0, moisture));
+}
+
+// Velocity of a grain of a handful that leaves the hand at `velocity`: thrown fast it spreads sideways
+// into a fan and along its way into a stream (dry +-0.5 rad and 45 % slower at most, damp +-0.25 rad
+// and 25 %); let fall it runs out of the opening hand around. `seed`, `more`: uniform numbers of the
+// grain.
+vec3 sandHandFan(vec3 velocity, float moisture, vec4 seed, vec4 more) {
+	float hold = sandHandHold(moisture);
+	float speed = length(velocity);
+	float thrown = smoothstep(0.6, 3.0, speed);
+	float fan = mix(0.5, 0.25, hold) * thrown;
+	float slower = mix(0.45, 0.25, hold) * thrown;
+	float around = mix(0.32, 0.1, hold) * (1.0 - thrown) + 0.04;
+	float turn = (2.0 * seed.x - 1.0) * fan;
+	float k = 1.0 - slower * seed.y;
+	float gauss = sqrt(-2.0 * log(max(seed.z, 1e-6))) * cos(6.2831853 * seed.w);
+	float lift = gauss * mix(0.1, 0.06, hold) * thrown * speed;
+	vec2 level = vec2(velocity.x * cos(turn) - velocity.z * sin(turn), velocity.x * sin(turn) + velocity.z * cos(turn));
+	float push = sqrt(more.x) * around;
+	float way = 6.2831853 * more.y;
+	return vec3(level.x * k + cos(way) * push, velocity.y * k + lift, level.y * k + sin(way) * push);
 }
 
 #endif

@@ -1,13 +1,13 @@
 // Ported from swash (https://github.com/Zicore/swash), MIT License, Copyright (c) 2026 Zicore.
 // Source: src/sim/sand/Tools.ts
 //
-//! Queue of hand tools, foot prints, heaps and lumps, handed to the GPU once per step
+//! Queue of hand tools, foot prints and heaps, handed to the GPU once per step
 //! (`uSimParams.tools`, see `shaders/sim/sand_grid/sand_shapes.glsl`). Every operation acts on the
 //! main grid and, where it lies in the window, on the fine relief (`relief_refine.comp`) alike.
 //! Digging and pouring are volume-exact with a soft brush: the spade takes a volume, poured sand
 //! lays one down, both smoothly with no step or rim, and the volume moved is booked into the
-//! counters exactly as stored. Heaps and
-//! lumps carry a volume too: what the ground gains or loses is exactly what they were given.
+//! counters exactly as stored. Heaps
+//! carry a volume too: what the ground gains or loses is exactly what they were given.
 
 use std::collections::VecDeque;
 
@@ -22,7 +22,6 @@ const KIND_POUR: f32 = 1.0;
 const KIND_GROOVE: f32 = 4.0;
 const KIND_FOOT: f32 = 5.0;
 const KIND_MOUND: f32 = 6.0;
-const KIND_LUMP: f32 = 8.0;
 
 /// The spade takes `depth rate x DIG_AREA r^2` (swash law.ts DIG_AREA); the game hands the depth
 /// of this frame as the tool amount.
@@ -71,27 +70,6 @@ pub struct SandMound {
 	/// Moisture of the heap, 0..1; without it the ground keeps its own.
 	pub moisture: Option<f32>,
 	pub seed: f32,
-}
-
-/// A firm lump of damp sand set onto the beach, as a ball of sand pressed into place: half an
-/// ellipsoid that stands on its own, with the packing of its sand. Walls and towers are lumps set on
-/// lumps (swash SandLump).
-#[derive(Clone, Copy, Debug)]
-pub struct SandLump {
-	pub at: Vec2,
-	/// m, at the base.
-	pub radius: f32,
-	/// m³; exactly what the ground gains. Its height is 1.5 V / (π r²). Negative: the same shape is
-	/// cut out.
-	pub volume: f32,
-	/// 0..1: 0 the grown beach, 0.4 patted, 0.6 a ball pressed by hand, 1 stamped.
-	pub packing: f32,
-	pub moisture: Option<f32>,
-	pub heading: Vec2,
-	/// Extra length along the heading; the volume stays.
-	pub stretch: f32,
-	/// How high the curve of its top is (m); without it the height the volume gives on flat ground.
-	pub rounding: Option<f32>,
 }
 
 /// Where a stroke of one tool ended in the last frame: the next piece starts there.
@@ -198,34 +176,6 @@ impl SandTools {
 		let moisture = m.moisture.unwrap_or(-1.0);
 		self.queue.push_back([
 			m.at.x, m.at.y, heading.x, heading.y, m.radius, height, KIND_MOUND, reach, 1.0, m.seed, moisture, stretch,
-		]);
-	}
-
-	/// A firm lump set onto the beach (or cut out of it, with a negative volume).
-	pub fn lump(&mut self, l: &SandLump) {
-		if !(l.radius > 0.0) || l.volume == 0.0 || !(l.at.x + l.at.y + l.volume + l.packing).is_finite() {
-			return;
-		}
-		let stretch = l.stretch.max(0.0);
-		let heading = unit_or_x(l.heading);
-		let height = 1.5 * l.volume / (std::f32::consts::PI * l.radius * l.radius * (1.0 + stretch));
-		let reach = 1.05 * l.radius * (1.0 + stretch);
-		let packing = l.packing.clamp(0.0, 1.0);
-		let rounding = l.rounding.unwrap_or(height.abs());
-		let moisture = l.moisture.unwrap_or(-1.0);
-		self.queue.push_back([
-			l.at.x,
-			l.at.y,
-			heading.x,
-			heading.y,
-			l.radius,
-			height,
-			KIND_LUMP,
-			reach,
-			1.0 + packing,
-			rounding,
-			moisture,
-			stretch,
 		]);
 	}
 
