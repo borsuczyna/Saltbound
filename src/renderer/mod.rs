@@ -6,6 +6,7 @@ mod frame;
 mod lighting;
 pub mod frame_sync;
 pub mod globals;
+mod gpu_profiler;
 mod ocean;
 mod post;
 mod readback;
@@ -33,6 +34,7 @@ use atmosphere::AtmosphereResources;
 use lighting::LightingResources;
 use frame_sync::{FrameSync, FRAMES_IN_FLIGHT};
 use globals::{Globals, GlobalsInput, GLOBALS_STRIDE};
+use gpu_profiler::GpuProfiler;
 use ocean::OceanResources;
 use post::PostPipelines;
 pub use readback::WINDOW_SIZE;
@@ -94,6 +96,7 @@ pub struct Renderer {
 	scene: ScenePipelines,
 	post: PostPipelines,
 	taa: Taa, // ---- A5 ----
+	profiler: GpuProfiler,
 	globals_buffer: Buffer,
 	frames: Vec<FrameSync>,
 	readbacks: Vec<ReadbackSlot>,
@@ -130,6 +133,7 @@ impl Renderer {
 		let scene = ScenePipelines::new(&context, &descriptors);
 		let post = PostPipelines::new(&context, &descriptors);
 		let taa = Taa::new(&context, descriptors.pipeline_layout); // ---- A5 ----
+		let profiler = GpuProfiler::new(&context);
 
 		let globals_buffer = Buffer::host(
 			&context,
@@ -157,6 +161,7 @@ impl Renderer {
 			scene,
 			post,
 			taa,
+			profiler,
 			globals_buffer,
 			frames,
 			readbacks,
@@ -268,6 +273,7 @@ impl Drop for Renderer {
 		self.scene.destroy(context);
 		self.post.destroy(context);
 		self.taa.destroy(context); // ---- A5 ----
+		self.profiler.destroy(context);
 		self.simulation.destroy(context);
 		self.sim_resources.destroy(context);
 		self.ocean.destroy(context);

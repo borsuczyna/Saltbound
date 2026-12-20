@@ -135,6 +135,9 @@ impl Renderer {
 			let begin = vk::CommandBufferBeginInfo::default()
 				.flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
 			context.device.begin_command_buffer(command_buffer, &begin).unwrap();
+		}
+		self.profiler.begin_frame(context, command_buffer, slot);
+		unsafe {
 			// Reset the per-frame counters; slot 8 (luminance) is overwritten by its own pass.
 			context.device.cmd_fill_buffer(command_buffer, self.sim_resources.counters.buffer, 0, 32, 0);
 		}
@@ -150,17 +153,24 @@ impl Renderer {
 
 		let neutral_variant = self.simulation.parity.variant();
 		self.ocean.record(&dispatcher, neutral_variant, dt);
+		self.profiler.mark(context, command_buffer, slot, "ocean");
 		self.atmosphere.record_frame(&dispatcher, neutral_variant);
-		self.simulation.record(&dispatcher, dt, &input.tool);
+		self.profiler.mark(context, command_buffer, slot, "atmosphere");
+		let profiler = &mut self.profiler;
+		self.simulation.record(&dispatcher, dt, &input.tool, &mut |label| profiler.mark(context, command_buffer, slot, label));
 		let variant = self.simulation.parity.variant();
 		self.lighting.record_frame(&dispatcher, variant);
+		self.profiler.mark(context, command_buffer, slot, "light_cache");
 
 		self.scene.record_opaque(&dispatcher, &self.targets, variant, self.resolution);
+		self.profiler.mark(context, command_buffer, slot, "opaque");
 		self.copy_scene_for_water(command_buffer);
 		self.scene.record_water(&dispatcher, &self.targets, variant);
+		self.profiler.mark(context, command_buffer, slot, "water");
 		self.copy_color_for_post(command_buffer);
 		// ---- A5 ---- temporal resolve in HDR, before bloom / tone mapping
 		self.taa.record(&dispatcher, variant, &self.targets);
+		self.profiler.mark(context, command_buffer, slot, "taa");
 
 		let post_settings = PostSettings {
 			bloom_intensity: 0.05,
@@ -171,8 +181,10 @@ impl Renderer {
 			show_hud: input.show_hud,
 		};
 		self.post.record(&dispatcher, variant, self.targets.width, self.targets.height, &post_settings);
+		self.profiler.mark(context, command_buffer, slot, "post");
 
 		self.present_blit(command_buffer, image_index);
+		self.profiler.mark(context, command_buffer, slot, "present");
 
 		let origin = self.window_origin_for(input);
 		let sim = &self.sim_resources;
@@ -185,6 +197,7 @@ impl Renderer {
 			&sim.water,
 			origin,
 		);
+		self.profiler.mark(context, command_buffer, slot, "readback");
 		unsafe { context.device.end_command_buffer(command_buffer).unwrap() };
 	}
 
