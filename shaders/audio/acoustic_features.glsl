@@ -18,6 +18,7 @@ const float WET_DEPTH = 0.002;
 const float GRADIENT_WET_DEPTH = 0.02;
 const float MAX_CHANNEL_SEARCH = 1.2;   // metres searched on each side for a channel bank
 const int MAX_CHANNEL_STEPS = 12;
+const float CHANNEL_MIN_BANK = 0.015;   // metres a bank must rise above the water surface
 const float POUR_MIN_DROP = 0.025;      // a step lower than this is just a slope
 const float ROCK_FOOTPRINT = 0.95;      // horizontal radius (m) of the optional shore boulder
 
@@ -70,8 +71,9 @@ vec2 faceGradient(float minusX, float plusX, float minusZ, float plusZ) {
 }
 
 // Distance (m) to the first bank along `direction`, or a negative value if none is found.
-// A bank is a dry cell or sand rising above `bankHeight` (half the flow depth above the bed, so a
-// brim-full trench whose water spills onto wet sand still counts as confined).
+// A bank is sand rising above `bankHeight`: a real wall of a trench or rivulet. A merely dry cell
+// does not count, otherwise every swash sheet on the flat beach (dry patches beside the flow)
+// would be heard as a running stream.
 float bankDistance(ivec2 cell, vec2 direction, float bankHeight, int steps) {
 	vec2 start = vec2(cell) + 0.5;
 	for (int step = 1; step <= steps; ++step) {
@@ -80,9 +82,8 @@ float bankDistance(ivec2 cell, vec2 direction, float bankHeight, int steps) {
 			return -1.0;
 		}
 
-		float probeDepth = imageLoad(iW, probe).r;
 		float probeBed = imageLoad(iTsrc, probe).r;
-		if (probeDepth < WET_DEPTH || probeBed > bankHeight) {
+		if (probeBed > bankHeight) {
 			return float(step) * cellSize();
 		}
 	}
@@ -92,7 +93,8 @@ float bankDistance(ivec2 cell, vec2 direction, float bankHeight, int steps) {
 
 // Width (m) of the wet channel across the flow, or a negative value if it is not confined.
 float channelWidth(ivec2 cell, vec2 flowDirection, float bed, float depth) {
-	float bankHeight = bed + max(0.5 * depth, 0.02);
+	// Both walls must reach above the water surface: the flow is really confined between them.
+	float bankHeight = bed + depth + CHANNEL_MIN_BANK;
 	int steps = min(MAX_CHANNEL_STEPS, int(ceil(MAX_CHANNEL_SEARCH / cellSize())));
 	vec2 across = vec2(-flowDirection.y, flowDirection.x);
 	float left = bankDistance(cell, across, bankHeight, steps);
@@ -174,14 +176,14 @@ AcousticFeatures evaluateAcousticFeatures(ivec2 cell, vec4 rock) {
 		float vorticity = abs(velocityZGradient.x - velocityXGradient.y);
 		float strain = length(vec2(velocityXGradient.x - velocityZGradient.y, velocityXGradient.y + velocityZGradient.x));
 		float gradientNorm = min(vorticity + strain, 20.0);
-		features.values[FEATURE_TURBULENCE] = min(depth, 0.6) * speed * gradientNorm * smoothstep(0.15, 0.5, speed);
+		features.values[FEATURE_TURBULENCE] = min(depth, 0.6) * speed * gradientNorm * smoothstep(0.4, 1.0, speed);
 	}
 
 	// Channel: fast, shallow flow with banks close on both sides (a dug trench or a rivulet).
 	if (speed > 0.12 && depth < 0.35) {
 		float width = channelWidth(cell, flowDirection, bed, depth);
 		if (width > 0.0) {
-			float confinement = 1.0 - smoothstep(0.5, 1.6, width);
+			float confinement = 1.0 - smoothstep(0.3, 1.0, width);
 			float channel = confinement * depth * speed * speed;
 			features.values[FEATURE_CHANNEL] = channel;
 			features.values[FEATURE_CHANNEL_SPEED] = channel * speed;

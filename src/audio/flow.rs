@@ -82,7 +82,7 @@ impl LayerSynth for Trickle {
 
 		let block_rate = block.sample_rate / block.block_samples as f32;
 		let modulation = &mut self.modulation[..block.block_samples];
-		self.gurgle.fill(7.0, 0.5, block_rate, modulation);
+		self.gurgle.fill(5.0, 0.35, block_rate, modulation);
 		let babble = BedShape {
 			high_pass: 150.0,
 			band_centre: 500.0 + 600.0 * speed.clamp(0.0, 1.5),
@@ -135,7 +135,7 @@ impl LayerSynth for Pour {
 
 		let block_rate = block.sample_rate / block.block_samples as f32;
 		let modulation = &mut self.modulation[..block.block_samples];
-		self.churn.fill(20.0, 0.5, block_rate, modulation);
+		self.churn.fill(6.0, 0.2, block_rate, modulation);
 		let splash = BedShape {
 			high_pass: 400.0,
 			band_centre: 1800.0 + 800.0 * drop.min(1.0),

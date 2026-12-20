@@ -64,7 +64,7 @@ impl LayerSynth for SwashHiss {
 		let activity = block.activity(Self::FULL_LEVEL);
 		let block_rate = block.sample_rate / block.block_samples as f32;
 		let modulation = &mut self.modulation[..block.block_samples];
-		self.shimmer.fill(30.0, 0.25, block_rate, modulation);
+		self.shimmer.fill(6.0, 0.08, block_rate, modulation);
 		let hiss = BedShape {
 			high_pass: 900.0 - 300.0 * activity,
 			band_centre: 0.0,

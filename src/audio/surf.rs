@@ -105,7 +105,7 @@ impl LayerSynth for Breaking {
 
 		let block_rate = block.sample_rate / block.block_samples as f32;
 		let modulation = &mut self.modulation[..block.block_samples];
-		self.seethe.fill(12.0, 0.35, block_rate, modulation);
+		self.seethe.fill(3.0, 0.12, block_rate, modulation);
 		let crash = BedShape {
 			high_pass: 180.0,
 			band_centre: 450.0 + 650.0 * activity,
@@ -152,7 +152,7 @@ impl LayerSynth for Bore {
 		let activity = block.activity(Self::FULL_LEVEL);
 		let block_rate = block.sample_rate / block.block_samples as f32;
 		let modulation = &mut self.modulation[..block.block_samples];
-		self.froth.fill(15.0, 0.45, block_rate, modulation);
+		self.froth.fill(4.0, 0.15, block_rate, modulation);
 		let rush = BedShape {
 			high_pass: 300.0,
 			band_centre: 650.0 + 500.0 * activity,

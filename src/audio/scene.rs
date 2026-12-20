@@ -71,9 +71,9 @@ const RECIPES: [LayerRecipe; LAYER_COUNT] = [
 	recipe(NEAR, &[(Feature::Backwash, 1.0)], 0.05),
 	recipe(NEAR, &[(Feature::Fizz, 1.0)], 0.02),
 	recipe(NEAR, &[(Feature::FoamPop, 1.0)], 0.045),
-	recipe(NEAR, &[(Feature::Channel, 1.0)], 3.0),
+	recipe(NEAR, &[(Feature::Channel, 1.0)], 1.2),
 	recipe(NEAR, &[(Feature::Pour, 1.0)], 1.2),
-	recipe(NEAR, &[(Feature::Turbulence, 1.0)], 0.15),
+	recipe(NEAR, &[(Feature::Turbulence, 1.0)], 0.06),
 	recipe(NEAR, &[(Feature::Impact, 1.0)], 0.35),
 	recipe(NEAR, &[(Feature::Lapping, 1.0)], 1.0),
 ];
