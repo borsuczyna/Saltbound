@@ -1,0 +1,328 @@
+//! The single global descriptor set layout shared by every pipeline.
+//!
+//! Binding numbers mirror `shaders/bindings.glsl`. Because simulation textures are
+//! ping-ponged, eight descriptor set variants exist (terrain / sediment / foam parity).
+
+use ash::vk;
+
+use super::buffer::Buffer;
+use super::context::VulkanContext;
+use super::image::Image;
+
+pub const SET_VARIANTS: usize = 8;
+
+/// Binding indices (must match bindings.glsl).
+pub mod binding {
+	pub const GLOBALS: u32 = 0;
+	pub const SKY_VIEW: u32 = 1;
+	pub const TRANSMITTANCE: u32 = 2;
+	pub const MULTI_SCATTER: u32 = 3;
+	pub const AERIAL: u32 = 4;
+	pub const SKY_SH: u32 = 5;
+	pub const TRANSMITTANCE_STORE: u32 = 6;
+	pub const MULTI_SCATTER_STORE: u32 = 7;
+	pub const SKY_VIEW_STORE: u32 = 8;
+	pub const AERIAL_STORE: u32 = 9;
+	pub const OCEAN_H0: u32 = 10;
+	pub const OCEAN_SPECTRUM: u32 = 11;
+	pub const OCEAN_DISPLACEMENT_STORE: u32 = 12;
+	pub const OCEAN_NORMAL_STORE: u32 = 13;
+	pub const OCEAN_DISPLACEMENT: u32 = 14;
+	pub const OCEAN_NORMAL: u32 = 15;
+	pub const TERRAIN_SRC: u32 = 20;
+	pub const TERRAIN_DST: u32 = 21;
+	pub const TERRAIN_SAMPLED: u32 = 22;
+	pub const WATER_STORE: u32 = 23;
+	pub const WATER_SAMPLED: u32 = 24;
+	pub const FLUX: u32 = 25;
+	pub const SEDIMENT_SRC: u32 = 26;
+	pub const SEDIMENT_DST: u32 = 27;
+	pub const SEDIMENT_SAMPLED: u32 = 28;
+	pub const FOAM_SRC: u32 = 29;
+	pub const FOAM_DST: u32 = 30;
+	pub const FOAM_SAMPLED: u32 = 31;
+	pub const COUNTERS: u32 = 32;
+	pub const SCENE_COLOR: u32 = 33;
+	pub const SCENE_DEPTH: u32 = 34;
+	pub const CAUSTICS_STORE: u32 = 35;
+	pub const CAUSTICS: u32 = 36;
+	pub const POST_A_SAMPLED: u32 = 37;
+	pub const POST_B_SAMPLED: u32 = 38;
+	pub const POST_A_STORE: u32 = 39;
+	pub const POST_B_STORE: u32 = 40;
+}
+
+/// Every resource the global set refers to. Ping-pong pairs are indexed by parity.
+pub struct BindingSources<'a> {
+	pub globals: &'a Buffer,
+	pub globals_range: vk::DeviceSize,
+	pub sky_view: &'a Image,
+	pub transmittance: &'a Image,
+	pub multi_scatter: &'a Image,
+	pub aerial: &'a Image,
+	pub sky_sh: &'a Buffer,
+	pub ocean_h0: &'a Buffer,
+	pub ocean_spectrum: &'a Image,
+	pub ocean_displacement: &'a Image,
+	pub ocean_normal: &'a Image,
+	pub terrain: [&'a Image; 2],
+	pub water: &'a Image,
+	pub flux: &'a Image,
+	pub sediment: [&'a Image; 2],
+	pub foam: [&'a Image; 2],
+	pub counters: &'a Buffer,
+	pub scene_color: &'a Image,
+	pub scene_depth: &'a Image,
+	pub caustics: &'a Image,
+	pub post_a: &'a Image,
+	pub post_b: &'a Image,
+}
+
+pub struct Samplers {
+	pub linear_clamp: vk::Sampler,
+	pub linear_repeat: vk::Sampler,
+	pub nearest_clamp: vk::Sampler,
+}
+
+pub struct GlobalDescriptors {
+	pub layout: vk::DescriptorSetLayout,
+	pub pipeline_layout: vk::PipelineLayout,
+	pool: vk::DescriptorPool,
+	pub sets: [vk::DescriptorSet; SET_VARIANTS],
+	pub samplers: Samplers,
+}
+
+enum Resource {
+	Image { binding: u32, kind: vk::DescriptorType, info: vk::DescriptorImageInfo },
+	Buffer { binding: u32, kind: vk::DescriptorType, info: vk::DescriptorBufferInfo },
+}
+
+impl GlobalDescriptors {
+	pub fn new(context: &VulkanContext) -> Self {
+		use binding::*;
+		use vk::DescriptorType as Kind;
+		let mut layout_bindings = Vec::new();
+		let mut add = |index: u32, kind: Kind| {
+			layout_bindings.push(
+				vk::DescriptorSetLayoutBinding::default()
+					.binding(index)
+					.descriptor_type(kind)
+					.descriptor_count(1)
+					.stage_flags(vk::ShaderStageFlags::ALL),
+			);
+		};
+		add(GLOBALS, Kind::UNIFORM_BUFFER_DYNAMIC);
+		for index in [SKY_VIEW, TRANSMITTANCE, MULTI_SCATTER, AERIAL] {
+			add(index, Kind::COMBINED_IMAGE_SAMPLER);
+		}
+		add(SKY_SH, Kind::STORAGE_BUFFER);
+		for index in [TRANSMITTANCE_STORE, MULTI_SCATTER_STORE, SKY_VIEW_STORE, AERIAL_STORE] {
+			add(index, Kind::STORAGE_IMAGE);
+		}
+		add(OCEAN_H0, Kind::STORAGE_BUFFER);
+		for index in [OCEAN_SPECTRUM, OCEAN_DISPLACEMENT_STORE, OCEAN_NORMAL_STORE] {
+			add(index, Kind::STORAGE_IMAGE);
+		}
+		for index in [OCEAN_DISPLACEMENT, OCEAN_NORMAL] {
+			add(index, Kind::COMBINED_IMAGE_SAMPLER);
+		}
+		for index in [TERRAIN_SRC, TERRAIN_DST, WATER_STORE, FLUX, SEDIMENT_SRC, SEDIMENT_DST] {
+			add(index, Kind::STORAGE_IMAGE);
+		}
+		for index in [TERRAIN_SAMPLED, WATER_SAMPLED, SEDIMENT_SAMPLED, FOAM_SAMPLED] {
+			add(index, Kind::COMBINED_IMAGE_SAMPLER);
+		}
+		for index in [FOAM_SRC, FOAM_DST] {
+			add(index, Kind::STORAGE_IMAGE);
+		}
+		add(COUNTERS, Kind::STORAGE_BUFFER);
+		for index in [SCENE_COLOR, SCENE_DEPTH, CAUSTICS, POST_A_SAMPLED, POST_B_SAMPLED] {
+			add(index, Kind::COMBINED_IMAGE_SAMPLER);
+		}
+		for index in [CAUSTICS_STORE, POST_A_STORE, POST_B_STORE] {
+			add(index, Kind::STORAGE_IMAGE);
+		}
+
+		unsafe {
+			let layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&layout_bindings);
+			let layout = context.device.create_descriptor_set_layout(&layout_info, None).unwrap();
+			let push_range = vk::PushConstantRange::default()
+				.stage_flags(vk::ShaderStageFlags::ALL)
+				.offset(0)
+				.size(64);
+			let set_layouts = [layout];
+			let push_ranges = [push_range];
+			let pipeline_layout_info = vk::PipelineLayoutCreateInfo::default()
+				.set_layouts(&set_layouts)
+				.push_constant_ranges(&push_ranges);
+			let pipeline_layout =
+				context.device.create_pipeline_layout(&pipeline_layout_info, None).unwrap();
+
+			let count = SET_VARIANTS as u32;
+			let pool_sizes = [
+				vk::DescriptorPoolSize::default().ty(Kind::UNIFORM_BUFFER_DYNAMIC).descriptor_count(count),
+				vk::DescriptorPoolSize::default().ty(Kind::COMBINED_IMAGE_SAMPLER).descriptor_count(count * 16),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_IMAGE).descriptor_count(count * 24),
+				vk::DescriptorPoolSize::default().ty(Kind::STORAGE_BUFFER).descriptor_count(count * 4),
+			];
+			let pool_info = vk::DescriptorPoolCreateInfo::default()
+				.max_sets(count)
+				.pool_sizes(&pool_sizes);
+			let pool = context.device.create_descriptor_pool(&pool_info, None).unwrap();
+			let all_layouts = [layout; SET_VARIANTS];
+			let allocate_info = vk::DescriptorSetAllocateInfo::default()
+				.descriptor_pool(pool)
+				.set_layouts(&all_layouts);
+			let sets: [vk::DescriptorSet; SET_VARIANTS] =
+				context.device.allocate_descriptor_sets(&allocate_info).unwrap().try_into().unwrap();
+
+			let make_sampler = |filter: vk::Filter, mode: vk::SamplerAddressMode| {
+				let info = vk::SamplerCreateInfo::default()
+					.mag_filter(filter)
+					.min_filter(filter)
+					.address_mode_u(mode)
+					.address_mode_v(mode)
+					.address_mode_w(mode)
+					.max_lod(0.0);
+				context.device.create_sampler(&info, None).unwrap()
+			};
+			let samplers = Samplers {
+				linear_clamp: make_sampler(vk::Filter::LINEAR, vk::SamplerAddressMode::CLAMP_TO_EDGE),
+				linear_repeat: make_sampler(vk::Filter::LINEAR, vk::SamplerAddressMode::REPEAT),
+				nearest_clamp: make_sampler(vk::Filter::NEAREST, vk::SamplerAddressMode::CLAMP_TO_EDGE),
+			};
+			Self { layout, pipeline_layout, pool, sets, samplers }
+		}
+	}
+
+	/// Index of the descriptor set variant for the given ping-pong parities.
+	pub fn variant(terrain: usize, sediment: usize, foam: usize) -> usize {
+		terrain | (sediment << 1) | (foam << 2)
+	}
+
+	/// Rewrites every set variant. Call at startup and after render targets are recreated.
+	pub fn write(&self, context: &VulkanContext, sources: &BindingSources) {
+		for variant in 0..SET_VARIANTS {
+			let terrain_parity = variant & 1;
+			let sediment_parity = (variant >> 1) & 1;
+			let foam_parity = (variant >> 2) & 1;
+			let resources = self.collect(
+				sources,
+				terrain_parity,
+				sediment_parity,
+				foam_parity,
+			);
+			let writes: Vec<_> = resources
+				.iter()
+				.map(|resource| match resource {
+					Resource::Image { binding, kind, info } => vk::WriteDescriptorSet::default()
+						.dst_set(self.sets[variant])
+						.dst_binding(*binding)
+						.descriptor_type(*kind)
+						.image_info(std::slice::from_ref(info)),
+					Resource::Buffer { binding, kind, info } => vk::WriteDescriptorSet::default()
+						.dst_set(self.sets[variant])
+						.dst_binding(*binding)
+						.descriptor_type(*kind)
+						.buffer_info(std::slice::from_ref(info)),
+				})
+				.collect();
+			unsafe { context.device.update_descriptor_sets(&writes, &[]) };
+		}
+	}
+
+	fn collect(
+		&self,
+		sources: &BindingSources,
+		terrain_parity: usize,
+		sediment_parity: usize,
+		foam_parity: usize,
+	) -> Vec<Resource> {
+		use binding::*;
+		use vk::DescriptorType as Kind;
+		let samplers = &self.samplers;
+		let mut list = Vec::new();
+		let storage = |binding: u32, image: &Image| Resource::Image {
+			binding,
+			kind: Kind::STORAGE_IMAGE,
+			info: vk::DescriptorImageInfo::default()
+				.image_view(image.view)
+				.image_layout(vk::ImageLayout::GENERAL),
+		};
+		let sampled = |binding: u32, image: &Image, sampler: vk::Sampler| Resource::Image {
+			binding,
+			kind: Kind::COMBINED_IMAGE_SAMPLER,
+			info: vk::DescriptorImageInfo::default()
+				.image_view(image.view)
+				.sampler(sampler)
+				.image_layout(if image.aspect == vk::ImageAspectFlags::DEPTH {
+					vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL
+				} else {
+					vk::ImageLayout::GENERAL
+				}),
+		};
+		let buffer = |binding: u32, kind: Kind, buffer: &Buffer, range: vk::DeviceSize| {
+			Resource::Buffer {
+				binding,
+				kind,
+				info: vk::DescriptorBufferInfo::default()
+					.buffer(buffer.buffer)
+					.offset(0)
+					.range(range),
+			}
+		};
+
+		list.push(buffer(GLOBALS, Kind::UNIFORM_BUFFER_DYNAMIC, sources.globals, sources.globals_range));
+		list.push(sampled(SKY_VIEW, sources.sky_view, samplers.linear_clamp));
+		list.push(sampled(TRANSMITTANCE, sources.transmittance, samplers.linear_clamp));
+		list.push(sampled(MULTI_SCATTER, sources.multi_scatter, samplers.linear_clamp));
+		list.push(sampled(AERIAL, sources.aerial, samplers.linear_clamp));
+		list.push(buffer(SKY_SH, Kind::STORAGE_BUFFER, sources.sky_sh, vk::WHOLE_SIZE));
+		list.push(storage(TRANSMITTANCE_STORE, sources.transmittance));
+		list.push(storage(MULTI_SCATTER_STORE, sources.multi_scatter));
+		list.push(storage(SKY_VIEW_STORE, sources.sky_view));
+		list.push(storage(AERIAL_STORE, sources.aerial));
+		list.push(buffer(OCEAN_H0, Kind::STORAGE_BUFFER, sources.ocean_h0, vk::WHOLE_SIZE));
+		list.push(storage(OCEAN_SPECTRUM, sources.ocean_spectrum));
+		list.push(storage(OCEAN_DISPLACEMENT_STORE, sources.ocean_displacement));
+		list.push(storage(OCEAN_NORMAL_STORE, sources.ocean_normal));
+		list.push(sampled(OCEAN_DISPLACEMENT, sources.ocean_displacement, samplers.linear_repeat));
+		list.push(sampled(OCEAN_NORMAL, sources.ocean_normal, samplers.linear_repeat));
+
+		let terrain_src = sources.terrain[terrain_parity];
+		let terrain_dst = sources.terrain[1 - terrain_parity];
+		list.push(storage(TERRAIN_SRC, terrain_src));
+		list.push(storage(TERRAIN_DST, terrain_dst));
+		list.push(sampled(TERRAIN_SAMPLED, terrain_src, samplers.linear_clamp));
+		list.push(storage(WATER_STORE, sources.water));
+		list.push(sampled(WATER_SAMPLED, sources.water, samplers.linear_clamp));
+		list.push(storage(FLUX, sources.flux));
+		list.push(storage(SEDIMENT_SRC, sources.sediment[sediment_parity]));
+		list.push(storage(SEDIMENT_DST, sources.sediment[1 - sediment_parity]));
+		list.push(sampled(SEDIMENT_SAMPLED, sources.sediment[sediment_parity], samplers.linear_clamp));
+		list.push(storage(FOAM_SRC, sources.foam[foam_parity]));
+		list.push(storage(FOAM_DST, sources.foam[1 - foam_parity]));
+		list.push(sampled(FOAM_SAMPLED, sources.foam[foam_parity], samplers.linear_clamp));
+		list.push(buffer(COUNTERS, Kind::STORAGE_BUFFER, sources.counters, vk::WHOLE_SIZE));
+		list.push(sampled(SCENE_COLOR, sources.scene_color, samplers.linear_clamp));
+		list.push(sampled(SCENE_DEPTH, sources.scene_depth, samplers.nearest_clamp));
+		list.push(storage(CAUSTICS_STORE, sources.caustics));
+		list.push(sampled(CAUSTICS, sources.caustics, samplers.linear_clamp));
+		list.push(sampled(POST_A_SAMPLED, sources.post_a, samplers.linear_clamp));
+		list.push(sampled(POST_B_SAMPLED, sources.post_b, samplers.linear_clamp));
+		list.push(storage(POST_A_STORE, sources.post_a));
+		list.push(storage(POST_B_STORE, sources.post_b));
+		list
+	}
+
+	pub fn destroy(&self, context: &VulkanContext) {
+		unsafe {
+			context.device.destroy_descriptor_pool(self.pool, None);
+			context.device.destroy_pipeline_layout(self.pipeline_layout, None);
+			context.device.destroy_descriptor_set_layout(self.layout, None);
+			context.device.destroy_sampler(self.samplers.linear_clamp, None);
+			context.device.destroy_sampler(self.samplers.linear_repeat, None);
+			context.device.destroy_sampler(self.samplers.nearest_clamp, None);
+		}
+	}
+}

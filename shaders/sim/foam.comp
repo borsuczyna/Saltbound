@@ -1,0 +1,58 @@
+#version 450
+// Foam field: iFoamSrc (sampled as uFoam) -> iFoamDst, every cell.
+// Foam is advected by the water velocity and generated only from flow: breaking foam from the
+// Froude number in shallow-to-moderate water, plus a swash front near the wet/dry edge
+// (shallow and fast). It decays over time, much faster once the cell is almost dry.
+//
+// Requires uFoam to use a linear, clamp-to-edge sampler.
+// Push constants: p0 = (dt, gain (1/s), decayRate (1/s), 0)
+// Dispatch: ceil(N/8) x ceil(N/8) x 1.
+
+#include "sim_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const float MIN_FROUDE_DEPTH = 0.02;
+const float SWASH_MAX_DEPTH = 0.08;
+const float SWASH_MIN_SPEED = 0.5;
+const float DRY_DECAY_DEPTH = 0.002;
+const float DRY_DECAY_FACTOR = 4.0;
+
+float breakingFoam(float depth, float speed) {
+	float froude = speed / sqrt(GRAV * max(depth, MIN_FROUDE_DEPTH));
+
+	return smoothstep(0.55, 1.0, froude) * (1.0 - smoothstep(0.4, 1.2, depth));
+}
+
+float swashFoam(float depth, float speed) {
+	if (depth <= 0.0 || depth >= SWASH_MAX_DEPTH || speed <= SWASH_MIN_SPEED) {
+		return 0.0;
+	}
+
+	return smoothstep(SWASH_MIN_SPEED, 1.5, speed) * (1.0 - smoothstep(0.02, SWASH_MAX_DEPTH, depth));
+}
+
+void main() {
+	ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+	if (!cellInBounds(cell)) {
+		return;
+	}
+
+	float dt = pc.p0.x;
+	float gain = pc.p0.y;
+	float decayRate = pc.p0.z;
+
+	vec4 water = imageLoad(iW, cell);
+	float depth = water.r;
+	float speed = length(water.gb);
+
+	vec2 sourceUv = cellToUv(cell) - water.gb * dt / G.sim.x;
+	float foam = textureLod(uFoam, sourceUv, 0.0).r;
+
+	float decay = decayRate * (depth < DRY_DECAY_DEPTH ? DRY_DECAY_FACTOR : 1.0);
+	foam *= exp(-decay * dt);
+
+	foam += gain * dt * (breakingFoam(depth, speed) + swashFoam(depth, speed));
+
+	imageStore(iFoamDst, cell, vec4(clamp(foam, 0.0, 1.0)));
+}

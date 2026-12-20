@@ -1,0 +1,56 @@
+#version 450
+// Bloom level 0: scene colour (full size) -> region 0 of iPostB (half size).
+//
+// Applies a soft luminance threshold (on luminance * exposure), then a 13-tap downsample
+// with Karis averaging against fireflies (sun disc).
+//
+// Push constants : p0.x = threshold (post-exposure luminance, e.g. 0.8)
+//                  p0.y = knee (soft transition width, e.g. 0.6)
+// Dispatch       : ceil(W/2 / 8) x ceil(H/2 / 8) x 1  (region 0 size = floor(W/2) x floor(H/2))
+// Reads          : uSceneColor.  Writes: iPostB region 0.
+
+#include "bindings.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "post_layout.glsl"
+
+vec3 bloomFetch(vec2 uv);
+
+#include "bloom_common.glsl"
+
+// Soft knee: 0 below (threshold - knee), linear above (threshold + knee).
+float softThresholdWeight(vec3 color, float threshold, float knee)
+{
+	float brightness = luminance(color) * G.sea.z;
+
+	float soft = clamp(brightness - threshold + knee, 0.0, 2.0 * knee);
+	soft = soft * soft / (4.0 * knee + 1e-5);
+
+	float contribution = max(soft, brightness - threshold);
+
+	return contribution / max(brightness, 1e-5);
+}
+
+vec3 bloomFetch(vec2 uv)
+{
+	vec3 color = sanitizeHdr(textureLod(uSceneColor, uv, 0.0).rgb);
+
+	return color * softThresholdWeight(color, pc.p0.x, pc.p0.y);
+}
+
+void main()
+{
+	ivec2 destinationSize = bloomRegionSize(0);
+	ivec2 texelId = ivec2(gl_GlobalInvocationID.xy);
+
+	if (any(greaterThanEqual(texelId, destinationSize)))
+	{
+		return;
+	}
+
+	vec2 uv = (vec2(texelId) + 0.5) / vec2(destinationSize);
+	vec3 bloom = bloomDownsample13(uv, G.screen.zw, true);
+
+	imageStore(iPostB, bloomRegionOrigin(0) + texelId, vec4(min(bloom, vec3(HDR_MAX)), 1.0));
+}

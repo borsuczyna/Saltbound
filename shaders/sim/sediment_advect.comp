@@ -1,0 +1,41 @@
+#version 450
+// Semi-Lagrangian advection of suspended sediment: iSsrc (sampled as uS) -> iSdst, every cell.
+// Where the water is too shallow to carry sediment, the cell's own sediment settles onto the
+// sand surface (own cell of iTsrc.r only) and iSdst is set to 0.
+//
+// Requires uS to use a linear, clamp-to-edge sampler.
+// Push constants: p0 = (dt, 0, 0, 0)
+// Dispatch: ceil(N/8) x ceil(N/8) x 1.
+
+#include "sim_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const float CARRY_DEPTH = 0.003;
+
+void main() {
+	ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+	if (!cellInBounds(cell)) {
+		return;
+	}
+
+	float dt = pc.p0.x;
+
+	vec4 water = imageLoad(iW, cell);
+	vec2 velocity = water.gb;
+
+	vec2 sourceUv = cellToUv(cell) - velocity * dt / G.sim.x;
+	float advected = max(textureLod(uS, sourceUv, 0.0).r, 0.0);
+
+	// Dry cell: settle only the sediment that was already stored here. Settling the advected
+	// (neighbour) amount would duplicate sediment every frame and create sand from nothing.
+	if (water.r < CARRY_DEPTH) {
+		float ownSediment = max(imageLoad(iSsrc, cell).r, 0.0);
+		vec4 sand = imageLoad(iTsrc, cell);
+		sand.r += ownSediment;
+		imageStore(iTsrc, cell, sand);
+		advected = 0.0;
+	}
+
+	imageStore(iSdst, cell, vec4(advected));
+}

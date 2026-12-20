@@ -1,0 +1,265 @@
+//! Frame orchestration: owns every GPU resource and records one frame at a time.
+
+mod atmosphere;
+mod bindings;
+mod frame;
+pub mod frame_sync;
+pub mod globals;
+mod ocean;
+mod post;
+mod readback;
+mod scene;
+mod screenshot;
+mod targets;
+
+use ash::vk;
+use glam::{Mat4, Vec2, Vec3};
+use winit::window::Window;
+
+use crate::config::{OceanSettings, SimSettings};
+use crate::sim::dispatch::Dispatcher;
+use crate::sim::tools::ToolCommand;
+use crate::sim::{SimResources, Simulation};
+use crate::vulkan::buffer::Buffer;
+use crate::vulkan::commands::{create_command_pool, submit_once};
+use crate::vulkan::descriptors::GlobalDescriptors;
+use crate::vulkan::swapchain::Swapchain;
+use crate::vulkan::VulkanContext;
+
+use atmosphere::AtmosphereResources;
+use frame_sync::{FrameSync, FRAMES_IN_FLIGHT};
+use globals::{Globals, GlobalsInput, GLOBALS_STRIDE};
+use ocean::OceanResources;
+use post::PostPipelines;
+pub use readback::WINDOW_SIZE;
+use readback::ReadbackSlot;
+use scene::ScenePipelines;
+use targets::RenderTargets;
+
+/// Everything the application hands to the renderer for one frame.
+pub struct FrameInput {
+	pub view: Mat4,
+	pub proj: Mat4,
+	pub camera_position: Vec3,
+	pub time: f32,
+	pub dt: f32,
+	pub sun_direction: Vec3,
+	pub underwater: bool,
+	pub exposure: f32,
+	pub debug_mode: u32,
+	pub tool: ToolCommand,
+	pub sand_fill: f32,
+	pub hud_dim: bool,
+	pub show_hud: bool,
+	/// World XZ position the CPU terrain mirror window should be centred on.
+	pub window_center: Vec2,
+	pub surface_height: f32,
+}
+
+/// Window of terrain / water cells read back from the GPU.
+pub struct WindowUpdate {
+	pub origin: (usize, usize),
+	pub terrain: Vec<[f32; 4]>,
+	pub water: Vec<[f32; 4]>,
+}
+
+/// Data returned from frames that finished on the GPU a couple of frames ago.
+#[derive(Default)]
+pub struct Feedback {
+	pub removed_volume: f32,
+	pub deposited_volume: f32,
+	pub average_log_luminance: Option<f32>,
+	pub window: Option<WindowUpdate>,
+}
+
+pub struct Renderer {
+	pub resolution: u32,
+	pub domain_size: f32,
+	pub simulation: Simulation,
+	ocean_settings: OceanSettings,
+	frame_counter: u32,
+	frame_slot: usize,
+	previous_view_proj: Mat4,
+	window_cells: (usize, usize),
+	sim_resources: SimResources,
+	ocean: OceanResources,
+	atmosphere: AtmosphereResources,
+	targets: RenderTargets,
+	scene: ScenePipelines,
+	post: PostPipelines,
+	globals_buffer: Buffer,
+	frames: Vec<FrameSync>,
+	readbacks: Vec<ReadbackSlot>,
+	render_finished: Vec<vk::Semaphore>,
+	swapchain: Swapchain,
+	descriptors: GlobalDescriptors,
+	pool: vk::CommandPool,
+	// Declared last so it is dropped last.
+	context: VulkanContext,
+}
+
+impl Renderer {
+	pub fn new(
+		window: &Window,
+		validation: bool,
+		resolution: u32,
+		domain_size: f32,
+		terrain: &[[f32; 4]],
+		seed: u32,
+	) -> Self {
+		let context = VulkanContext::new(window, validation);
+		let pool = create_command_pool(&context);
+		let descriptors = GlobalDescriptors::new(&context);
+		let size = window.inner_size();
+		let swapchain = Swapchain::new(&context, size.width, size.height, vk::SwapchainKHR::null());
+		let targets = RenderTargets::new(&context, pool, size.width, size.height);
+
+		let atmosphere = AtmosphereResources::new(&context, pool, &descriptors);
+		let ocean = OceanResources::new(&context, pool, &descriptors, OceanSettings::default(), seed);
+		let sim_resources = SimResources::new(&context, pool, resolution, terrain);
+		let simulation =
+			Simulation::new(&context, &descriptors, SimSettings::default(), resolution, domain_size);
+		let scene = ScenePipelines::new(&context, &descriptors);
+		let post = PostPipelines::new(&context, &descriptors);
+
+		let globals_buffer = Buffer::host(
+			&context,
+			GLOBALS_STRIDE * FRAMES_IN_FLIGHT as u64,
+			vk::BufferUsageFlags::UNIFORM_BUFFER,
+		);
+		let frames = (0..FRAMES_IN_FLIGHT).map(|_| FrameSync::new(&context, pool)).collect();
+		let readbacks = (0..FRAMES_IN_FLIGHT).map(|_| ReadbackSlot::new(&context)).collect();
+		let render_finished = Self::create_semaphores(&context, swapchain.images.len());
+
+		let renderer = Self {
+			resolution,
+			domain_size,
+			simulation,
+			ocean_settings: ocean.settings,
+			frame_counter: 0,
+			frame_slot: 0,
+			previous_view_proj: Mat4::IDENTITY,
+			window_cells: (0, 0),
+			sim_resources,
+			ocean,
+			atmosphere,
+			targets,
+			scene,
+			post,
+			globals_buffer,
+			frames,
+			readbacks,
+			render_finished,
+			swapchain,
+			descriptors,
+			pool,
+			context,
+		};
+		renderer.write_descriptors();
+		renderer.bake_atmosphere();
+		renderer
+	}
+
+	fn create_semaphores(context: &VulkanContext, count: usize) -> Vec<vk::Semaphore> {
+		(0..count)
+			.map(|_| unsafe {
+				context.device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None).unwrap()
+			})
+			.collect()
+	}
+
+	fn write_descriptors(&self) {
+		let sources = bindings::sources(
+			&self.globals_buffer,
+			&self.atmosphere,
+			&self.ocean,
+			&self.sim_resources,
+			&self.targets,
+		);
+		self.descriptors.write(&self.context, &sources);
+	}
+
+	/// Computes the static atmosphere LUTs once.
+	fn bake_atmosphere(&self) {
+		let globals = Globals::new(&GlobalsInput {
+			view: Mat4::IDENTITY,
+			proj: Mat4::IDENTITY,
+			prev_view_proj: Mat4::IDENTITY,
+			camera_position: Vec3::new(0.0, 1.75, 0.0),
+			time: 0.0,
+			sun_direction: Vec3::new(0.0, 0.2, -1.0).normalize(),
+			screen_size: (self.targets.width, self.targets.height),
+			domain_size: self.domain_size,
+			resolution: self.resolution,
+			dt: 0.016,
+			underwater: false,
+			exposure: 1.0,
+			frame_index: 0,
+			ocean_lengths: self.ocean_settings.cascade_lengths,
+			ocean_time_scale: 1.0,
+			debug_mode: 0,
+			surface_height_at_camera: 0.0,
+		});
+		self.globals_buffer.write(0, bytemuck::bytes_of(&globals));
+		submit_once(&self.context, self.pool, |command_buffer| {
+			let dispatcher = Dispatcher {
+				context: &self.context,
+				descriptors: &self.descriptors,
+				command_buffer,
+				globals_offset: 0,
+			};
+			self.atmosphere.record_bake(&dispatcher, self.simulation.parity.variant());
+		});
+	}
+
+	/// Recreates window-size resources after a resize.
+	pub fn resize(&mut self, width: u32, height: u32) {
+		unsafe { self.context.device.device_wait_idle().unwrap() };
+		let old = self.swapchain.handle;
+		let new_swapchain = Swapchain::new(&self.context, width, height, old);
+		self.swapchain.destroy(&self.context);
+		self.swapchain = new_swapchain;
+		for &semaphore in &self.render_finished {
+			unsafe { self.context.device.destroy_semaphore(semaphore, None) };
+		}
+		self.render_finished = Self::create_semaphores(&self.context, self.swapchain.images.len());
+		self.targets.destroy(&self.context);
+		self.targets = RenderTargets::new(&self.context, self.pool, width, height);
+		self.write_descriptors();
+	}
+
+	pub fn device_name(&self) -> String {
+		self.context
+			.device_properties
+			.device_name_as_c_str()
+			.map(|name| name.to_string_lossy().into_owned())
+			.unwrap_or_default()
+	}
+}
+
+impl Drop for Renderer {
+	fn drop(&mut self) {
+		unsafe { self.context.device.device_wait_idle().ok() };
+		let context = &self.context;
+		for frame in &self.frames {
+			frame.destroy(context);
+		}
+		for slot in &self.readbacks {
+			slot.destroy(context);
+		}
+		for &semaphore in &self.render_finished {
+			unsafe { context.device.destroy_semaphore(semaphore, None) };
+		}
+		self.globals_buffer.destroy(context);
+		self.scene.destroy(context);
+		self.post.destroy(context);
+		self.simulation.destroy(context);
+		self.sim_resources.destroy(context);
+		self.ocean.destroy(context);
+		self.atmosphere.destroy(context);
+		self.targets.destroy(context);
+		self.swapchain.destroy(context);
+		self.descriptors.destroy(context);
+		unsafe { context.device.destroy_command_pool(self.pool, None) };
+	}
+}

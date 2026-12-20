@@ -1,0 +1,80 @@
+#version 450
+// Auto-exposure metering: average natural-log luminance of the scene.
+//
+// One workgroup of 256 threads meters a 64 x 36 grid of cells (9 cells per thread). Each
+// cell is averaged from four taps, then log luminance is reduced in shared memory.
+// Per-sample luminance is clamped to [1e-4, 1e4] so the sun disc cannot dominate.
+//
+// Output   : uCnt.c[8] = floatBitsToUint(average ln(luminance))   (pre-exposure, linear)
+//            The app reads it back, computes exp() and smooths exposure on the CPU.
+// Dispatch : (1, 1, 1)
+// Push constants : unused.
+
+#include "bindings.glsl"
+
+layout(local_size_x = 256) in;
+
+const int GRID_WIDTH = 64;
+const int GRID_HEIGHT = 36;
+const int GRID_CELL_COUNT = GRID_WIDTH * GRID_HEIGHT;
+const int THREAD_COUNT = 256;
+
+const float MIN_LUMINANCE = 1e-4;
+const float MAX_LUMINANCE = 1e4;
+
+shared float sharedLogLuminance[THREAD_COUNT];
+
+float sampleLogLuminance(vec2 uv)
+{
+	vec3 color = textureLod(uSceneColor, uv, 0.0).rgb;
+	float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+
+	luma = isnan(luma) ? MIN_LUMINANCE : clamp(luma, MIN_LUMINANCE, MAX_LUMINANCE);
+
+	return log(luma);
+}
+
+// Average log luminance of one grid cell from four taps at its quarter points.
+float meterCell(int cellIndex)
+{
+	vec2 gridSize = vec2(GRID_WIDTH, GRID_HEIGHT);
+	vec2 cell = vec2(cellIndex % GRID_WIDTH, cellIndex / GRID_WIDTH);
+	float sum = 0.0;
+
+	for (int tap = 0; tap < 4; tap++)
+	{
+		vec2 quarter = vec2(tap & 1, tap >> 1) * 0.5 + 0.25;
+		sum += sampleLogLuminance((cell + quarter) / gridSize);
+	}
+
+	return sum * 0.25;
+}
+
+void main()
+{
+	int threadIndex = int(gl_LocalInvocationIndex);
+	float threadSum = 0.0;
+
+	for (int cellIndex = threadIndex; cellIndex < GRID_CELL_COUNT; cellIndex += THREAD_COUNT)
+	{
+		threadSum += meterCell(cellIndex);
+	}
+
+	sharedLogLuminance[threadIndex] = threadSum;
+	barrier();
+
+	for (int stride = THREAD_COUNT / 2; stride > 0; stride >>= 1)
+	{
+		if (threadIndex < stride)
+		{
+			sharedLogLuminance[threadIndex] += sharedLogLuminance[threadIndex + stride];
+		}
+		barrier();
+	}
+
+	if (threadIndex == 0)
+	{
+		float average = sharedLogLuminance[0] / float(GRID_CELL_COUNT);
+		uCnt.c[8] = floatBitsToUint(average);
+	}
+}

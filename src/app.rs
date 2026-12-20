@@ -1,0 +1,287 @@
+//! Window, event loop and the per-frame driver.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use winit::application::ApplicationHandler;
+use winit::dpi::PhysicalSize;
+use winit::event::{DeviceEvent, DeviceId, ElementState, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{CursorGrabMode, Window, WindowId};
+
+use crate::cli::Args;
+use crate::game::Game;
+use crate::input::Input;
+use crate::renderer::Renderer;
+use crate::world::heightfield::HeightField;
+use crate::world::island::{Island, IslandParams};
+
+const DOMAIN_SIZE: f32 = 160.0;
+const BUILD_STAMP: u64 = parse_stamp(env!("BUILD_STAMP"));
+
+/// Compile-time parse of the build timestamp (seconds) used to identify the running binary.
+const fn parse_stamp(text: &str) -> u64 {
+	let bytes = text.as_bytes();
+	let mut value = 0u64;
+	let mut index = 0;
+	while index < bytes.len() {
+		value = value * 10 + (bytes[index] - b'0') as u64;
+		index += 1;
+	}
+	value
+}
+
+struct Running {
+	window: Arc<Window>,
+	renderer: Renderer,
+	game: Game,
+	island: Island,
+	last_frame: Instant,
+	stats_timer: f32,
+	stats_frames: u32,
+	mouse_captured: bool,
+	/// Index of the preset currently being rendered in `--shoot-all` mode.
+	shoot_index: usize,
+}
+
+pub struct App {
+	args: Args,
+	input: Input,
+	running: Option<Running>,
+	exit_requested: bool,
+}
+
+impl App {
+	pub fn new(args: Args) -> Self {
+		Self { args, input: Input::default(), running: None, exit_requested: false }
+	}
+
+	pub fn run(mut self) {
+		let event_loop = EventLoop::new().unwrap();
+		event_loop.set_control_flow(ControlFlow::Poll);
+		event_loop.run_app(&mut self).unwrap();
+	}
+
+	fn create(&self, event_loop: &ActiveEventLoop) -> Running {
+		let attributes = Window::default_attributes()
+			.with_title("Saltbound")
+			.with_inner_size(PhysicalSize::new(1920, 1080));
+		let window = Arc::new(event_loop.create_window(attributes).unwrap());
+		let resolution = self.args.quality.sim_resolution();
+		let island = Island::new(IslandParams { seed: self.args.seed, domain_size: DOMAIN_SIZE, ..Default::default() });
+		let terrain = island.generate(resolution as usize);
+		let renderer = Renderer::new(
+			&window,
+			self.args.validation,
+			resolution,
+			DOMAIN_SIZE,
+			&terrain,
+			self.args.seed,
+		);
+		println!("renderer ready on {} ({resolution}x{resolution} simulation)", renderer.device_name());
+		let field = HeightField::new(resolution as usize, DOMAIN_SIZE, terrain);
+		let mut game_args = self.args.clone();
+		if self.args.shoot_all.is_some() {
+			game_args.preset = Some(crate::preset::PRESETS[0].name.to_string());
+		}
+		let game = Game::new(&island, field, &game_args);
+		Running {
+			window,
+			renderer,
+			game,
+			island,
+			last_frame: Instant::now(),
+			stats_timer: 0.0,
+			stats_frames: 0,
+			mouse_captured: false,
+			shoot_index: 0,
+		}
+	}
+
+	fn set_capture(running: &mut Running, capture: bool) {
+		running.mouse_captured = capture;
+		if capture {
+			let window = &running.window;
+			window
+				.set_cursor_grab(CursorGrabMode::Locked)
+				.or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined))
+				.ok();
+			window.set_cursor_visible(false);
+		} else {
+			running.window.set_cursor_grab(CursorGrabMode::None).ok();
+			running.window.set_cursor_visible(true);
+		}
+	}
+
+	fn frame(&mut self) {
+		let Some(running) = self.running.as_mut() else { return };
+		let size = running.window.inner_size();
+		let now = Instant::now();
+		if size.width == 0 || size.height == 0 {
+			// Minimised: keep the clock current so the first frame after restore has a normal dt.
+			running.last_frame = now;
+			return;
+		}
+		let mut dt = (now - running.last_frame).as_secs_f32().min(1.0 / 30.0);
+		if self.args.screenshot.is_some() || self.args.shoot_all.is_some() {
+			// Deterministic simulation for comparable screenshots.
+			dt = 1.0 / 60.0;
+		}
+		running.last_frame = now;
+
+		if self.input.just_pressed(KeyCode::Escape) {
+			if running.mouse_captured {
+				Self::set_capture(running, false);
+			} else {
+				self.exit_requested = true;
+			}
+		}
+		if self.input.just_pressed(KeyCode::F5) {
+			let seed = running.game.frame.wrapping_add(self.args.seed).wrapping_mul(2654435761);
+			running.island = Island::new(IslandParams { seed, domain_size: DOMAIN_SIZE, ..Default::default() });
+			let terrain = running.island.generate(running.renderer.resolution as usize);
+			running.renderer.reset_terrain(&terrain);
+			running.game.field = HeightField::new(running.renderer.resolution as usize, DOMAIN_SIZE, terrain);
+		}
+
+		running.game.update(&self.input, dt, running.mouse_captured);
+		let aspect = size.width as f32 / size.height as f32;
+		let frame_input = running.game.frame_input(&self.input, dt, running.mouse_captured, aspect);
+		let feedback = running.renderer.render(&frame_input);
+		running.game.apply_feedback(&feedback);
+		self.input.end_frame();
+
+		running.stats_timer += dt;
+		running.stats_frames += 1;
+		if running.stats_timer >= 0.5 {
+			let fps = running.stats_frames as f32 / running.stats_timer;
+			if running.game.show_stats {
+				running.window.set_title(&format!(
+					"Saltbound b{} | {:.0} fps ({:.2} ms) | sand {:.0}% | sun {:.0} deg | exposure {:.2} | view {}",
+					BUILD_STAMP % 100000,
+					fps,
+					1000.0 / fps,
+					running.game.inventory.fill_fraction() * 100.0,
+					running.game.sun_elevation.to_degrees(),
+					running.game.exposure,
+					running.game.debug_mode,
+				));
+			} else {
+				running.window.set_title("Saltbound");
+			}
+			running.stats_timer = 0.0;
+			running.stats_frames = 0;
+		}
+
+		if let Some(path) = &self.args.screenshot {
+			let target_frame = self.args.screenshot_frame.unwrap_or_else(|| {
+				self.args.preset.as_deref().and_then(crate::preset::find).map_or(240, |preset| preset.frames)
+			});
+			if running.game.frame == target_frame {
+				running.renderer.save_screenshot(path);
+				self.exit_requested = true;
+			}
+		}
+	}
+}
+
+impl App {
+	/// `--shoot-all`: captures the current preset when its frame is reached, then loads the next one
+	/// (fresh terrain, camera and sun) inside the same process.
+	fn shoot_all_step(&mut self) {
+		let Some(directory) = self.args.shoot_all.clone() else { return };
+		let Some(running) = self.running.as_mut() else { return };
+		let presets = crate::preset::PRESETS;
+		let preset = &presets[running.shoot_index];
+		if running.game.frame != preset.frames {
+			return;
+		}
+		std::fs::create_dir_all(&directory).ok();
+		running.renderer.save_screenshot(&format!("{directory}/{}.png", preset.name));
+
+		running.shoot_index += 1;
+		let Some(next) = presets.get(running.shoot_index) else {
+			self.exit_requested = true;
+			return;
+		};
+		let resolution = running.renderer.resolution as usize;
+		running.island = Island::new(IslandParams { seed: self.args.seed, domain_size: DOMAIN_SIZE, ..Default::default() });
+		let terrain = running.island.generate(resolution);
+		running.renderer.reset_terrain(&terrain);
+		let field = HeightField::new(resolution, DOMAIN_SIZE, terrain);
+		let mut game_args = self.args.clone();
+		game_args.preset = Some(next.name.to_string());
+		running.game = Game::new(&running.island, field, &game_args);
+	}
+}
+
+impl ApplicationHandler for App {
+	fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+		if self.running.is_none() {
+			let mut running = self.create(event_loop);
+			if self.args.screenshot.is_none() && self.args.shoot_all.is_none() {
+				Self::set_capture(&mut running, true);
+			}
+			self.running = Some(running);
+		}
+	}
+
+	fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+		match event {
+			WindowEvent::CloseRequested => event_loop.exit(),
+			WindowEvent::Resized(size) => {
+				if let Some(running) = self.running.as_mut() {
+					if size.width > 0 && size.height > 0 {
+						running.renderer.resize(size.width, size.height);
+					}
+				}
+			}
+			WindowEvent::KeyboardInput { event, .. } => {
+				if let PhysicalKey::Code(code) = event.physical_key {
+					match event.state {
+						ElementState::Pressed => self.input.key_down(code),
+						ElementState::Released => self.input.key_up(code),
+					}
+				}
+			}
+			WindowEvent::MouseInput { state, button, .. } => {
+				let down = state == ElementState::Pressed;
+				if let Some(running) = self.running.as_mut() {
+					if down && !running.mouse_captured {
+						Self::set_capture(running, true);
+						return;
+					}
+				}
+				self.input.button(button, down);
+			}
+			WindowEvent::MouseWheel { delta, .. } => {
+				self.input.wheel += match delta {
+					MouseScrollDelta::LineDelta(_, y) => y,
+					MouseScrollDelta::PixelDelta(position) => position.y as f32 / 40.0,
+				};
+			}
+			WindowEvent::Focused(false) => self.input.clear_held(),
+			WindowEvent::RedrawRequested => {
+				self.frame();
+				self.shoot_all_step();
+				if self.exit_requested {
+					event_loop.exit();
+				}
+			}
+			_ => {}
+		}
+	}
+
+	fn device_event(&mut self, _event_loop: &ActiveEventLoop, _id: DeviceId, event: DeviceEvent) {
+		if let DeviceEvent::MouseMotion { delta } = event {
+			self.input.mouse_delta += glam::Vec2::new(delta.0 as f32, delta.1 as f32);
+		}
+	}
+
+	fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+		if let Some(running) = &self.running {
+			running.window.request_redraw();
+		}
+	}
+}

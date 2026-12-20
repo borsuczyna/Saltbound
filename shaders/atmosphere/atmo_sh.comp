@@ -1,0 +1,55 @@
+#version 450
+// L2 SH projection of sky radiance (sky only, no sun disc). Dispatch (1,1,1), 64 threads.
+// Upper hemisphere: sampled from the sky-view LUT. Lower hemisphere: constant ground-bounce radiance.
+#include "atmosphere.glsl"
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+// 0..8 : SH coefficients (rgb) ; w = integral of SH basis over the lower hemisphere
+// 9    : horizontal sky irradiance (rgb)
+shared vec4 sh[10][64];
+
+void main() {
+    uint tid = gl_LocalInvocationID.x;
+    vec4 acc[10];
+    for (int i = 0; i < 10; ++i) acc[i] = vec4(0.0);
+
+    const int NPHI = 32, NTHETA = 16;
+    for (uint k = 0u; k < 8u; ++k) {
+        uint idx = tid + 64u * k;
+        int ix = int(idx % 32u), iy = int(idx / 32u);
+        float th0 = float(iy) * ATMO_PI / float(NTHETA);
+        float th1 = float(iy + 1) * ATMO_PI / float(NTHETA);
+        float thc = 0.5 * (th0 + th1);
+        float phi = (float(ix) + 0.5) * 2.0 * ATMO_PI / float(NPHI);
+        float dOmega = (cos(th0) - cos(th1)) * (2.0 * ATMO_PI / float(NPHI));
+        vec3 d = vec3(sin(thc) * cos(phi), cos(thc), sin(thc) * sin(phi));
+        float b[9];
+        atmoShBasis(d, b);
+        if (iy < NTHETA / 2) {
+            vec3 L = max(atmoSkyRadiance(d), vec3(0.0));
+            for (int i = 0; i < 9; ++i) acc[i].rgb += L * (b[i] * dOmega);
+            acc[9].rgb += L * (d.y * dOmega);
+        } else {
+            for (int i = 0; i < 9; ++i) acc[i].w += b[i] * dOmega;
+        }
+    }
+    for (int i = 0; i < 10; ++i) sh[i][tid] = acc[i];
+
+    for (uint s = 32u; s > 0u; s >>= 1u) {
+        barrier();
+        if (tid < s) {
+            for (int i = 0; i < 10; ++i) sh[i][tid] += sh[i][tid + s];
+        }
+    }
+    if (tid == 0u) {
+        float sunY = G.sunDir.y;
+        vec3 sunE = atmoSunIlluminanceAtGround(sunY) * max(sunY, 0.0);
+        vec3 Lg = (sunE + sh[9][0].rgb) * (G.atmo.w / ATMO_PI);
+        for (int i = 0; i < 9; ++i) {
+            vec3 c = sh[i][0].rgb + Lg * sh[i][0].w;
+            if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
+            uSH.shCoef[i] = vec4(c, 0.0);
+        }
+    }
+}

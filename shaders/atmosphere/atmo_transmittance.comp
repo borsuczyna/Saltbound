@@ -1,0 +1,30 @@
+#version 450
+// Transmittance LUT 256x64 (rgba16f). Dispatch (32,8,1).
+#include "atmosphere.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= 256 || px.y >= 64) return;
+    vec2 uv = (vec2(px) + 0.5) / ATMO_TRANSMITTANCE_RES;
+    float alt, mu;
+    atmoTransmittanceFromUV(uv, alt, mu);
+
+    float tMax = atmoDistTop(alt, mu);
+    const int N = 96;
+    vec3 od = vec3(0.0);
+    float tPrev = 0.0;
+    for (int i = 0; i < N; ++i) {
+        float f = float(i + 1) / float(N);
+        float t1 = tMax * f * f;
+        float dt = t1 - tPrev;
+        float tm = tPrev + 0.5 * dt;
+        tPrev = t1;
+        float as = atmoAltAfter(alt, mu, tm);
+        vec3 sR, ext; float sM;
+        atmoMedium(as, sR, sM, ext);
+        od += ext * dt;
+    }
+    imageStore(iTransmittance, px, vec4(exp(-od), 1.0));
+}

@@ -1,0 +1,73 @@
+#version 450
+// Water surface vertex shader: camera-centred log-spaced polar grid, no vertex buffers.
+// Outside the sim domain the FFT ocean is used; inside, the simulated surface; blended at the border.
+// pc.p0 = (segments, rings, innerRadius, outerRadius)
+
+#include "water_common.glsl"
+
+layout(location = 0) out vec3 outWorldPos;
+layout(location = 1) out vec2 outSimUV;
+
+const vec2 CORNER_OFFSETS[6] = vec2[6](
+	vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0),
+	vec2(0.0, 1.0), vec2(1.0, 0.0), vec2(1.0, 1.0)
+);
+
+// Polar grid vertex position (xz, world) for the current vertex index.
+vec2 gridPositionXZ() {
+	int segments = int(pc.p0.x);
+	int rings = int(pc.p0.y);
+	float innerRadius = pc.p0.z;
+	float outerRadius = pc.p0.w;
+
+	int quad = gl_VertexIndex / 6;
+	int corner = gl_VertexIndex % 6;
+	int ring = quad / segments;
+	int segment = quad % segments;
+
+	vec2 offset = CORNER_OFFSETS[corner];
+	float ringIndex = float(ring) + offset.y;
+	float segmentIndex = float(segment) + offset.x;
+
+	float radius = innerRadius * pow(outerRadius / innerRadius, ringIndex / float(rings));
+	float angle = 2.0 * WATER_PI * segmentIndex / float(segments);
+
+	return G.camPos.xz + radius * vec2(cos(angle), sin(angle));
+}
+
+// FFT ocean position with horizontal choppiness faded in the distance.
+vec3 oceanSurfacePosition(vec2 xz, float distanceToCamera) {
+	vec3 displacement = oceanDisplacement(xz);
+	displacement.xz *= 1.0 - smoothstep(1500.0, 6000.0, distanceToCamera);
+	return vec3(xz.x, 0.0, xz.y) + displacement;
+}
+
+// Simulated surface height; dry cells are pushed below the bed (fragment shader discards them).
+float simSurfaceHeight(vec2 uv) {
+	float bed = waterBedHeight(uv);
+	float depth = waterSimDepth(uv);
+	float dryness = 1.0 - smoothstep(0.0, 0.02, depth);
+	return bed + depth - 0.15 * dryness;
+}
+
+void main() {
+	vec2 xz = gridPositionXZ();
+	float distanceToCamera = distance(xz, G.camPos.xz);
+
+	vec3 position = oceanSurfacePosition(xz, distanceToCamera);
+	vec2 uv = waterSimUV(xz);
+	float simWeight = waterSimWeight(xz);
+
+	if (simWeight > 0.0) {
+		float simHeight = simSurfaceHeight(uv);
+		position.y = mix(position.y, simHeight, simWeight);
+		position.xz = mix(position.xz, xz, simWeight);
+	}
+
+	vec4 clip = G.viewProj * vec4(position, 1.0);
+	clip.xy += vec2(G.misc.y, G.misc.z) * clip.w;
+
+	outWorldPos = position;
+	outSimUV = uv;
+	gl_Position = clip;
+}

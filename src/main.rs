@@ -1,0 +1,21 @@
+//! Saltbound: interactive physical tropical island simulation on native Vulkan.
+
+mod app;
+mod camera;
+mod cli;
+mod config;
+mod game;
+mod input;
+mod ocean_spectrum;
+mod player;
+mod preset;
+mod renderer;
+mod shaders;
+mod sim;
+mod vulkan;
+mod world;
+
+fn main() {
+	let args = cli::Args::parse();
+	app::App::new(args).run();
+}

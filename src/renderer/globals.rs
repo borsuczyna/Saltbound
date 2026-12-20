@@ -1,0 +1,86 @@
+//! CPU mirror of the `Globals` uniform block in `shaders/bindings.glsl` (std140).
+
+use bytemuck::{Pod, Zeroable};
+use glam::{Mat4, Vec3};
+
+/// Size of one uniform slot (aligned for dynamic offsets).
+pub const GLOBALS_STRIDE: u64 = 512;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct Globals {
+	pub view: [[f32; 4]; 4],
+	pub proj: [[f32; 4]; 4],
+	pub view_proj: [[f32; 4]; 4],
+	pub inv_view_proj: [[f32; 4]; 4],
+	pub prev_view_proj: [[f32; 4]; 4],
+	pub camera_position: [f32; 4],
+	pub sun_direction: [f32; 4],
+	pub sun_irradiance: [f32; 4],
+	pub screen: [f32; 4],
+	pub sim: [f32; 4],
+	pub sea: [f32; 4],
+	pub ocean_config: [f32; 4],
+	pub atmosphere: [f32; 4],
+	pub misc: [f32; 4],
+}
+
+/// Everything needed to fill the uniform block for one frame.
+pub struct GlobalsInput {
+	pub view: Mat4,
+	pub proj: Mat4,
+	pub prev_view_proj: Mat4,
+	pub camera_position: Vec3,
+	pub time: f32,
+	pub sun_direction: Vec3,
+	pub screen_size: (u32, u32),
+	pub domain_size: f32,
+	pub resolution: u32,
+	pub dt: f32,
+	pub underwater: bool,
+	pub exposure: f32,
+	pub frame_index: u32,
+	pub ocean_lengths: [f32; 3],
+	pub ocean_time_scale: f32,
+	pub debug_mode: u32,
+	pub surface_height_at_camera: f32,
+}
+
+impl Globals {
+	pub fn new(input: &GlobalsInput) -> Self {
+		let view_proj = input.proj * input.view;
+		let (width, height) = (input.screen_size.0 as f32, input.screen_size.1 as f32);
+		Self {
+			view: input.view.to_cols_array_2d(),
+			proj: input.proj.to_cols_array_2d(),
+			view_proj: view_proj.to_cols_array_2d(),
+			inv_view_proj: view_proj.inverse().to_cols_array_2d(),
+			prev_view_proj: input.prev_view_proj.to_cols_array_2d(),
+			camera_position: [
+				input.camera_position.x,
+				input.camera_position.y,
+				input.camera_position.z,
+				input.time,
+			],
+			sun_direction: [input.sun_direction.x, input.sun_direction.y, input.sun_direction.z, 0.0],
+			// Top-of-atmosphere illuminance scale; angular radius of the sun disc (rad).
+			sun_irradiance: [12.0, 12.0, 12.0, 0.00465],
+			screen: [width, height, 1.0 / width, 1.0 / height],
+			sim: [
+				input.domain_size,
+				input.resolution as f32,
+				input.domain_size / input.resolution as f32,
+				input.dt,
+			],
+			sea: [0.0, input.underwater as u32 as f32, input.exposure, input.frame_index as f32],
+			ocean_config: [
+				input.ocean_lengths[0],
+				input.ocean_lengths[1],
+				input.ocean_lengths[2],
+				input.ocean_time_scale,
+			],
+			atmosphere: [6360.0, 6460.0, 16000.0, 0.3],
+			misc: [input.debug_mode as f32, 0.0, 0.0, input.surface_height_at_camera],
+		}
+	}
+}

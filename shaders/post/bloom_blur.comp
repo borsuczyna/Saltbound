@@ -1,0 +1,43 @@
+#version 450
+// Bloom chain, levels 1..4: downsample (13-tap blur) region (level-1) -> region (level).
+//
+// Push constants : p0.x = destination level (1..4)
+// Dispatch       : ceil(size(level).x / 8) x ceil(size(level).y / 8) x 1, see post_layout.glsl
+// Reads          : iPostB region (level-1) through uPostB.  Writes: iPostB region (level).
+// Run level 1, 2, 3, 4 in order with a compute->compute memory barrier between dispatches.
+
+#include "bindings.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "post_layout.glsl"
+
+vec3 bloomFetch(vec2 uv);
+
+#include "bloom_common.glsl"
+
+vec3 bloomFetch(vec2 uv)
+{
+	int sourceLevel = int(pc.p0.x + 0.5) - 1;
+
+	return sanitizeHdr(sampleBloomRegion(sourceLevel, uv));
+}
+
+void main()
+{
+	int destinationLevel = int(pc.p0.x + 0.5);
+	ivec2 destinationSize = bloomRegionSize(destinationLevel);
+	ivec2 texelId = ivec2(gl_GlobalInvocationID.xy);
+
+	if (any(greaterThanEqual(texelId, destinationSize)))
+	{
+		return;
+	}
+
+	vec2 sourceTexel = 1.0 / vec2(bloomRegionSize(destinationLevel - 1));
+	vec2 uv = (vec2(texelId) + 0.5) / vec2(destinationSize);
+	vec3 blurred = bloomDownsample13(uv, sourceTexel, false);
+
+	ivec2 destinationTexel = bloomRegionOrigin(destinationLevel) + texelId;
+	imageStore(iPostB, destinationTexel, vec4(blurred, 1.0));
+}

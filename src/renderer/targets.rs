@@ -1,0 +1,104 @@
+//! Window-size render targets (recreated on resize).
+
+use ash::vk;
+
+use crate::vulkan::commands::{submit_once, transition_image};
+use crate::vulkan::image::ImageDesc;
+use crate::vulkan::{Image, VulkanContext};
+
+pub const HDR_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
+pub const DEPTH_FORMAT: vk::Format = vk::Format::D32_SFLOAT;
+
+pub struct RenderTargets {
+	pub width: u32,
+	pub height: u32,
+	pub hdr: Image,
+	pub depth: Image,
+	/// Sampled copy of `hdr` (refraction input and post-processing input).
+	pub scene_color: Image,
+	/// Sampled copy of `depth` taken before the water pass.
+	pub scene_depth: Image,
+	pub post_a: Image,
+	pub post_b: Image,
+}
+
+impl RenderTargets {
+	pub fn new(context: &VulkanContext, pool: vk::CommandPool, width: u32, height: u32) -> Self {
+		let color_usage = vk::ImageUsageFlags::COLOR_ATTACHMENT
+			| vk::ImageUsageFlags::TRANSFER_SRC
+			| vk::ImageUsageFlags::SAMPLED;
+		let hdr = Image::new(context, &ImageDesc::new_2d(width, height, HDR_FORMAT, color_usage));
+		let depth = Image::new(
+			context,
+			&ImageDesc::new_2d(
+				width,
+				height,
+				DEPTH_FORMAT,
+				vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC,
+			),
+		);
+		let scene_color = Image::new(
+			context,
+			&ImageDesc::new_2d(
+				width,
+				height,
+				HDR_FORMAT,
+				vk::ImageUsageFlags::SAMPLED
+					| vk::ImageUsageFlags::TRANSFER_DST
+					| vk::ImageUsageFlags::STORAGE,
+			),
+		);
+		let scene_depth = Image::new(
+			context,
+			&ImageDesc::new_2d(
+				width,
+				height,
+				DEPTH_FORMAT,
+				vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
+			),
+		);
+		let post_usage = vk::ImageUsageFlags::STORAGE
+			| vk::ImageUsageFlags::SAMPLED
+			| vk::ImageUsageFlags::TRANSFER_SRC
+			| vk::ImageUsageFlags::TRANSFER_DST;
+		let post_a = Image::new(context, &ImageDesc::new_2d(width, height, HDR_FORMAT, post_usage));
+		let post_b = Image::new(context, &ImageDesc::new_2d(width, height, HDR_FORMAT, post_usage));
+
+		submit_once(context, pool, |command_buffer| {
+			let general = vk::ImageLayout::GENERAL;
+			let undefined = vk::ImageLayout::UNDEFINED;
+			for image in [&scene_color, &post_a, &post_b] {
+				transition_image(context, command_buffer, image, undefined, general);
+			}
+			transition_image(context, command_buffer, &hdr, undefined, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
+			transition_image(
+				context,
+				command_buffer,
+				&depth,
+				undefined,
+				vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL,
+			);
+			transition_image(
+				context,
+				command_buffer,
+				&scene_depth,
+				undefined,
+				vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+			);
+		});
+		Self { width, height, hdr, depth, scene_color, scene_depth, post_a, post_b }
+	}
+
+	pub fn destroy(&self, context: &VulkanContext) {
+		for image in [
+			&self.hdr,
+			&self.depth,
+			&self.scene_color,
+			&self.scene_depth,
+			&self.post_a,
+			&self.post_b,
+		] {
+			image.destroy(context);
+		}
+	}
+}

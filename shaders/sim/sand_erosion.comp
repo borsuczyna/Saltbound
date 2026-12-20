@@ -1,0 +1,91 @@
+#version 450
+// Per-cell sand/water exchange: infiltration, moisture, disturbance decay, hydraulic
+// erosion and deposition. Everything is in place and touches only the own cell of
+// iTsrc (height, moisture, disturbance), iW (depth only) and iSsrc (suspended sediment).
+//
+// Push constants:
+//   p0 = (dt, erodeK, depositK, capacityK)
+//   p1 = (infiltrationRate, groundwaterDrain, wetRate, evaporationRate)
+// Dispatch: ceil(N/8) x ceil(N/8) x 1.
+
+#include "sim_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const float WET_DEPTH = 0.003;
+const float DISTURBANCE_DECAY = 0.05;
+const float CRITICAL_SPEED = 0.25;
+const float MAX_CAPACITY_DEPTH = 1.0;
+
+// Water leaving the surface into the sand; returns the new depth.
+float infiltrate(float depth, float moisture, float dt) {
+	if (depth <= 0.0) {
+		return depth;
+	}
+
+	float dryness = 1.0 - moisture;
+	float drained = (pc.p1.x * dryness * dryness + pc.p1.y) * dt;
+
+	return depth - min(depth, drained);
+}
+
+float updateMoisture(float moisture, float depth, float sandHeight, float dt) {
+	float wetRate = pc.p1.z;
+	float evaporationRate = pc.p1.w;
+
+	if (depth > WET_DEPTH) {
+		return moisture + (1.0 - moisture) * min(1.0, wetRate * dt);
+	}
+
+	float equilibrium = 0.9 * exp(-max(sandHeight, 0.0) / 0.45) + 0.03;
+	if (moisture > equilibrium) {
+		return moisture + (equilibrium - moisture) * min(1.0, evaporationRate * dt);
+	}
+
+	return moisture;
+}
+
+void main() {
+	ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+	if (!cellInBounds(cell)) {
+		return;
+	}
+
+	float dt = pc.p0.x;
+	float erodeK = pc.p0.y;
+	float depositK = pc.p0.z;
+	float capacityK = pc.p0.w;
+
+	vec4 sand = imageLoad(iTsrc, cell);
+	vec4 water = imageLoad(iW, cell);
+	float sediment = imageLoad(iSsrc, cell).r;
+
+	float sandHeight = sand.r;
+	float moisture = sand.g;
+	float disturbance = sand.b * exp(-dt * DISTURBANCE_DECAY);
+
+	float depth = infiltrate(water.r, moisture, dt);
+	moisture = clamp(updateMoisture(moisture, depth, sandHeight, dt), 0.0, 1.0);
+
+	float speed = length(water.gb);
+	float capacity = capacityK * max(speed - CRITICAL_SPEED, 0.0) * min(depth, MAX_CAPACITY_DEPTH);
+	float cohesionFactor = 1.0 - 0.6 * dampCohesion(moisture);
+
+	if (capacity > sediment) {
+		float available = max(sandHeight - sand.a, 0.0);
+		float eroded = min(erodeK * (capacity - sediment) * dt * cohesionFactor, available);
+
+		sandHeight -= eroded;
+		sediment += eroded;
+		disturbance = max(disturbance, clamp(eroded * 50.0, 0.0, 1.0));
+	} else {
+		float deposited = min(depositK * (sediment - capacity) * dt, sediment);
+
+		sandHeight += deposited;
+		sediment -= deposited;
+	}
+
+	imageStore(iTsrc, cell, vec4(sandHeight, moisture, disturbance, sand.a));
+	imageStore(iW, cell, vec4(depth, water.gba));
+	imageStore(iSsrc, cell, vec4(sediment));
+}

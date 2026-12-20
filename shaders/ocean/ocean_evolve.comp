@@ -1,0 +1,50 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "bindings.glsl"
+// Ocean spectrum time evolution. Dispatch (32,32,3); z = cascade.
+// push constants: p0.x = wave repeat period in seconds (0 = off; quantizes omega to multiples of 2pi/T so the
+//                 whole field loops seamlessly).
+// Grid convention (fft-shifted): kx = 2pi (x-N/2)/L, kz = 2pi (y-N/2)/L; x=0 / y=0 rows are zeroed in h0.
+// Output (iOceanSpec): xy = H + i*Dx, zw = Dz  (all complex, hermitian in k, so the inverse FFT of xy has
+// real part = height, imag part = Dx; the inverse FFT of zw is real = Dz).
+// Sign: with the +exponent inverse FFT, a crest-pulling (choppy) horizontal displacement is D = +i (k/|k|) H
+// (h=A cos kx -> Dx = -A sin kx, i.e. points move toward crests). Tessendorf's "-i" assumes the opposite
+// exponent convention, so we use +i here.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const uint N = 256u;
+const float PI = 3.14159265358979;
+
+vec2 cmul(vec2 a, vec2 b) { return vec2(a.x*b.x - a.y*b.y, a.x*b.y + a.y*b.x); }
+
+void main() {
+    uvec3 id = gl_GlobalInvocationID;
+    uint c = id.z;
+    if (id.x >= N || id.y >= N || c >= 3u) return;
+    float L = G.oceanCfg[c];
+    vec2 k = 2.0 * PI * (vec2(id.xy) - 0.5 * float(N)) / L;
+    float kl = length(k);
+
+    vec2 outH = vec2(0.0);
+    vec2 outDx = vec2(0.0);
+    vec2 outDz = vec2(0.0);
+    if (kl > 1e-6) {
+        vec4 h0 = uH0.h0[c * N * N + id.y * N + id.x];
+        float w = sqrt(9.81 * kl);
+        if (pc.p0.x > 0.0) {
+            float w0 = 2.0 * PI / pc.p0.x;
+            w = max(1.0, round(w / w0)) * w0;
+        }
+        float t = G.camPos.w * G.oceanCfg.w;
+        float ph = mod(w * t, 2.0 * PI);   // keep phase small for fp32 accuracy
+        vec2 e = vec2(cos(ph), sin(ph));
+        vec2 H = cmul(h0.xy, e) + cmul(h0.zw, vec2(e.x, -e.y));
+        vec2 iH = vec2(-H.y, H.x);         // i * H
+        outH = H;
+        outDx = iH * (k.x / kl);
+        outDz = iH * (k.y / kl);
+    }
+    // complex1 = H + i*Dx
+    vec2 c1 = outH + vec2(-outDx.y, outDx.x);
+    imageStore(iOceanSpec, ivec3(id.xy, c), vec4(c1, outDz));
+}

@@ -1,0 +1,24 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "bindings.glsl"
+// Step 1 of 2 (then ocean_foam.comp). Dispatch (32,32,3).
+// push constants: p0.x = choppiness lambda.
+// Reads the 2D-inverse-FFT result in iOceanSpec (xy = h + i*Dx, zw = Dz + i*0, real parts used).
+// fftshift convention: the spectrum was laid out on the shifted grid k = 2pi(x'-N/2)/L but transformed as a plain
+// DFT of index x'. Since e^{i2pi(x'-N/2)n/N} = (-1)^n e^{i2pi x' n/N}, the spatial result at (n,m) must be
+// multiplied by (-1)^(n+m). Done here.
+// Writes iOceanDisp.xyz = (lambda*Dx, h, lambda*Dz); .w (foam) is preserved (owned by ocean_foam.comp).
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= 256 || id.y >= 256 || id.z >= 3) return;
+    vec4 s = imageLoad(iOceanSpec, id);
+    float sg = (((id.x + id.y) & 1) == 0) ? 1.0 : -1.0;
+    float lambda = pc.p0.x;
+    float h = s.x * sg;
+    float dx = s.y * sg;
+    float dz = s.z * sg;
+    float foam = imageLoad(iOceanDisp, id).w;
+    imageStore(iOceanDisp, id, vec4(lambda * dx, h, lambda * dz, foam));
+}

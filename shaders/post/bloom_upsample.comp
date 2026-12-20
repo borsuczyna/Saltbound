@@ -1,0 +1,58 @@
+#version 450
+// Bloom chain accumulation: region (level+1) is tent-upsampled and added to region (level).
+//
+//   accumulated[L] = weight[L] * down[L] + tent(source)
+//   source         = accumulated[L+1], except for the last level where it is weight[last] * down[last]
+//
+// Each invocation reads and writes only its own destination texel (imageLoad then
+// imageStore); the source region is a different region, so there is no hazard.
+//
+// Push constants : p0.x = destination level (3, 2, 1, 0 in that order)
+// Dispatch       : ceil(size(level).x / 8) x ceil(size(level).y / 8) x 1, see post_layout.glsl
+// Result         : after level 0 runs, region 0 of iPostB holds the final bloom.
+// Needs a compute->compute memory barrier between consecutive dispatches.
+
+#include "bindings.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "post_layout.glsl"
+
+vec3 bloomFetch(vec2 uv);
+
+#include "bloom_common.glsl"
+
+vec3 bloomFetch(vec2 uv)
+{
+	int sourceLevel = int(pc.p0.x + 0.5) + 1;
+
+	return sanitizeHdr(sampleBloomRegion(sourceLevel, uv));
+}
+
+void main()
+{
+	int destinationLevel = int(pc.p0.x + 0.5);
+	int sourceLevel = destinationLevel + 1;
+	ivec2 destinationSize = bloomRegionSize(destinationLevel);
+	ivec2 texelId = ivec2(gl_GlobalInvocationID.xy);
+
+	if (any(greaterThanEqual(texelId, destinationSize)))
+	{
+		return;
+	}
+
+	vec2 sourceTexel = 1.0 / vec2(bloomRegionSize(sourceLevel));
+	vec2 uv = (vec2(texelId) + 0.5) / vec2(destinationSize);
+
+	vec3 upsampled = bloomTent3x3(uv, sourceTexel);
+	if (sourceLevel == BLOOM_LAST_LEVEL)
+	{
+		upsampled *= bloomLevelWeight(sourceLevel);
+	}
+
+	ivec2 destinationTexel = bloomRegionOrigin(destinationLevel) + texelId;
+	vec3 current = sanitizeHdr(imageLoad(iPostB, destinationTexel).rgb);
+	vec3 accumulated = current * bloomLevelWeight(destinationLevel) + upsampled;
+
+	imageStore(iPostB, destinationTexel, vec4(min(accumulated, vec3(HDR_MAX)), 1.0));
+}

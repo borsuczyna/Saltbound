@@ -1,0 +1,27 @@
+#version 450
+// Sky-view LUT 192x108 (rgba16f), regenerated every frame. Dispatch (24,14,1).
+#include "atmosphere.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= 192 || px.y >= 108) return;
+    vec2 uv = (vec2(px) + 0.5) / ATMO_SKYVIEW_RES;
+    float alt = atmoCamAlt();
+    vec3 dir = atmoSkyViewDirFromUV(uv, alt);
+    float sy = clamp(G.sunDir.y, -1.0, 1.0);
+    vec3 sunD = vec3(sqrt(max(1.0 - sy * sy, 0.0)), sy, 0.0);
+
+    float tTop = atmoDistTop(alt, dir.y);
+    float tG = atmoDistGround(alt, dir.y);
+    bool hit = tG >= 0.0;
+    float tMax = hit ? min(tG, tTop) : tTop;
+
+    vec3 thr;
+    vec3 L = atmoMarch(alt, dir, sunD, tMax, 32, true, thr);
+    if (hit) L += atmoGroundLuminance(alt, dir, sunD, tMax, thr);
+
+    if (any(isnan(L)) || any(isinf(L))) L = vec3(0.0);
+    imageStore(iSkyView, px, vec4(max(L, vec3(0.0)), 1.0));
+}

@@ -1,0 +1,67 @@
+// Shared global descriptor set (set 0). EVERY shader includes this file.
+// Unused declarations are harmless. All images are kept in VK_IMAGE_LAYOUT_GENERAL.
+// World: meters, Y up, sea level Y=0. Sim domain covers world XZ in [-size/2, size/2]^2,
+// uv = xz/size + 0.5, texel i <-> uv=(i+0.5)/N.
+#ifndef BINDINGS_GLSL
+#define BINDINGS_GLSL
+
+layout(set=0, binding=0, std140) uniform Globals {
+    mat4 view; mat4 proj; mat4 viewProj; mat4 invViewProj; mat4 prevViewProj;
+    vec4 camPos;     // xyz world, w = time (s)
+    vec4 sunDir;     // xyz unit vector TOWARDS the sun
+    vec4 sunIrr;     // rgb = top-of-atmosphere solar illuminance, w = sun angular radius (rad)
+    vec4 screen;     // width, height, 1/width, 1/height
+    vec4 sim;        // x = domain size m, y = N cells, z = cell size m, w = sim dt (s)
+    vec4 sea;        // x = sea level (0), y = camera underwater (0/1), z = exposure, w = frame index
+    vec4 oceanCfg;   // x,y,z = tile length (m) of FFT cascade 0,1,2 ; w = ocean time scale
+    vec4 atmo;       // x = planet radius km, y = atmosphere top radius km, z = aerial LUT max dist (m), w = ground albedo
+    vec4 misc;       // x = debug mode, y = jitter.x (ndc), z = jitter.y (ndc), w = water surface Y at camera
+} G;
+
+layout(push_constant) uniform PC { vec4 p0; vec4 p1; vec4 p2; vec4 p3; } pc;
+
+// ---- Atmosphere LUTs (written by compute, sampled by render) ----
+layout(set=0, binding=1) uniform sampler2D  uSkyView;        // rgba16f 192x108
+layout(set=0, binding=2) uniform sampler2D  uTransmittance;  // rgba16f 256x64
+layout(set=0, binding=3) uniform sampler2D  uMultiScat;      // rgba16f 32x32
+layout(set=0, binding=4) uniform sampler3D  uAerial;         // rgba16f 32x32x32 : rgb inscatter, a transmittance (mean)
+layout(set=0, binding=5, std430) buffer SkySH { vec4 shCoef[9]; } uSH;   // L2 SH of sky radiance (rgb), cosine-convolved NOT applied
+layout(set=0, binding=6, rgba16f) uniform image2D   iTransmittance;
+layout(set=0, binding=7, rgba16f) uniform image2D   iMultiScat;
+layout(set=0, binding=8, rgba16f) uniform image2D   iSkyView;
+layout(set=0, binding=9, rgba16f) uniform image3D   iAerial;
+
+// ---- Ocean FFT (3 cascades as array layers, 256x256) ----
+layout(set=0, binding=10, std430) buffer OceanH0 { vec4 h0[]; } uH0;     // index = cascade*N*N + y*N + x ; xy = h0(k), zw = conj(h0(-k)) (k grid is fft-shifted: kx=2pi*(x-N/2)/L)
+layout(set=0, binding=11, rgba32f) uniform image2DArray iOceanSpec;      // xy = complex1 (height + i*Dx), zw = complex2 (Dz + i*0)
+layout(set=0, binding=12, rgba16f) uniform image2DArray iOceanDisp;      // xyz = displacement (x,y,z) meters, w = foam/jacobian energy
+layout(set=0, binding=13, rgba16f) uniform image2DArray iOceanNorm;      // xy = surface slope dh/dx, dh/dz ; z = unused ; w = unused
+layout(set=0, binding=14) uniform sampler2DArray uOceanDisp;
+layout(set=0, binding=15) uniform sampler2DArray uOceanNorm;
+
+// ---- Terrain / sand state (ping-pong) ----
+// T: r = sand surface height (m), g = moisture [0,1], b = disturbance/compaction [0,1], a = bedrock height (m, undiggable)
+layout(set=0, binding=20, rgba32f) uniform image2D iTsrc;
+layout(set=0, binding=21, rgba32f) uniform image2D iTdst;
+layout(set=0, binding=22) uniform sampler2D uT;          // sampled view of Tsrc
+// W: r = water depth (m), g = vel x (m/s), b = vel z (m/s), a = unused
+layout(set=0, binding=23, rgba32f) uniform image2D iW;
+layout(set=0, binding=24) uniform sampler2D uW;
+layout(set=0, binding=25, rgba32f) uniform image2D iFlux; // outflow (m^2/s) toward -x, +x, -z, +z
+layout(set=0, binding=26, r32f) uniform image2D iSsrc;    // suspended sediment (m of sand equivalent column)
+layout(set=0, binding=27, r32f) uniform image2D iSdst;
+layout(set=0, binding=28) uniform sampler2D uS;
+layout(set=0, binding=29, r32f) uniform image2D iFoamSrc; // foam amount
+layout(set=0, binding=30, r32f) uniform image2D iFoamDst;
+layout(set=0, binding=31) uniform sampler2D uFoam;
+layout(set=0, binding=32, std430) buffer Counters { uint c[16]; } uCnt;  // [0]=removed sand (fixed point 1e-6 m^3), [1]=deposited, [2]=water in, ...
+layout(set=0, binding=33) uniform sampler2D uSceneColor;  // copy of HDR scene before water
+layout(set=0, binding=34) uniform sampler2D uSceneDepth;  // copy of depth (device depth 0..1, reversed-Z NOT used: standard)
+layout(set=0, binding=35, r16f) uniform image2D iCaustics;
+layout(set=0, binding=36) uniform sampler2D uCaustics;
+layout(set=0, binding=37) uniform sampler2D uPostA;       // post chain inputs
+layout(set=0, binding=38) uniform sampler2D uPostB;
+layout(set=0, binding=39, rgba16f) uniform image2D iPostA;
+layout(set=0, binding=40, rgba16f) uniform image2D iPostB;
+
+#endif

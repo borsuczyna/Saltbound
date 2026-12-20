@@ -1,0 +1,356 @@
+//! Recording and submission of a single frame.
+
+use ash::vk;
+
+use super::frame_sync::FRAMES_IN_FLIGHT;
+use super::globals::{Globals, GlobalsInput, GLOBALS_STRIDE};
+use super::post::PostSettings;
+use super::readback::{record_copies, WINDOW_SIZE};
+use super::{Feedback, FrameInput, Renderer, WindowUpdate};
+use crate::sim::dispatch::Dispatcher;
+use crate::vulkan::commands::{memory_barrier, transition_image, transition_raw};
+use crate::vulkan::swapchain::Swapchain;
+
+const FIXED_POINT_SCALE: f32 = 1.0e-6;
+
+impl Renderer {
+	/// Renders one frame. Returns feedback from the frame that previously used this slot.
+	pub fn render(&mut self, input: &FrameInput) -> Feedback {
+		let slot = self.frame_slot;
+		unsafe {
+			self.context.device.wait_for_fences(&[self.frames[slot].in_flight], true, u64::MAX).unwrap();
+		}
+		let feedback = self.collect_feedback(slot);
+
+		let acquired = unsafe {
+			self.context.swapchain_loader.acquire_next_image(
+				self.swapchain.handle,
+				u64::MAX,
+				self.frames[slot].image_available,
+				vk::Fence::null(),
+			)
+		};
+		let image_index = match acquired {
+			Ok((index, _)) => index,
+			Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
+				let extent = self.swapchain.extent;
+				self.resize(extent.width, extent.height);
+				return feedback;
+			}
+			Err(error) => panic!("acquire failed: {error:?}"),
+		};
+		unsafe { self.context.device.reset_fences(&[self.frames[slot].in_flight]).unwrap() };
+
+		self.upload_globals(slot, input);
+		self.record(slot, image_index as usize, input);
+
+		let command_buffers = [self.frames[slot].command_buffer];
+		let wait_semaphores = [self.frames[slot].image_available];
+		let wait_stages = [vk::PipelineStageFlags::ALL_COMMANDS];
+		let signal_semaphores = [self.render_finished[image_index as usize]];
+		let submit = vk::SubmitInfo::default()
+			.wait_semaphores(&wait_semaphores)
+			.wait_dst_stage_mask(&wait_stages)
+			.command_buffers(&command_buffers)
+			.signal_semaphores(&signal_semaphores);
+		unsafe {
+			self.context.device.queue_submit(self.context.queue, &[submit], self.frames[slot].in_flight).unwrap();
+		}
+
+		let swapchains = [self.swapchain.handle];
+		let image_indices = [image_index];
+		let present = vk::PresentInfoKHR::default()
+			.wait_semaphores(&signal_semaphores)
+			.swapchains(&swapchains)
+			.image_indices(&image_indices);
+		let result = unsafe { self.context.swapchain_loader.queue_present(self.context.queue, &present) };
+		match result {
+			Ok(false) => {}
+			Ok(true) | Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
+				let extent = self.swapchain.extent;
+				self.resize(extent.width, extent.height);
+			}
+			Err(error) => panic!("present failed: {error:?}"),
+		}
+
+		self.frame_slot = (slot + 1) % FRAMES_IN_FLIGHT;
+		self.frame_counter += 1;
+		feedback
+	}
+
+	fn collect_feedback(&mut self, slot: usize) -> Feedback {
+		let readback = &self.readbacks[slot];
+		if !readback.valid {
+			return Feedback::default();
+		}
+		let counters = readback.counters();
+		let luminance = f32::from_bits(counters[8]);
+		Feedback {
+			removed_volume: counters[0] as f32 * FIXED_POINT_SCALE,
+			deposited_volume: counters[1] as f32 * FIXED_POINT_SCALE,
+			average_log_luminance: luminance.is_finite().then_some(luminance),
+			window: Some(WindowUpdate {
+				origin: readback.window_origin,
+				terrain: readback.terrain().to_vec(),
+				water: readback.water().to_vec(),
+			}),
+		}
+	}
+
+	fn upload_globals(&mut self, slot: usize, input: &FrameInput) {
+		let globals = Globals::new(&GlobalsInput {
+			view: input.view,
+			proj: input.proj,
+			prev_view_proj: self.previous_view_proj,
+			camera_position: input.camera_position,
+			time: input.time,
+			sun_direction: input.sun_direction,
+			screen_size: (self.targets.width, self.targets.height),
+			domain_size: self.domain_size,
+			resolution: self.resolution,
+			dt: input.dt,
+			underwater: input.underwater,
+			exposure: input.exposure,
+			frame_index: self.frame_counter,
+			ocean_lengths: self.ocean_settings.cascade_lengths,
+			ocean_time_scale: self.ocean_settings.time_scale,
+			debug_mode: input.debug_mode,
+			surface_height_at_camera: input.surface_height,
+		});
+		self.globals_buffer.write(slot * GLOBALS_STRIDE as usize, bytemuck::bytes_of(&globals));
+		self.previous_view_proj = input.proj * input.view;
+	}
+
+	fn record(&mut self, slot: usize, image_index: usize, input: &FrameInput) {
+		let context = &self.context;
+		let command_buffer = self.frames[slot].command_buffer;
+		unsafe {
+			context
+				.device
+				.reset_command_buffer(command_buffer, vk::CommandBufferResetFlags::empty())
+				.unwrap();
+			let begin = vk::CommandBufferBeginInfo::default()
+				.flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+			context.device.begin_command_buffer(command_buffer, &begin).unwrap();
+			// Reset the per-frame counters; slot 8 (luminance) is overwritten by its own pass.
+			context.device.cmd_fill_buffer(command_buffer, self.sim_resources.counters.buffer, 0, 32, 0);
+		}
+		memory_barrier(context, command_buffer);
+
+		let dispatcher = Dispatcher {
+			context,
+			descriptors: &self.descriptors,
+			command_buffer,
+			globals_offset: (slot as u64 * GLOBALS_STRIDE) as u32,
+		};
+		let dt = input.dt.clamp(1.0 / 240.0, 1.0 / 20.0);
+
+		let neutral_variant = self.simulation.parity.variant();
+		self.ocean.record(&dispatcher, neutral_variant, dt);
+		self.atmosphere.record_frame(&dispatcher, neutral_variant);
+		self.simulation.record(&dispatcher, dt, &input.tool);
+		let variant = self.simulation.parity.variant();
+
+		self.scene.record_opaque(&dispatcher, &self.targets, variant, self.resolution);
+		self.copy_scene_for_water(command_buffer);
+		self.scene.record_water(&dispatcher, &self.targets, variant);
+		self.copy_color_for_post(command_buffer);
+
+		let post_settings = PostSettings {
+			bloom_intensity: 0.05,
+			tonemapper: 0.0,
+			vignette: 0.15,
+			sand_fill: input.sand_fill,
+			hud_dim: input.hud_dim,
+			show_hud: input.show_hud,
+		};
+		self.post.record(&dispatcher, variant, self.targets.width, self.targets.height, &post_settings);
+
+		self.present_blit(command_buffer, image_index);
+
+		let origin = self.window_origin_for(input);
+		let sim = &self.sim_resources;
+		record_copies(
+			context,
+			command_buffer,
+			&mut self.readbacks[slot],
+			&sim.counters,
+			&sim.terrain[self.simulation.parity.terrain],
+			&sim.water,
+			origin,
+		);
+		unsafe { context.device.end_command_buffer(command_buffer).unwrap() };
+	}
+
+	fn window_origin_for(&self, input: &FrameInput) -> (usize, usize) {
+		let scale = self.resolution as f32 / self.domain_size;
+		let center = input.window_center * scale + glam::Vec2::splat(self.resolution as f32 * 0.5);
+		let max_origin = (self.resolution as usize - WINDOW_SIZE) as f32;
+		let origin = (center - glam::Vec2::splat(WINDOW_SIZE as f32 * 0.5))
+			.clamp(glam::Vec2::ZERO, glam::Vec2::splat(max_origin));
+		(origin.x as usize, origin.y as usize)
+	}
+
+	/// Copies colour and depth after the opaque pass so the water pass can sample them.
+	fn copy_scene_for_water(&self, command_buffer: vk::CommandBuffer) {
+		let context = &self.context;
+		let targets = &self.targets;
+		let color_layout = (vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+		let depth_layout = (vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+		transition_image(context, command_buffer, &targets.hdr, color_layout.0, color_layout.1);
+		transition_image(context, command_buffer, &targets.depth, depth_layout.0, depth_layout.1);
+		transition_image(
+			context,
+			command_buffer,
+			&targets.scene_depth,
+			vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+			vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+		);
+		copy_full_image(
+			context,
+			command_buffer,
+			&targets.hdr,
+			vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+			&targets.scene_color,
+			vk::ImageLayout::GENERAL,
+		);
+		copy_full_image(
+			context,
+			command_buffer,
+			&targets.depth,
+			vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+			&targets.scene_depth,
+			vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+		);
+		transition_image(context, command_buffer, &targets.hdr, color_layout.1, color_layout.0);
+		transition_image(context, command_buffer, &targets.depth, depth_layout.1, depth_layout.0);
+		transition_image(
+			context,
+			command_buffer,
+			&targets.scene_depth,
+			vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+			vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+		);
+	}
+
+	/// Copies the finished HDR image into the sampled scene colour used by post-processing.
+	fn copy_color_for_post(&self, command_buffer: vk::CommandBuffer) {
+		let context = &self.context;
+		let targets = &self.targets;
+		transition_image(
+			context,
+			command_buffer,
+			&targets.hdr,
+			vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+			vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+		);
+		copy_full_image(
+			context,
+			command_buffer,
+			&targets.hdr,
+			vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+			&targets.scene_color,
+			vk::ImageLayout::GENERAL,
+		);
+		transition_image(
+			context,
+			command_buffer,
+			&targets.hdr,
+			vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+			vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+		);
+		memory_barrier(context, command_buffer);
+	}
+
+	/// Blits the tone-mapped image to the swapchain and prepares it for presentation.
+	fn present_blit(&self, command_buffer: vk::CommandBuffer, image_index: usize) {
+		let context = &self.context;
+		let swapchain_image = self.swapchain.images[image_index];
+		let color_range = vk::ImageSubresourceRange {
+			aspect_mask: vk::ImageAspectFlags::COLOR,
+			base_mip_level: 0,
+			level_count: 1,
+			base_array_layer: 0,
+			layer_count: 1,
+		};
+		transition_raw(
+			context,
+			command_buffer,
+			swapchain_image,
+			color_range,
+			vk::ImageLayout::UNDEFINED,
+			vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+		);
+		let source = &self.targets.post_a;
+		let extent = self.swapchain.extent;
+		let layers = vk::ImageSubresourceLayers {
+			aspect_mask: vk::ImageAspectFlags::COLOR,
+			mip_level: 0,
+			base_array_layer: 0,
+			layer_count: 1,
+		};
+		let blit = vk::ImageBlit::default()
+			.src_subresource(layers)
+			.src_offsets([
+				vk::Offset3D::default(),
+				vk::Offset3D { x: source.width as i32, y: source.height as i32, z: 1 },
+			])
+			.dst_subresource(layers)
+			.dst_offsets([
+				vk::Offset3D::default(),
+				vk::Offset3D { x: extent.width as i32, y: extent.height as i32, z: 1 },
+			]);
+		unsafe {
+			context.device.cmd_blit_image(
+				command_buffer,
+				source.image,
+				vk::ImageLayout::GENERAL,
+				swapchain_image,
+				vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+				&[blit],
+				vk::Filter::NEAREST,
+			);
+		}
+		transition_raw(
+			context,
+			command_buffer,
+			swapchain_image,
+			color_range,
+			vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+			vk::ImageLayout::PRESENT_SRC_KHR,
+		);
+	}
+}
+
+fn copy_full_image(
+	context: &crate::vulkan::VulkanContext,
+	command_buffer: vk::CommandBuffer,
+	source: &crate::vulkan::Image,
+	source_layout: vk::ImageLayout,
+	target: &crate::vulkan::Image,
+	target_layout: vk::ImageLayout,
+) {
+	let layers = vk::ImageSubresourceLayers {
+		aspect_mask: source.aspect,
+		mip_level: 0,
+		base_array_layer: 0,
+		layer_count: 1,
+	};
+	let region = vk::ImageCopy::default()
+		.src_subresource(layers)
+		.dst_subresource(layers)
+		.extent(vk::Extent3D { width: source.width, height: source.height, depth: 1 });
+	unsafe {
+		context.device.cmd_copy_image(
+			command_buffer,
+			source.image,
+			source_layout,
+			target.image,
+			target_layout,
+			&[region],
+		);
+	}
+}
+
+#[allow(dead_code)]
+fn _assert_swapchain_used(_: &Swapchain) {}

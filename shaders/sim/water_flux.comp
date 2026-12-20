@@ -1,0 +1,99 @@
+#version 450
+// Virtual-pipe shallow water, step 1: update outflow fluxes (Mei et al.), well-balanced
+// (water surface eta = bed + depth) and positivity-preserving (outflow limited by cell volume).
+//
+// Reads iW (depth) and iTsrc (bed = T.r). Each cell reads and writes ONLY its own four
+// outflows in iFlux, ordered (-x, +x, -z, +z), in m^2/s.
+//
+// Numerical viscosity (p0.z, m^2/s) adds a diffusive flux proportional to the surface difference where
+// both cells are wet; it damps grid-scale noise (which the bare pipe model never removes) while barely
+// touching long waves. p0.w is a linear drag rate (1/s).
+//
+// Roughness damping (p1.x): extra drag proportional to the local surface curvature (Laplacian of the
+// water surface). Grid-scale noise has a large Laplacian and is damped hard; smooth long waves have a
+// tiny one and are left alone. Only reads neighbours, so there are no write races.
+//
+// Push constants: p0 = (dt, manningN, viscosity, dragRate), p1 = (roughnessDamping, 0, 0, 0)
+// Dispatch: ceil(N/8) x ceil(N/8) x 1.
+
+#include "sim_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const float MIN_FRICTION_DEPTH = 1.0e-3;
+const float MAX_FROUDE = 1.5;
+const float MAX_ROUGHNESS_DRAG = 12.0;
+const float MIN_SPEED_CAP = 0.5;
+
+// New outflow through one face with semi-implicit Manning friction. Domain edges carry no flux.
+float updateFaceFlux(ivec2 cell, ivec2 offset, float oldFlux, float surfaceHeight, float bedHeight,
+		float depth, float dt, float manningN, float viscosity, float dragRate) {
+	ivec2 neighbourCell = cell + offset;
+	if (!cellInBounds(neighbourCell)) {
+		return 0.0;
+	}
+
+	float neighbourBed = imageLoad(iTsrc, neighbourCell).r;
+	float neighbourDepth = imageLoad(iW, neighbourCell).r;
+	float neighbourSurface = neighbourBed + neighbourDepth;
+
+	float surfaceDifference = surfaceHeight - neighbourSurface;
+	float sill = max(bedHeight, neighbourBed);
+	float faceDepth = max(surfaceHeight - sill, 0.0);
+
+	float bothWet = smoothstep(0.03, 0.3, min(depth, neighbourDepth));
+	float diffusive = viscosity * bothWet * surfaceDifference / cellSize();
+	float accelerated = oldFlux * (1.0 - clamp(dragRate * dt, 0.0, 0.5))
+			+ dt * GRAV * faceDepth * surfaceDifference / cellSize() + diffusive;
+	float friction = 1.0 + dt * GRAV * manningN * manningN * abs(oldFlux)
+			/ pow(max(faceDepth, MIN_FRICTION_DEPTH), 7.0 / 3.0);
+
+	// Discharge cap: speeds above a few times the wave speed are numerical, never physical.
+	float maxSpeed = MAX_FROUDE * sqrt(GRAV * faceDepth) + MIN_SPEED_CAP;
+	return clamp(accelerated / friction, 0.0, faceDepth * maxSpeed);
+}
+
+// Water surface elevation of a cell (clamped addressing).
+float surfaceAt(ivec2 cell) {
+	return loadT(cell).r + loadW(cell).r;
+}
+
+// |mean of the 4 neighbouring surface heights - own surface| in metres.
+float surfaceCurvature(ivec2 cell, float ownSurface) {
+	float neighbourMean = 0.25 * (surfaceAt(cell + ivec2(-1, 0)) + surfaceAt(cell + ivec2(1, 0))
+			+ surfaceAt(cell + ivec2(0, -1)) + surfaceAt(cell + ivec2(0, 1)));
+
+	return abs(neighbourMean - ownSurface);
+}
+
+void main() {
+	ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+	if (!cellInBounds(cell)) {
+		return;
+	}
+
+	float dt = pc.p0.x;
+	float manningN = pc.p0.y;
+	float viscosity = pc.p0.z;
+	float dragRate = pc.p0.w;
+	float roughnessDamping = pc.p1.x;
+
+	float depth = imageLoad(iW, cell).r;
+	float bedHeight = imageLoad(iTsrc, cell).r;
+	float surfaceHeight = bedHeight + depth;
+
+	float wetness = smoothstep(0.03, 0.3, depth);
+	dragRate += wetness * clamp(roughnessDamping * surfaceCurvature(cell, surfaceHeight), 0.0, MAX_ROUGHNESS_DRAG);
+
+	vec4 oldFlux = imageLoad(iFlux, cell);
+	vec4 newFlux;
+	for (int face = 0; face < 4; ++face) {
+		newFlux[face] = updateFaceFlux(cell, EDGE_OFFSETS[face], oldFlux[face], surfaceHeight,
+				bedHeight, depth, dt, manningN, viscosity, dragRate);
+	}
+
+	float totalOutflow = newFlux.x + newFlux.y + newFlux.z + newFlux.w;
+	float limiter = min(1.0, depth * cellSize() / (dt * totalOutflow + 1.0e-9));
+
+	imageStore(iFlux, cell, newFlux * limiter);
+}

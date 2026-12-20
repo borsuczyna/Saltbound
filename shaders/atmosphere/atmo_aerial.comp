@@ -1,0 +1,26 @@
+#version 450
+// Aerial perspective froxel volume 32x32x32 (rgba16f), every frame. Dispatch (8,8,8).
+// xy = screen uv (texel centres), z slice k stores the integral from the camera to
+// d_k = G.atmo.z * ((k+0.5)/32)^2 metres. rgb = inscatter (E = 1), a = mean transmittance.
+#include "atmosphere.glsl"
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID.xyz);
+    if (any(greaterThanEqual(id, ivec3(32)))) return;
+    vec2 uv = (vec2(id.xy) + 0.5) / 32.0;
+    vec3 dir = atmoRayDir(uv);
+    float alt = atmoCamAlt();
+
+    float dKm = atmoAerialSliceDist(float(id.z)) * 0.001;
+    float tMax = min(dKm, atmoDistTop(alt, dir.y));
+    float tG = atmoDistGround(alt, dir.y);
+    if (tG >= 0.0) tMax = min(tMax, tG);
+
+    int steps = 8 + id.z;
+    vec3 thr;
+    vec3 L = atmoMarch(alt, dir, G.sunDir.xyz, max(tMax, 1e-6), steps, false, thr);
+    if (any(isnan(L)) || any(isinf(L))) { L = vec3(0.0); thr = vec3(1.0); }
+    imageStore(iAerial, id, vec4(max(L, vec3(0.0)), dot(thr, vec3(1.0 / 3.0))));
+}

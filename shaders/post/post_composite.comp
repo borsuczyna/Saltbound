@@ -1,0 +1,59 @@
+#version 450
+// Final post pass (full resolution): bloom add, exposure, underwater grade, vignette,
+// tone mapping, sRGB encode, dithering, HUD. Writes sRGB-ENCODED display values to iPostA.
+//
+// Push constants : p0.x = bloom intensity (default 0.05)
+//                  p0.y = tone mapper (0 = AgX, 1 = ACES approximation)
+//                  p0.z = vignette strength (default ~0.15)
+//                  p1.x = carried sand fill 0..1
+//                  p1.y = HUD dim (> 0.5 = dimmed)
+//                  p1.z = show HUD (0/1)
+// Dispatch       : ceil(W/8) x ceil(H/8) x 1
+// Reads          : uSceneColor, uSceneDepth (underwater only), iPostB region 0 (final bloom).
+// Writes         : iPostA.
+
+#include "bindings.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "post_layout.glsl"
+#include "hdr_utils.glsl"
+#include "tonemap.glsl"
+#include "post_grade.glsl"
+#include "post_hud.glsl"
+
+vec3 tonemap(vec3 exposedColor)
+{
+	return pc.p0.y > 0.5 ? tonemapAces(exposedColor) : tonemapAgx(exposedColor);
+}
+
+void main()
+{
+	ivec2 texelId = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 size = postFullSize();
+
+	if (any(greaterThanEqual(texelId, size)))
+	{
+		return;
+	}
+
+	vec2 pixelCenter = vec2(texelId) + 0.5;
+	vec2 uv = pixelCenter * G.screen.zw;
+
+	vec3 scene = sanitizeHdr(textureLod(uSceneColor, uv, 0.0).rgb);
+	vec3 bloom = sanitizeHdr(sampleBloomRegion(0, uv));
+
+	vec3 linearColor = (scene + bloom * pc.p0.x) * G.sea.z;
+	linearColor = applyUnderwaterGrade(linearColor, uv);
+	linearColor = applyVignette(linearColor, uv, pc.p0.z);
+
+	vec3 displayColor = linearToSrgb(tonemap(linearColor));
+	displayColor = clamp(displayColor + triangularDither(pixelCenter), 0.0, 1.0);
+
+	if (pc.p1.z > 0.5)
+	{
+		displayColor = applyHud(displayColor, pixelCenter, pc.p1.x, pc.p1.y);
+	}
+
+	imageStore(iPostA, texelId, vec4(displayColor, 1.0));
+}

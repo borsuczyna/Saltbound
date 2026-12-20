@@ -1,0 +1,152 @@
+#version 450
+// Sand brush: dig, deposit and push (bulldozer). Out-of-place: reads iTsrc, writes iTdst for
+// EVERY cell; cells outside the brush are copied unchanged. Bedrock (a) is always preserved.
+//
+// Push constants:
+//   p0 = (centerX, centerZ, radius, mode)   mode: 0 none, 1 dig, 2 deposit, 3 push
+//   p1 = (amount, dirX, dirZ, shiftCells)
+//     dig:     amount = depth (m) removed this frame
+//     deposit: amount = peak height gain (m) this frame
+//     push:    amount = dig depth, translated by round(dir * shiftCells) cells
+// Counters: uCnt.c[0] += removed volume, uCnt.c[1] += deposited volume (fixed point 1e-6 m^3).
+// Dispatch: ceil(N/8) x ceil(N/8) x 1.
+
+#include "sim_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const int MODE_DIG = 1;
+const int MODE_DEPOSIT = 2;
+const int MODE_PUSH = 3;
+
+const float DAMP_MOISTURE = 0.45;
+const float DRY_MOISTURE = 0.04;
+const float PUSH_MOISTURE = 0.3;
+const float VOLUME_FIXED_POINT = 1.0e6;
+const float SUBMERGED_DEPTH = 0.002;
+
+// Flat-bottomed cylinder with a narrow edge falloff.
+float diggingWeight(float distanceToCenter, float radius) {
+	return 1.0 - smoothstep(0.82 * radius, radius, distanceToCenter);
+}
+
+// Depth of sand the dig brush removes at a cell, capped by the sand above bedrock.
+float digRemoval(ivec2 cell) {
+	if (!cellInBounds(cell)) {
+		return 0.0;
+	}
+
+	vec2 center = pc.p0.xy;
+	float radius = pc.p0.z;
+	float amount = pc.p1.x;
+
+	float distanceToCenter = length(cellToWorld(cell) - center);
+	vec4 sample_ = imageLoad(iTsrc, cell);
+
+	return min(amount * diggingWeight(distanceToCenter, radius), max(sample_.r - sample_.a, 0.0));
+}
+
+void addVolume(int counterIndex, float volume) {
+	if (volume > 0.0) {
+		atomicAdd(uCnt.c[counterIndex], uint(volume * VOLUME_FIXED_POINT + 0.5));
+	}
+}
+
+// Moisture of a freshly exposed layer: damp, rising to saturated below sea level.
+float exposedMoisture(float height) {
+	float belowSea = smoothstep(0.0, 0.5, -height);
+	return mix(DAMP_MOISTURE, 1.0, belowSea);
+}
+
+vec4 applyDig(ivec2 cell, vec4 sand) {
+	float removal = digRemoval(cell);
+	if (removal <= 0.0) {
+		return sand;
+	}
+
+	float cellArea = cellSize() * cellSize();
+	addVolume(0, removal * cellArea);
+
+	vec4 result = sand;
+	result.r = sand.r - removal;
+	result.g = max(sand.g, exposedMoisture(result.r));
+	result.b = 1.0;
+
+	return result;
+}
+
+vec4 applyDeposit(ivec2 cell, vec4 sand) {
+	float radius = pc.p0.z;
+	float amount = pc.p1.x;
+
+	float distanceToCenter = length(cellToWorld(cell) - pc.p0.xy);
+	float gain = amount * pow(max(1.0 - distanceToCenter / radius, 0.0), 1.2);
+	if (gain <= 0.0) {
+		return sand;
+	}
+
+	float cellArea = cellSize() * cellSize();
+	addVolume(1, gain * cellArea);
+
+	vec4 result = sand;
+	result.r = sand.r + gain;
+	result.g = mix(sand.g, DRY_MOISTURE, clamp(gain * 40.0, 0.0, 1.0));
+	result.b = max(sand.b, 0.8);
+
+	return result;
+}
+
+// Exact conservative translation: what the brush removes at p arrives at p + shift.
+vec4 applyPush(ivec2 cell, vec4 sand) {
+	ivec2 shift = ivec2(round(pc.p1.yz * pc.p1.w));
+
+	float removed = digRemoval(cell);
+	float received = digRemoval(cell - shift);
+
+	vec4 result = sand;
+	result.r = sand.r - removed + received;
+
+	if (removed > 0.0) {
+		result.g = max(result.g, exposedMoisture(result.r));
+		result.b = 1.0;
+	}
+	if (received > 0.0) {
+		float blend = smoothstep(0.0, 0.02, received);
+		result.g = mix(result.g, PUSH_MOISTURE, blend);
+		result.b = max(result.b, 0.8);
+	}
+
+	return result;
+}
+
+void main() {
+	ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+	if (!cellInBounds(cell)) {
+		return;
+	}
+
+	int mode = int(pc.p0.w + 0.5);
+	vec4 sand = imageLoad(iTsrc, cell);
+	vec4 result = sand;
+
+	if (mode == MODE_DIG) {
+		result = applyDig(cell, sand);
+	} else if (mode == MODE_DEPOSIT) {
+		result = applyDeposit(cell, sand);
+	} else if (mode == MODE_PUSH) {
+		result = applyPush(cell, sand);
+	}
+
+	// Digging or pushing sand under water must not leave a hole in the water surface: the water
+	// refills the void at once (surface elevation is kept), otherwise the sudden depression
+	// launches a large wave that the solver cannot damp. Deposited sand still displaces water.
+	if (mode == MODE_DIG || mode == MODE_PUSH) {
+		vec4 water = imageLoad(iW, cell);
+		if (water.r > SUBMERGED_DEPTH) {
+			water.r = max(water.r + (sand.r - result.r), 0.0);
+			imageStore(iW, cell, water);
+		}
+	}
+
+	imageStore(iTdst, cell, result);
+}

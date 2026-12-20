@@ -1,0 +1,81 @@
+#version 450
+// Caustics: refracts the sun ray through the water surface down to the bed and measures
+// how the landing map compresses light. Output (iCaustics, R16F): 1.0 = unfocused,
+// > 1 focused, < 1 dispersed. Dry and very shallow cells blend to 1.0.
+//
+// The surface slope is the gradient of eta = bed + depth plus fine FFT ripple slopes
+// (cascades 1 and 2), faded in with depth. No push constants.
+// Dispatch: ceil(N/8) x ceil(N/8) x 1.
+
+#include "sim_common.glsl"
+#include "ocean.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+const float WATER_IOR = 1.333;
+const float MIN_SUN_HEIGHT = 0.02;
+const float MIN_JACOBIAN = 0.15;
+const float MAX_INTENSITY = 5.0;
+
+float surfaceHeight(ivec2 cell) {
+	return loadT(cell).r + loadW(cell).r;
+}
+
+// Fine ripple slopes (dh/dx, dh/dz) from the two detail cascades.
+vec2 rippleSlope(vec2 worldXZ) {
+	vec2 detailMid = textureLod(uOceanNorm, vec3(worldXZ / G.oceanCfg.y, 1.0), 0.0).xy;
+	vec2 detailFine = textureLod(uOceanNorm, vec3(worldXZ / G.oceanCfg.z, 2.0), 0.0).xy;
+
+	return detailMid + detailFine;
+}
+
+vec3 surfaceNormal(ivec2 cell, float depth) {
+	float dx = cellSize();
+	vec2 bulkSlope = vec2(
+		surfaceHeight(cell + ivec2(1, 0)) - surfaceHeight(cell - ivec2(1, 0)),
+		surfaceHeight(cell + ivec2(0, 1)) - surfaceHeight(cell - ivec2(0, 1))
+	) / (2.0 * dx);
+
+	float rippleFade = smoothstep(0.1, 1.0, depth);
+	vec2 slope = bulkSlope + rippleSlope(cellToWorld(cell)) * rippleFade;
+
+	return normalize(vec3(-slope.x, 1.0, -slope.y));
+}
+
+// World XZ where the sun ray crossing the surface above this cell reaches the bed.
+vec2 landingPoint(ivec2 cell) {
+	vec2 surfaceXZ = cellToWorld(cell);
+	float depth = loadW(cell).r;
+
+	vec3 toSun = normalize(G.sunDir.xyz);
+	if (toSun.y < MIN_SUN_HEIGHT || depth <= 0.0) {
+		return surfaceXZ;
+	}
+
+	vec3 refracted = refract(-toSun, surfaceNormal(cell, depth), 1.0 / WATER_IOR);
+	if (refracted.y > -0.05) {
+		return surfaceXZ;
+	}
+
+	return surfaceXZ + refracted.xz / abs(refracted.y) * depth;
+}
+
+void main() {
+	ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+	if (!cellInBounds(cell)) {
+		return;
+	}
+
+	float depth = loadW(cell).r;
+
+	vec2 towardPlusX = landingPoint(cell + ivec2(1, 0)) - landingPoint(cell - ivec2(1, 0));
+	vec2 towardPlusZ = landingPoint(cell + ivec2(0, 1)) - landingPoint(cell - ivec2(0, 1));
+	float cellSpan = 2.0 * cellSize();
+
+	float jacobian = (towardPlusX.x * towardPlusZ.y - towardPlusX.y * towardPlusZ.x) / (cellSpan * cellSpan);
+	float intensity = clamp(1.0 / max(abs(jacobian), MIN_JACOBIAN), 0.0, MAX_INTENSITY);
+
+	float wetness = smoothstep(0.05, 0.2, depth);
+
+	imageStore(iCaustics, cell, vec4(mix(1.0, intensity, wetness)));
+}
